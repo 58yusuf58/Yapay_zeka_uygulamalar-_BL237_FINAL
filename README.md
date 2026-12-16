@@ -1,0 +1,1 @@
+# Yapay_zeka_uygulamalar-_BL237_FINAL
