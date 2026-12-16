@@ -1,4 +1,5 @@
-# Yapay_zeka_uygulamalar-_BL237_FINAL
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem.ipynb)
+
 # TÜBİTAK BİLGEM (Bilge-embedding-1B) ile Türkçe Anlamsal Arama
 
 Bu proje, Yapay Zeka dersi kapsamında TÜBİTAK BİLGEM tarafından geliştirilen **Bilge-embedding-1B** modeli kullanılarak Google Colab (T4 GPU) üzerinde hazırlanmış temel bir Türkçe anlamsal arama (semantic retrieval) uygulamasıdır.
@@ -11,7 +12,7 @@ Girilen Türkçe soruyu ve hedef metin parçalarını 2048 boyutlu anlam vektör
 * **Benzerlik Skoru:** `0.5594`
 
 ## Nasıl Çalıştırılır?
-1. `bilge_embedding_demo.ipynb` dosyasını açın ve en üstteki **Open in Colab** butonuna tıklayın.
+1. `bilgem.ipynb` dosyasını açın veya yukarıdaki **Open in Colab** butonuna tıklayın.
 2. **Çalışma Zamanı → Çalışma zamanı türünü değiştir** menüsünden **T4 GPU** seçin.
 3. Hugging Face üzerinde `BILGEM-AI/Bilge-embedding-1B` modeline erişim izni alıp **Read** token ile giriş yapın.
 4. Hücreleri sırayla çalıştırın.
