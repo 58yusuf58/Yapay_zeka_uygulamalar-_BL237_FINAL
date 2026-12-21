@@ -1,3 +1,5 @@
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1_1.ipynb)
+
 # BİLGEM AI — v1.1
 
 TÜBİTAK BİLGEM tarafından geliştirilen **[BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)** modeli üzerine kurulu, bağlam duyarlı Türkçe asistan ve hibrit bilgi arama uygulaması.
