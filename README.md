@@ -1,26 +1,34 @@
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem.ipynb)
+# BİLGEM AI — v1.1
 
-# TÜBİTAK BİLGEM (Bilge-embedding-1B) ile Türkçe Anlamsal Arama
+TÜBİTAK BİLGEM tarafından geliştirilen **[BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)** modeli üzerine kurulu, bağlam duyarlı Türkçe asistan ve hibrit bilgi arama uygulaması.
 
-Bu proje, Yapay Zeka dersi kapsamında TÜBİTAK BİLGEM tarafından geliştirilen **Bilge-embedding-1B** modeli kullanılarak Google Colab (T4 GPU) üzerinde hazırlanmış temel bir Türkçe anlamsal arama (semantic retrieval) uygulamasıdır.
+## Temel Özellikler
+- **İkinci LLM / Ücretli API Yok:** Metin üretimi yerine embedding tabanlı niyet algılama, bağlam takibi ve kaynak getirme kullanır.
+- **Max-Sim Niyet Algılama:** Selamlaşma, hal-hatır, tanışma (`intro`), teşekkür, vedalaşma, yardım, yetenek sorgusu ve temizleme niyetlerini örnek-bazlı benzerlikle ayırır.
+- **Konuşma Bağlamı (`ContextManager`):** Kısa takip sorularını (ör. *"Peki belirtileri?"*) önceki konuyla ilişkilendirir, konu değişiminde eski konuyu sıfırlayabilir.
+- **Güvenli Yerel İşlevler:** `eval()` kullanmadan AST tabanlı matematik hesabı ve `Europe/Istanbul` saat/tarih sorguları.
+- **Hibrit Bilgi Havuzu:** `Bilge-embedding-1B` vektör araması ile `BM25Okapi` birleşik sıralaması; `TXT`, `MD`, `CSV`, `PDF` ve `DOCX` desteği; SHA-256 mükerrer kontrolü ve `bilgem_v1_1_cache/` disk önbelleği.
+- **Eşikli Web Fallback:** Yerel havuzda eşleşme çıkmadığında TR/EN Wikipedia özetleri ve DuckDuckGo sonuçlarını `Bilge-embedding-1B` ile puanlayıp düşük skorlu sonuçları eler.
+- **Gradio Arayüzü:** Sohbet geçmişi, belge/elle metin ekleme, `top_k` ve minimum benzerlik eşiği ayarları, tek tuşla sohbet+bağlam temizleme ve GPU/VRAM durumu.
 
-## Ne Yapar?
-Girilen Türkçe soruyu ve hedef metin parçalarını 2048 boyutlu anlam vektörlerine (embedding) dönüştürür. Kelime eşleştirmesi yerine anlamsal yakınlığı ölçerek soruya en uygun belgeyi benzerlik skoruyla birlikte getirir.
+## Dosyalar
+- `bilgem_v1_0.ipynb` — Önceki sürüm (korundu).
+- `bilgem_v1_1.ipynb` — Bağlam, hibrit arama ve web fallback eklenmiş güncel sürüm.
 
-* **Örnek Sorgu:** "Tansiyonu yüksek olan biri günlük hayatında nelere dikkat etmeli?"
-* **Eşleşen Belge:** "Hipertansiyon hastalarına tuz tüketimini azaltmaları, düzenli yürüyüş yapmaları ve kilo vermeleri önerilir."
-* **Benzerlik Skoru:** `0.5594`
+## Kurulum ve Çalıştırma (Google Colab)
+1. Çalışma zamanında **T4 GPU** (veya CPU) seçin.
+2. Hücreleri yukarıdan aşağıya sırayla çalıştırın.
+3. İlk kurulum hücresinde `datasets` ile `huggingface-hub` çakışma uyarısı çıkarsa model yükleme/arama akışını etkilemez; gerekirse `huggingface-hub<2.0,>=0.25.0` sabitleyebilirsiniz.
+4. Hugging Face hesabınızla (`login()`) lisanslı `BILGEM-AI/Bilge-embedding-1B` erişimini doğrulayın.
+5. Son hücrede açılan Gradio arayüzünden belge yükleyip sohbete başlayın.
 
-## Nasıl Çalıştırılır?
-1. `bilgem.ipynb` dosyasını açın veya yukarıdaki **Open in Colab** butonuna tıklayın.
-2. **Çalışma Zamanı → Çalışma zamanı türünü değiştir** menüsünden **T4 GPU** seçin.
-3. Hugging Face üzerinde `BILGEM-AI/Bilge-embedding-1B` modeline erişim izni alıp **Read** token ile giriş yapın.
-4. Hücreleri sırayla çalıştırın.
+## Teknik Sınırlar
+- `Bilge-embedding-1B` üretken bir dil modeli değildir; yanıtlar kaynak pasajlarından, diyalog akışlarından veya yerel araçlardan gelir.
+- Taranmış PDF'ler için OCR dahil değildir; yalnızca metin katmanı okunur.
 
-## Kullanılan Teknolojiler
-* **Model:** `BILGEM-AI/Bilge-embedding-1B` (TÜBİTAK BİLGEM)
-* **Kütüphaneler:** PyTorch, Transformers, Sentence Transformers
-* **Ortam:** Google Colab (NVIDIA Tesla T4 GPU)
-
----
-*Built with Bilge — Model, `bilge-community-1.0` lisansı kapsamında kullanılmıştır.*
+## Değişiklik Günlüğü (v1.0 → v1.1)
+- Prototip ortalaması yerine Max-Sim niyet sınıflandırma ve `intro` desteği eklendi.
+- `ContextManager` ile takip sorusu birleştirme ve sohbet temizleme senkronizasyonu eklendi.
+- `Bilge-embedding-1B` + `BM25` hibrit arama ve disk önbelleği eklendi.
+- AST matematik hesaplayıcı ve `Europe/Istanbul` saat/tarih desteği eklendi.
+- Eşikli TR/EN Wikipedia + DuckDuckGo fallback ve Gradio bellek durumu göstergesi eklendi.
