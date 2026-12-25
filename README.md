@@ -1,13 +1,7 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem.ipynb)
 
 
-# BİLGEM AI v2.0 — Yerli Odaklı Çok Modlu Yapay Zekâ Asistanı
 
-**Ders:** BL237 Yapay Zeka Uygulamaları (Final Projesi)  
-**Okul / Bölüm:** Çukurova Üniversitesi Kozan MYO — Bilgisayar Programcılığı  
-**Öğrenci:** YUSUFU ZİYA İNAN (2025688033)
-
----
 
 ## Proje Özeti
 
