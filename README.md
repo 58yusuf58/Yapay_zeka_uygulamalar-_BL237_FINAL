@@ -1,7 +1,6 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1.ipynb)
 
-
-
+# BİLGEM AI v2.0
 
 ## Proje Özeti
 
@@ -28,14 +27,17 @@ Tek bir ücretsiz **Google Colab T4 GPU (15 GB VRAM)** üzerinde dinamik bellek 
 
 ## Kurulum ve Çalıştırma (Google Colab)
 
-1. Yukarıdaki **Open In Colab** butonuna tıklayarak `bilgem.ipynb` dosyasını açın.
+1. Yukarıdaki **Open In Colab** butonuna tıklayarak `bilgem_v1.ipynb` dosyasını açın.
 2. Menüden **Çalışma Zamanı → Çalışma zamanı türünü değiştir → T4 GPU** seçeneğini aktif edin.
 3. Gerekli paketleri kurun (`pip install -r requirements.txt`) ve hücreleri sırayla çalıştırın.
 4. Son hücrede oluşan `*.gradio.live` bağlantısı üzerinden web arayüzünü kullanabilirsiniz.
 
 ## Teslim Dosyaları
 
-- `bilgem.ipynb` — Google Colab kaynak kodu
+- `bilgem_v1.ipynb` — Google Colab kaynak kodu
 - `BL237_Final_Raporu_Yusufu_Ziya_Inan.pdf` — 10 otomatik test senaryosunu ve mimariyi içeren final raporu
 - `requirements.txt` — Python bağımlılık listesi
 - `uretilen_gorsel.png` — SDXL-Turbo test çıktısı örneği
+
+![SDXL-Turbo Test Çıktısı](uretilen_gorsel.png)
+
