@@ -207,4 +207,27 @@ def test_ui_palette_controls_and_notebook_json_ast_validation(tmp_path: Path):
         assert c.get("outputs") == [] and c.get("execution_count") is None
         src = "".join(c["source"])
         py_lines = [ln for ln in src.splitlines() if not ln.lstrip().startswith(("%%", "%", "!"))]
-        ast.parse("\n".join(py_lines), filename=f"bilgem_v1_cell_{idx}.py")
+        tree = ast.parse("\n".join(py_lines), filename=f"bilgem_v1_cell_{idx}.py")
+        # Notebook'taki tüm bilgem_core importlarının gerçek modüllerle eşleştiğini doğrula
+        import importlib
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("bilgem_core"):
+                mod = importlib.import_module(node.module)
+                for alias in node.names:
+                    assert hasattr(mod, alias.name), f"{node.module} içinde {alias.name} eksik"
+
+    # Colab klonlama hücresinde temiz yenileme & sys.modules önbellek temizliği olmalı
+    repo_src = "".join(code_cells[cell_ids.index("bl237_repo")]["source"])
+    assert "shutil.rmtree" in repo_src and "sys.modules.pop" in repo_src and "invalidate_caches" in repo_src
+
+    # launch_gradio_app imzası & Gradio kuruluysa gerçek Blocks dry-run kontrolü
+    import importlib.util, inspect
+    sig = inspect.signature(launch_gradio_app)
+    assert "platform" in sig.parameters and "share" in sig.parameters
+    if importlib.util.find_spec("gradio") is not None:
+        import gradio as gr
+        from bilgem_core.ui import build_ui
+        demo = build_ui(platform)
+        assert isinstance(demo, gr.Blocks)
+        assert getattr(demo, "_bilgem_theme", None) is not None
+        assert getattr(demo, "_bilgem_css", "") == CUSTOM_CSS

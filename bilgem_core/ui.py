@@ -525,8 +525,10 @@ def build_gradio_app(platform: BilgemPlatform):
     theme = build_dark_theme()
     blocks_params = inspect.signature(gr.Blocks.__init__).parameters
     blocks_kwargs: Dict[str, Any] = {"title": "BİLGEM AI — Hibrit Türkçe Yapay Zekâ Platformu"}
+    theme_in_blocks = False
     if "theme" in blocks_params:
         blocks_kwargs["theme"] = theme
+        theme_in_blocks = True
     if "css" in blocks_params:
         blocks_kwargs["css"] = CUSTOM_CSS
 
@@ -540,6 +542,8 @@ def build_gradio_app(platform: BilgemPlatform):
         chatbot_kwargs["type"] = "messages"
     if "show_copy_button" in chatbot_params:
         chatbot_kwargs["show_copy_button"] = True
+    elif "buttons" in chatbot_params:
+        chatbot_kwargs["buttons"] = ["copy"]
     if "placeholder" in chatbot_params:
         chatbot_kwargs["placeholder"] = (
             "### BİLGEM AI'a Hoş Geldiniz\n"
@@ -786,6 +790,7 @@ def build_gradio_app(platform: BilgemPlatform):
 
     demo._bilgem_theme = theme  # type: ignore[attr-defined]
     demo._bilgem_css = CUSTOM_CSS  # type: ignore[attr-defined]
+    demo._bilgem_theme_in_blocks = theme_in_blocks  # type: ignore[attr-defined]
     return demo
 
 
@@ -793,10 +798,29 @@ def launch_gradio_app(platform: BilgemPlatform, share: bool = True, **launch_ove
     """Gradio 5 ve Gradio 6 uyumlu başlatıcı (özel koyu tema ve CSS otomatik bağlanır)."""
     demo = build_gradio_app(platform)
     launch_params = inspect.signature(demo.launch).parameters
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in launch_params.values())
+    theme_in_blocks = bool(getattr(demo, "_bilgem_theme_in_blocks", False))
+
     kwargs: Dict[str, Any] = {"share": share}
-    if "theme" in launch_params:
+    if "theme" in launch_params or (accepts_var_kw and not theme_in_blocks):
         kwargs["theme"] = getattr(demo, "_bilgem_theme", None)
-    if "css" in launch_params:
+    if "css" in launch_params or (accepts_var_kw and not theme_in_blocks):
         kwargs["css"] = getattr(demo, "_bilgem_css", CUSTOM_CSS)
     kwargs.update(launch_overrides)
     return demo.queue().launch(**kwargs)
+
+
+build_ui = build_gradio_app
+
+__all__ = [
+    "CUSTOM_CSS",
+    "MODE_CHOICES",
+    "REASONING_CHOICES",
+    "STARTER_CARDS",
+    "build_dark_theme",
+    "format_status_bar",
+    "format_file_list",
+    "build_gradio_app",
+    "build_ui",
+    "launch_gradio_app",
+]

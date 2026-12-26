@@ -204,6 +204,14 @@ class MathEngine:
         }
 
 
+_DEFAULT_MATH_ENGINE = MathEngine()
+
+
+def safe_math(text: str) -> Optional[Dict[str, Any]]:
+    """AST beyaz listesi + SymPy doğrulamalı güvenli matematik kestirme fonksiyonu."""
+    return _DEFAULT_MATH_ENGINE.solve(text)
+
+
 # =============================================================================
 # 2) TÜRKİYE SAAT DİLİMİ VE TARİH ARİTMETİĞİ ARACI
 # =============================================================================
