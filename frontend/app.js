@@ -208,8 +208,20 @@ function setPipelineStage(activeStage) {
   });
 }
 
-function scrollToBottom() {
-  el.chatScroll.scrollTo({ top: el.chatScroll.scrollHeight, behavior: "smooth" });
+function scrollToBottom(instant = false) {
+  if (!el.chatScroll) return;
+  const applyScroll = () => {
+    if (instant) {
+      const prev = el.chatScroll.style.scrollBehavior;
+      el.chatScroll.style.scrollBehavior = "auto";
+      el.chatScroll.scrollTop = el.chatScroll.scrollHeight;
+      el.chatScroll.style.scrollBehavior = prev;
+    } else {
+      el.chatScroll.scrollTop = el.chatScroll.scrollHeight;
+    }
+  };
+  applyScroll();
+  requestAnimationFrame(applyScroll);
 }
 
 // =========================== '+' BELGE EKLENTİ YÖNETİMİ ===========================
@@ -491,10 +503,11 @@ async function sendMessage(rawText) {
           assistant.metaEl.classList.remove("hidden");
           assistant.metaEl.innerHTML = `<span class="meta-tag">BİLGE Router → ${escapeHtml(payload.intent)} (${payload.intent_score})</span>`;
           renderSourcesBox(assistant.sourcesEl, payload.sources, payload.origin);
+          scrollToBottom(true);
         } else if (evName === "token") {
           fullText += payload.token || "";
           assistant.bodyEl.innerHTML = `${renderMarkdown(fullText)}<span class="stream-cursor"></span>`;
-          scrollToBottom();
+          scrollToBottom(true);
         } else if (evName === "done") {
           setPipelineStage("done");
           const ms = Math.round(payload.latency_ms ?? (performance.now() - startClient));
@@ -504,6 +517,7 @@ async function sendMessage(rawText) {
           assistant.bodyEl.innerHTML = renderMarkdown(fullText);
           assistant.metaEl.classList.remove("hidden");
           assistant.metaEl.innerHTML += `<span class="meta-tag time-tag">⚡ ${ms} ms</span>`;
+          scrollToBottom(false);
         } else if (evName === "error") {
           throw new Error(payload.detail || "Bilinmeyen hata");
         }
