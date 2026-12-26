@@ -1,4 +1,4 @@
-"""FastAPI istek ve yanıt şemaları (Pydantic v2 — v4.0 Pro %100 BİLGE)."""
+"""FastAPI istek ve yanıt şemaları (Pydantic v2 — v4.0 Pro)."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ class HistoryMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """Sohbet, belge RAG, çok turlu hafıza ve mod seçicili akış giriş şeması."""
+    """Sohbet, belge RAG, 3 katmanlı hafıza ve mod seçicili akış giriş şeması."""
 
     message: str = Field(default="", description="Kullanıcının Türkçe veya teknik sorgusu.")
     history: List[HistoryMessage] = Field(default_factory=list)
     session_id: Optional[str] = Field(
         default=None,
         max_length=120,
-        description="Çok turlu kayan pencere hafızası için oturum kimliği.",
+        description="Üç katmanlı oturum hafızası için izole oturum kimliği.",
     )
     mode: str = Field(
         default="genel",
@@ -30,7 +30,7 @@ class ChatRequest(BaseModel):
         description="Asistan modu: genel | analist | kodlama | ozetleyici.",
     )
     top_k: int = Field(default=4, ge=1, le=10)
-    min_score: float = Field(default=0.18, ge=0.0, le=0.95)
+    min_score: float = Field(default=0.45, ge=0.0, le=0.95)
     use_web: bool = Field(default=True, description="Güncel bilgi gerektiğinde web araması yap.")
     # '+' butonuyla eklenen belge kaynağı (yalnızca PDF/DOCX/TXT/MD/CSV)
     attached_doc_source: Optional[str] = Field(default=None, max_length=160)
@@ -59,6 +59,23 @@ class ChatResponse(BaseModel):
     latency_ms: float
     stage_timings: Dict[str, float] = Field(default_factory=dict)
     engine_mode: str
+    agent_path: str = "fast_path"
+    sub_queries: List[str] = Field(default_factory=list)
+    memory_facts: Dict[str, str] = Field(default_factory=dict)
+
+
+class MemorySnapshotResponse(BaseModel):
+    """Belirli bir oturumun 3 katmanlı hafıza özeti (UI popover ve testler için)."""
+
+    session_id: str
+    facts: Dict[str, str] = Field(default_factory=dict)
+    turn_count: int = 0
+    window_messages: int = 0
+    rolling_summary_count: int = 0
+    rolling_summary: List[str] = Field(default_factory=list)
+    semantic_indexed_turns: int = 0
+    last_topic: str = ""
+    has_code: bool = False
 
 
 class AttachmentPrepareResponse(BaseModel):
@@ -102,7 +119,7 @@ class DocumentListResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Sistem sağlık, pre-load hazır durumu ve aktif BİLGE özeti."""
+    """Sistem sağlık, pre-load hazır durumu ve aktif motor özeti."""
 
     status: str
     models_ready: bool

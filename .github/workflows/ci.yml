@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Syntax, Notebook & Secret Checks (CPU-only)
+    name: Syntax, Notebook, Assets & Privacy Checks (CPU-only)
     runs-on: ubuntu-latest
 
     steps:
@@ -24,11 +24,12 @@ jobs:
         run: |
           python -m py_compile backend/*.py tests/*.py
 
-      - name: Validate Colab notebook JSON and SVG assets
+      - name: Validate Colab notebook JSON, SVG assets and README links
         run: |
           python - <<'PY'
           import json
           import pathlib
+          import re
           import xml.etree.ElementTree as ET
 
           nb_path = pathlib.Path("notebooks/bilgem_colab_server.ipynb")
@@ -37,21 +38,31 @@ jobs:
           nb_text = json.dumps(nb)
           assert "unsloth/Qwen3-8B-bnb-4bit" in nb_text
           assert "HF_HUB_ENABLE_HF_TRANSFER" in nb_text
+          assert "torch.cuda.is_available()" in nb_text
+          assert "cuda_8b" in nb_text
 
           for svg in (
               "assets/bilgem-banner-dark.svg",
               "assets/bilgem-banner-light.svg",
               "assets/bilgem-logo.svg",
-              "assets/bilgem-metrics.svg",
+              "assets/colab-launch-btn.svg",
               "assets/theme-swatches.svg",
               "assets/divider.svg",
           ):
               ET.fromstring(pathlib.Path(svg).read_text(encoding="utf-8"))
           assert pathlib.Path("assets/social-preview.png").is_file()
-          print("Notebook JSON, SVG & Social Preview assets verified.")
+
+          readme = pathlib.Path("README.md").read_text(encoding="utf-8")
+          for link in re.findall(r'(?:src|srcset|href)="([^"]+)"|\]\(([^)]+)\)', readme):
+              target = (link[0] or link[1]).strip()
+              if not target or target.startswith(("http://", "https://", "#", "mailto:")):
+                  continue
+              clean = target.split("#")[0]
+              assert pathlib.Path(clean).exists(), f"Broken README link: {target}"
+          print("Notebook JSON, SVG, Social Preview & README links verified.")
           PY
 
-      - name: Scan repository for accidental secrets or tokens
+      - name: Scan repository for accidental secrets, tokens or local Windows paths
         run: |
           python - <<'PY'
           import pathlib
@@ -65,16 +76,17 @@ jobs:
               r"AKIA[0-9A-Z]{16}",
               r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY",
               r"HF_TOKEN\s*=\s*hf_",
+              r"[A-Za-z]:\\Users\\",
           ]
           skip_ext = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf"}
           hits = []
           for p in pathlib.Path(".").rglob("*"):
-              if not p.is_file() or ".git" in p.parts or p.suffix.lower() in skip_ext:
+              if not p.is_file() or ".git" in p.parts or ".venv" in p.parts or p.suffix.lower() in skip_ext:
                   continue
               txt = p.read_text(encoding="utf-8", errors="ignore")
               for pat in patterns:
                   if re.search(pat, txt):
                       hits.append((str(p), pat))
-          assert not hits, f"Secret leak detected: {hits}"
-          print("Secret scan passed (0 leaks).")
+          assert not hits, f"Secret or PII leak detected: {hits}"
+          print("Secret & privacy scan passed (0 leaks).")
           PY

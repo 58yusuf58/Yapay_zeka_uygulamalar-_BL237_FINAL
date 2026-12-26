@@ -11,84 +11,47 @@
 <br />
 <br />
 
-**Türkçe odaklı, `Bilge-embedding-1B` (CUDA FP16) + `Qwen3-8B` (4-bit NF4) tabanlı; hızlı belge analizi (RAG), gerçek web sayfası okuma ve 5 temalı modern arayüz sunan yapay zekâ asistanı.**
-
-<p>
-  <a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb">
-    <img src="https://img.shields.io/badge/Google%20Colab-T4%20GPU%20%C3%87al%C4%B1%C5%9Ft%C4%B1r-D98245?style=flat-square&labelColor=17181C&logo=googlecolab&logoColor=D98245" alt="Open In Colab" />
-  </a>
-  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v4.0%20Pro-D98245?style=flat-square&labelColor=17181C" alt="Sürüm v4.0 Pro" />
-  <img src="https://img.shields.io/badge/Python-3.11+-2FA89B?style=flat-square&labelColor=17181C&logo=python&logoColor=ECE8E1" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/FastAPI-Async%20SSE-2FA89B?style=flat-square&labelColor=17181C&logo=fastapi&logoColor=ECE8E1" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/PyTorch-CUDA%20FP16%20%2F%204--bit-D98245?style=flat-square&labelColor=17181C&logo=pytorch&logoColor=ECE8E1" alt="PyTorch CUDA" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-Apache%202.0-2FA89B?style=flat-square&labelColor=17181C" alt="License Apache 2.0" />
-  </a>
-  <a href="docs/test_raporu.md">
-    <img src="https://img.shields.io/badge/Testler-23%2F23%20PASS-2FA89B?style=flat-square&labelColor=17181C" alt="Testler 23/23 PASS" />
-  </a>
-</p>
+**BİLGEM AI**, kendi PDF/Word belgelerinizi okuyup analiz edebilen, güncel sorularda interneti araştıran, kod yazabilen, uzun metinleri özetleyen ve sohbet boyunca söylediklerinizi unutmayan ücretsiz, açık kaynaklı bir Türkçe yapay zekâ asistanıdır. Bilgisayarınıza ağır kurulum yapmadan doğrudan **Google Colab** üzerinden ücretsiz **T4 GPU** ile çalışır.
 
 <br />
 
-<img src="assets/bilgem-metrics.svg" alt="Doğrulanmış Performans ve VRAM Metrikleri" width="100%" />
+### 🚀 Hemen Deneyin — Bilgisayara Kurulum Yok
+
+<a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb">
+  <img src="assets/colab-launch-btn.svg" alt="Google Colab'da Tek Tıkla Başlat" width="480" />
+</a>
+
+<br />
+
+> **3 Adımda Kullanıma Hazır:**
+> **1.** Yukarıdaki butona tıkla → **2.** Üst menüden **Çalışma Zamanı → T4 GPU** seç ve **Tümünü Çalıştır**'a bas → **3.** Ekranda çıkan `trycloudflare.com` linkine tıkla ve kullanmaya başla.
+
+<br />
+
+<p>
+  <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v4.0%20Pro-D98245?style=flat-square&labelColor=17181C" alt="Sürüm v4.0 Pro" />
+  <img src="https://img.shields.io/badge/Python-3.11+-2FA89B?style=flat-square&labelColor=17181C&logo=python&logoColor=ECE8E1" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/FastAPI-Async%20SSE-2FA89B?style=flat-square&labelColor=17181C&logo=fastapi&logoColor=ECE8E1" alt="FastAPI" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/Lisans-Apache%202.0-D98245?style=flat-square&labelColor=17181C" alt="Apache 2.0" />
+  </a>
+</p>
 
 </div>
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## İçindekiler
+## Ne İşe Yarar?
 
-- [Öne Çıkan Özellikler](#öne-çıkan-özellikler)
-- [Sistem Mimarisi](#sistem-mimarisi)
-- [Ekran Görüntüleri](#ekran-görüntüleri)
-- [Kullanılan Modeller ve Teknoloji Yığını](#kullanılan-modeller-ve-teknoloji-yığını)
-- [Hızlı Başlangıç](#hızlı-başlangıç)
-- [API ve Sorun Giderme](#api-ve-sorun-giderme)
-- [Proje Klasör Yapısı](#proje-klasör-yapısı)
-- [Test ve Performans](#test-ve-performans)
-- [Sürüm Geçmişi ve Yol Haritası](#sürüm-geçmişi-ve-yol-haritası)
-- [Tanıtım Videosu](#tanıtım-videosu)
-- [Geliştirici, Şeffaflık ve Kaynakça](#geliştirici-şeffaflık-ve-kaynakça)
+1. **Doğal Türkçe Sohbet & Hafıza:** Akıcı Türkiye Türkçesiyle konuşur; adınızı, tercihlerinizi, kod kısıtlarınızı ve 15–20 tur önceki konuşmaları oturum bazlı **3 katmanlı hafıza** ile hatırlar.
+2. **Belge Okuma ve Analiz (PDF/Word/TXT):** `+` butonuyla yüklediğiniz PDF, DOCX, TXT, MD ve CSV belgelerini milisaniyeler içinde tarar, kaynak göstererek analiz eder ve belgede olmayan bilgiyi uydurmaz.
+3. **Güncel Web Araştırması:** Güncel haber, kur, oyun veya teknik sorularda web sayfalarını gerçekten okuyup özetler; güvenilir kaynak (`>= %35`) bulamazsa uydurma yapmadan açıkça belirtir.
+4. **Kod Yazma & Canlı Önizleme:** Python, JavaScript, SQL, C# ve HTML/CSS kodları yazar; HTML/JS oyun ve tasarımlarını doğrudan arayüz içinde **Önizle** penceresinde klavye odağıyla çalıştırır.
+5. **5 Farklı Görsel Tema & Sade Arayüz:** Tek tıkla 4 uzman mod (`Genel`, `Analist`, `Kodlama`, `Özetleyici`), 5 hazır renk teması, özel vurgu rengi, çoklu sohbet geçmişi ve `.md` dışa aktarma sunar.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Öne Çıkan Özellikler
-
-- **Türkçe Anlamsal RAG (`Bilge-embedding-1B` · CUDA FP16):** TÜBİTAK BİLGEM tarafından geliştirilen 1B parametreli embedding modeliyle `%76 vektör + %24 Türkçe kök` hibrit skorlaması yapar; `rag` rotası yalnızca belge yüklendiğinde veya yüksek benzerlik (`>= 0.45`) bulunduğunda tetiklenir.
-- **Hızlı & Temiz Üretim (`unsloth/Qwen3-8B-bnb-4bit`):** Hazır 4-bit sıkıştırılmış model (`~5.5 GB`) `enable_thinking=False` ayarı, `<think>...</think>` akış temizleyicisi ve çoklu `eos_token_id` + `StoppingCriteria` korumasıyla durma sorunu yaşamadan doğal Türkiye Türkçesi üretir.
-- **Ultra Hızlı Belge Tarama (`PyMuPDF`):** Mesaj kutusundaki `+` butonu veya sol panel üzerinden **PDF, DOCX, TXT, MD, CSV** dosyalarını milisaniyeler içinde okur, cümle sınırlarını koruyarak parçalar ve toplu vektörleştirir.
-- **Gerçek Web Sayfası Okuma & Sıfır Halüsinasyon Kalkanı:** `ddgs` (`region="tr-tr"`) ve Türkçe Wikipedia API'den gelen en alakalı ilk 2 sayfanın gerçek HTML içeriği `httpx` + `BeautifulSoup` (`4 sn` timeout) ile temizlenip `~2000` karakterlik metne dönüştürülür; `Bilge-1B` benzerliği `< 0.35` olan çöp sonuçlar tamamen elenir.
-- **Çok Turlu Hafıza & 4 Asistan Modu:** Oturum başına son 8 mesajlık kayan pencere hafızası (*Sliding Window Memory*) ve tek tıkla seçilebilen **`💬 Genel`**, **`📄 Analist`**, **`💻 Kodlama`**, **`⚡ Özetleyici`** modları.
-- **5 Temalı Dinamik Ayarlar Paneli (`⚙️`):** `Bakır Grafit`, `Orman Adaçayı`, `Gece İndigo`, `Bordo Antrasit` ve `Kağıt (Açık Tema)` hazır paletleri, özel vurgu renk seçicisi, yazı boyutu, mesaj aralığı, noktalı grid dokusu ve parlamasız (`no-flash`) `localStorage` kalıcılığı.
-- **Profesyonel Sohbet UX:** Çoklu sohbet geçmişi (`+ Yeni Sohbet`), 4 hızlı başlangıç kartı, açılır-kapanır kaynak çekmecesi, her AI yanıtı altında **Kopyala / Yeniden Üret / `.md` İndir** butonları, Highlight.js + canlı HTML/CSS/JS önizleme, `Esc` ile akış durdurma ve akıllı scroll kilidi.
-- **Token Gerektirmeyen Canlı Erişim:** Google Colab T4 GPU üzerinde hesap/token istemeyen **Cloudflare Quick Tunnel** (`trycloudflare.com`).
-
-> **Neden Bu Mimari?** Ücretsiz Colab T4 GPU'nun 15 GB VRAM sınırında 14B modeller KV cache baskısı ve uzun indirme süresi yaratırken, hazır 4-bit `unsloth/Qwen3-8B-bnb-4bit` (~5.5 GB) hem `Bilge-embedding-1B` modelini CUDA FP16'da (~2 GB) tutmaya olanak tanır hem de ~6.5 GB güvenli bellek payı bırakır. Benzer şekilde web aramasında 2 satırlık arama özeti (snippet) uydurma riskini artırdığı için en alakalı sayfaların gerçek HTML içeriği temizlenip `Bilge-1B >= 0.35` eşiğiyle süzülür.
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Sistem Mimarisi
-
-```mermaid
-flowchart LR
-    U["Kullanıcı Tarayıcısı<br/>5 Temalı Editöryal UI"] -->|"HTTPS / SSE"| CF["Cloudflare Quick Tunnel<br/>(Token Gerektirmez)"]
-    CF --> API["FastAPI Pre-Load Sunucu<br/>(backend/main.py)"]
-    API --> RTR["Bilge-1B (CUDA FP16)<br/>4 Rotalı Akıllı Router"]
-    RTR -->|"chat"| CHAT["Doğrudan Sohbet<br/>(Son 8 Mesaj Hafıza)"]
-    RTR -->|"rag (>= 0.45)"| RAG["PyMuPDF + Belge Havuzu<br/>(PDF/DOCX/TXT/MD/CSV)"]
-    RTR -->|"code"| CODE["Kodlama Modu<br/>(Highlight.js + Önizle)"]
-    RTR -->|"web (>= 0.35)"| WEB["ddgs + Wikipedia TR<br/>+ BeautifulSoup HTML Okuma"]
-    CHAT --> LLM["Qwen3-8B (4-bit NF4)<br/>enable_thinking=False"]
-    RAG --> LLM
-    CODE --> LLM
-    WEB --> LLM
-    LLM -->|"SSE Stream (stage / sources / token / done)"| U
-```
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Ekran Görüntüleri
+## Arayüzden Görüntüler
 
 <div align="center">
   <img src="assets/theme-swatches.svg" alt="5 Hazır Sohbet Teması Palet Şeridi" width="100%" />
@@ -98,211 +61,180 @@ flowchart LR
 
 | Görünüm | Görünüm |
 | :---: | :---: |
-| ![Bakır Grafit Genel Sohbet](docs/screenshots/01_genel_sohbet.png)<br />**1. Genel Sohbet (`Bakır Grafit`):** Sol bakır vurgu çizgili editöryal akış, SVG BİLGE monogramı ve sade mesaj aksiyon çubuğu. | ![5 Temalı Ayarlar Çekmecesi](docs/screenshots/02_tema_ayarlari.png)<br />**2. Ayarlar Paneli (`⚙️`):** 5 hazır tema paleti, özel vurgu renk seçicisi, yazı boyutu, mesaj aralığı ve noktalı grid ayarı. |
-| ![Belge RAG ve Kaynak Çekmecesi](docs/screenshots/03_belge_rag_analizi.png)<br />**3. Belge / RAG Analizi (`Orman Adaçayı`):** `+` butonuyla belge yükleme, `Analist` modu ve açılır-kapanır kaynak çekmecesi. | ![Kodlama ve Highlight.js](docs/screenshots/04_kod_yazma.png)<br />**4. Kodlama Modu (`Bakır Grafit`):** Sözdizimi renklendirmeli Python kod bloğu ve tek tıkla kopyalama. |
+| ![Genel Sohbet](docs/screenshots/01_genel_sohbet.png)<br />**1. Genel Sohbet (`Bakır Grafit`):** Sade editöryal mesaj akışı, SVG BİLGE monogramı ve dinamik motor durumu. | ![Tema Ayarları](docs/screenshots/02_tema_ayarlari.png)<br />**2. Ayarlar Paneli (`⚙️`):** 5 hazır tema, özel vurgu renk seçici, yazı boyutu, aralık ve noktalı doku ayarı. |
+| ![Belge RAG ve Hafıza](docs/screenshots/03_belge_rag_hafiza.png)<br />**3. Belge Analizi & 3 Katmanlı Hafıza (`Orman Adaçayı`):** Belge kaynak çekmecesi, Analist modu ve canlı Hafıza paneli. | ![Kodlama ve Canlı Önizleme](docs/screenshots/04_kodlama_onizleme.png)<br />**4. Kodlama & Canlı Önizleme (`Bakır Grafit`):** Sözdizimi renklendirmeli kod bloğu ve etkileşimli canlı önizleme penceresi. |
 
 <div align="center">
 
-![Kağıt Açık Tema Görünümü](docs/screenshots/05_acik_tema_kagit.png)
+![Kağıt Açık Tema](docs/screenshots/05_acik_tema_kagit.png)
 
-**5. Kağıt (Açık Tema):** Kırık beyaz editöryal zemin üzerinde yüksek kontrastlı okuma ve kod renklendirme görünümü.
+**5. Kağıt (Açık Tema):** Gündüz kullanımı için yüksek kontrastlı kırık beyaz okuma ve kod görünümü.
 
 </div>
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Kullanılan Modeller ve Teknoloji Yığını
-
-> **Lisans Notu:** Bu deponun kaynak kodları [Apache 2.0](LICENSE) lisanslıdır. Kullanılan üçüncü parti yapay zekâ model ağırlıkları kendi yayıncılarının lisans koşullarına tabidir.
-
-| Bileşen | Model / Kütüphane | Görev | Donanım / Hassasiyet | Lisans |
-| :--- | :--- | :--- | :--- | :--- |
-| **Embedding & RAG** | [`BILGEM-AI/Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) | Türkçe anlamsal belge arama, web skorlama ve yönlendirme | CUDA `FP16` (`batch_size=64`) | Model Kartı Lisansı (TÜBİTAK BİLGEM) |
-| **Üretim LLM** | [`unsloth/Qwen3-8B-bnb-4bit`](https://huggingface.co/unsloth/Qwen3-8B-bnb-4bit) | Türkçe sohbet, belge sentezi, kodlama (`enable_thinking=False`) | CUDA Hazır `4-bit` (~5.5 GB VRAM) | Apache 2.0 |
-| **API & Streaming** | `FastAPI` + `Uvicorn` | Asenkron REST ve gerçek zamanlı SSE token akışı | ASGI (Python 3.11+) | MIT / BSD |
-| **Belge Okuma** | `PyMuPDF (fitz)` + `python-docx` + `pypdf` | PDF, DOCX, TXT, MD, CSV hızlı metin çıkarımı | C++ / CPU | AGPL / MIT / BSD |
-| **Web Okuma** | `ddgs` + `httpx` + `BeautifulSoup4` + Wikipedia API | Arama, 4 sn timeout ile HTML temizleme ve `>= 0.35` filtreleme | Asenkron HTTP | MIT / BSD |
-| **Canlı Tünel** | `Cloudflare Quick Tunnel` (`cloudflared`) | Colab'dan token gerektirmeyen HTTPS web arayüzü yayını | Ücretsiz Quick Tunnel | Apache 2.0 |
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Hızlı Başlangıç
-
-### A) Google Colab (Ücretsiz T4 GPU — Önerilen)
-
-1. Üstteki **Google Colab** rozetine tıklayarak [`notebooks/bilgem_colab_server.ipynb`](notebooks/bilgem_colab_server.ipynb) dosyasını açın.
-2. **Çalışma zamanı → Çalışma zamanı türünü değiştir → T4 GPU** seçeneğini seçin.
-3. Sol menüdeki **Secrets (Anahtar)** bölümüne Hugging Face erişim anahtarınızı `HF_TOKEN` adıyla ekleyin ve **Not defteri erişimi** anahtarını açın (ek tünel/ngrok token'ı gerekmez).
-4. **Çalışma zamanı → Tümünü çalıştır** komutunu verin; `/tmp/uvicorn.log` üzerinden model yükleme ilerlemesini canlı izleyin.
-
-> **İlk Başlatma Süresi Notu:** `hf_transfer` (`HF_HUB_ENABLE_HF_TRANSFER=1`) ile paralel indirme ve hazır 4-bit `unsloth/Qwen3-8B-bnb-4bit` + `Bilge-embedding-1B` ön yüklemesi (*pre-load*) ilk kurulumda **yaklaşık 2–3 dakika** sürer. Hazır olduğunda tıklanabilir `https://....trycloudflare.com` bağlantısı ekranda görünür ve sonraki tüm yanıtlar saniyeler içinde gelir.
-
-### B) Yerel Bilgisayarda Çalıştırma
-
-```bash
-git clone https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL.git
-cd Yapay_zeka_uygulamalar-_BL237_FINAL
-
-python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# Linux / macOS:      source .venv/bin/activate
-
-pip install -r requirements.txt
-cp .env.example .env
-
-uvicorn backend.main:app --host 0.0.0.0 --port 8000
-```
-
-Tarayıcıda **`http://localhost:8000`** adresini açabilirsiniz. Düşük VRAM'li cihazlarda `BILGE_MODE=auto` otomatik olarak yerel hızlı CPU moduna geçer.
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## API ve Sorun Giderme
+## Meraklısı İçin Teknik Detaylar
 
 <details>
-<summary><strong>API Endpoint Özeti (FastAPI REST &amp; SSE)</strong></summary>
+<summary><strong>Sistem Mimarisi (Hafif T4 Ajan + 3 Katmanlı Hafıza)</strong></summary>
+
+<br />
+
+```mermaid
+flowchart LR
+    U["Kullanıcı Tarayıcısı<br/>5 Temalı Editöryal UI"] -->|"HTTPS / SSE"| CF["Cloudflare Quick Tunnel"]
+    CF --> API["FastAPI Pre-Load Sunucu<br/>(backend/main.py)"]
+    API --> MEM["3 Katmanlı Hafıza<br/>(backend/memory.py)"]
+    API --> AGT["Hafif T4 Ajanı & Router<br/>(backend/agent.py)"]
+    AGT -->|"Fast-Path"| CHAT["Doğrudan Sohbet / Bilgi"]
+    AGT -->|"Birleşik Soru"| DEC["Alt Soru Ayrıştırıcı"]
+    AGT -->|"rag (>= 0.45)"| RAG["PyMuPDF + Bilge-1B Hibrit RAG"]
+    AGT -->|"web (>= 0.35)"| WEB["ddgs + Wikipedia TR + BeautifulSoup"]
+    AGT -->|"code"| CODE["Kodlama + AST/Canvas Doğrulayıcı"]
+    AGT -->|"math / time"| DET["AST Matematik & TR Zaman (UTC+3)"]
+    MEM --> LLM["Qwen3-8B (4-bit · Colab T4)<br/>Dinamik stop_ids · output_guard"]
+    CHAT --> LLM
+    DEC --> LLM
+    RAG --> LLM
+    WEB --> LLM
+    CODE --> LLM
+    LLM -->|"SSE Stream (stage / sources / token / replace / done)"| U
+```
+
+</details>
+
+<details>
+<summary><strong>Kullanılan Modeller &amp; Teknoloji Tablosu</strong></summary>
+
+<br />
+
+| Bileşen | Model / Kütüphane | Görev | Ortam | Lisans |
+| :--- | :--- | :--- | :--- | :--- |
+| **Embedding & Hafıza** | [`BILGEM-AI/Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) | Türkçe RAG, web skorlama ve semantik sohbet içi geri çağırma | Colab T4 CUDA `FP16` | Model Kartı Lisansı (TÜBİTAK BİLGEM) |
+| **Üretim LLM** | [`unsloth/Qwen3-8B-bnb-4bit`](https://huggingface.co/unsloth/Qwen3-8B-bnb-4bit) | Türkçe sohbet, birleşik soru sentezi, analiz ve kodlama | Colab T4 Hazır `4-bit` (~5.5 GB) | Apache 2.0 |
+| **API & Akış** | `FastAPI` + `Uvicorn` | Asenkron REST ve gerçek zamanlı SSE token akışı | Python 3.11+ | MIT / BSD |
+| **Belge Okuma** | `PyMuPDF (fitz)` + `python-docx` + `pypdf` | PDF, DOCX, TXT, MD, CSV hızlı metin çıkarımı | CPU / C++ | AGPL / MIT / BSD |
+| **Web Okuma** | `ddgs` + `httpx` + `BeautifulSoup4` + Wikipedia API | Arama, 4 sn timeout ile HTML temizleme ve `>= 0.35` filtre | Asenkron HTTP | MIT / BSD |
+| **Canlı Tünel** | `Cloudflare Quick Tunnel` (`cloudflared`) | Hesap/token gerektirmeyen canlı HTTPS yayını | Colab T4 | Apache 2.0 |
+
+</details>
+
+<details>
+<summary><strong>API Endpoint Listesi</strong></summary>
 
 <br />
 
 | Metot | Uç Nokta | Açıklama |
 | :--- | :--- | :--- |
-| `GET` | `/` | 5 temalı önbelleksiz web arayüzünü (`frontend/index.html`) sunar. |
-| `GET` | `/api/health` | Pre-load durumunu, aktif motoru, PDF motorunu, VRAM durumunu ve parça sayısını döndürür. |
-| `GET` | `/api/modes` | 4 tek tıkla asistan modunun (`genel`, `analist`, `kodlama`, `ozetleyici`) ayarlarını listeler. |
-| `POST` | `/api/chat` | Çok turlu hafıza, mod seçimi, RAG ve web okuma destekli tek JSON yanıt üretir. |
-| `POST` | `/api/chat/stream` | `stage`, `sources`, `token` ve `done` olaylarını gerçek zamanlı SSE olarak akıtır. |
-| `POST` | `/api/attachments/prepare` | `+` butonuyla seçilen belgeyi PyMuPDF ile okur, toplu vektörleştirir ve `ms` sürelerini döndürür. |
-| `GET` | `/api/documents` | Bilgi havuzunda indekslenmiş tüm kaynakları ve parça sayılarını listeler. |
-| `POST` | `/api/documents/upload` | Birden fazla belgeyi (`PDF`, `DOCX`, `TXT`, `MD`, `CSV`) tek seferde yükler ve indeksler. |
-| `POST` | `/api/documents/text` | Elle yapıştırılan ham metni cümle sınırlarına göre parçalayıp havuza ekler. |
-| `DELETE` | `/api/documents/{source_name}` | Seçilen kaynağa ait tüm parçaları havuzdan kaldırır ve indeksi günceller. |
-| `POST` | `/api/documents/reset` | Bilgi havuzunu varsayılan örnek belgelere sıfırlar. |
+| `GET` | `/` | 5 temalı önbelleksiz web arayüzünü sunar. |
+| `GET` | `/api/health` | Motor durumu (`cuda_8b` / `no_llm`), VRAM, PDF motoru ve eşik ayarlarını döndürür. |
+| `GET` | `/api/modes` | 4 tek tıkla asistan modunun (`genel`, `analist`, `kodlama`, `ozetleyici`) ayarlarını döndürür. |
+| `POST` | `/api/chat` | Ajan, 3 katmanlı hafıza, RAG ve web okuma destekli tek JSON yanıt üretir. |
+| `POST` | `/api/chat/stream` | `stage`, `sources`, `token`, `replace` ve `done` olaylarını gerçek zamanlı SSE akıtır. |
+| `GET` | `/api/memory/{session_id}` | Oturumun 3 katmanlı hafıza özetini (gerçekler, tur, semantik indeks) döndürür. |
+| `POST` | `/api/memory/{session_id}/sync` | İstemci `localStorage` geçmişini arka uç oturum hafızasıyla senkronize eder. |
+| `DELETE` | `/api/memory/{session_id}` | Oturuma ait 3 katmanlı hafızayı tamamen sıfırlar. |
+| `POST` | `/api/attachments/prepare` | `+` butonuyla eklenen belgeyi PyMuPDF ile okur ve vektörleştirir. |
+| `GET` | `/api/documents` | Bilgi havuzundaki kaynakları ve parça sayılarını listeler. |
+| `POST` | `/api/documents/upload` | Birden fazla belgeyi (`PDF`, `DOCX`, `TXT`, `MD`, `CSV`) yükler ve indeksler. |
+| `POST` | `/api/documents/text` | Ham metni parçalayıp bilgi havuzuna ekler. |
+| `DELETE` | `/api/documents/{source_name}` | Seçilen kaynağı bilgi havuzundan kaldırır. |
+| `POST` | `/api/documents/reset` | Bilgi havuzunu başlangıç örnek belgelerine sıfırlar. |
 
 </details>
 
 <details>
-<summary><strong>Sorun Giderme ve İpuçları (Cloudflare DNS, VRAM, Yerel Mod)</strong></summary>
+<summary><strong>Proje Klasör Yapısı</strong></summary>
 
 <br />
 
-- **Cloudflare Quick Tunnel DNS Gecikmesi (`DNS_PROBE_FINISHED_NXDOMAIN`):** Yeni oluşturulan `*.trycloudflare.com` adresi ilk birkaç saniyede çözümlenmezse 15–20 saniye bekleyip yenileyin, Gizli Sekme deneyin veya `1.1.1.1` DNS kullanın.
-- **Colab İlk İndirme Süresi:** `HF_HUB_ENABLE_HF_TRANSFER=1` aktifken ~2–3 dakika sürer; ilerleme `/tmp/uvicorn.log` çıktısından izlenebilir.
-- **CPU / Düşük VRAM Testi:** Yerel bilgisayarda GPU olmadan hızlı doğrulama yapmak için ortam değişkenini `BILGE_MODE=local_light` olarak ayarlayabilirsiniz.
-- **Web Araması Sonuç Dönmüyorsa:** Bazı siteler bot koruması veya `4 sn` timeout nedeniyle HTML erişimini kısıtlayabilir; bu durumda sistem Türkçe Wikipedia özetine veya modelin kendi bilgisine güvenli düşüş yapar.
-
-</details>
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Proje Klasör Yapısı
-
 ```text
 Yapay_zeka_uygulamalar-_BL237_FINAL/
-├── .github/
-│   └── workflows/
-│       └── ci.yml                       # CPU tabanlı sözdizimi, notebook JSON, SVG ve güvenlik CI
+├── .github/workflows/ci.yml             # Sözdizimi, notebook kapısı, SVG, link & gizlilik CI
 ├── assets/
-│   ├── bilgem-banner-dark.svg           # Bakır Grafit koyu tema banner (1200x320)
-│   ├── bilgem-banner-light.svg          # Kağıt açık tema banner (1200x320)
-│   ├── bilgem-logo.svg                  # Minimalist geometrik BİLGE monogramı (512x512)
-│   ├── bilgem-metrics.svg               # Doğrulanmış VRAM/hız/test metrik kartı (1200x132)
-│   ├── divider.svg                      # Bakırdan turkuaza 1px minimalist ayırıcı
-│   ├── social-preview.png               # GitHub / sosyal paylaşım kapağı (1280x640)
-│   └── theme-swatches.svg               # 5 hazır sohbet teması önizleme şeridi
+│   ├── bilgem-banner-dark.svg           # Koyu tema banner (Bakır Grafit)
+│   ├── bilgem-banner-light.svg          # Açık tema banner (Kağıt)
+│   ├── bilgem-logo.svg                  # Geometrik BİLGE monogramı
+│   ├── colab-launch-btn.svg             # Belirgin Google Colab başlatma butonu
+│   ├── divider.svg                      # Minimalist ayırıcı çizgi
+│   ├── social-preview.png               # GitHub sosyal paylaşım kapağı (1280x640)
+│   └── theme-swatches.svg               # 5 hazır tema önizleme şeridi
 ├── backend/
-│   ├── __init__.py
-│   ├── bilge_engine.py                  # Bilge-1B (CUDA) + Qwen3-8B (4-bit), 4 mod, hafıza, router & SSE
-│   ├── config.py                        # .env tabanlı yapılandırma (HF_TRANSFER=1, WEB_MIN_SCORE=0.35)
+│   ├── agent.py                         # Hafif T4 ajanı: birleşik soru, kod doğrulayıcı/onarım, output_guard
+│   ├── bilge_engine.py                  # cuda_8b | no_llm çekirdek motor, dinamik Qwen3 stop_ids, SSE
+│   ├── config.py                        # .env yapılandırma (0.45 RAG / 0.35 Web eşiği)
 │   ├── document_store.py                # PyMuPDF (fitz) + DOCX/TXT/MD/CSV okuma ve parçalama
-│   ├── main.py                          # Asenkron FastAPI REST/SSE uç noktaları ve frontend servisi
-│   ├── schemas.py                       # Pydantic v2 istek/yanıt veri modelleri
-│   └── tools.py                         # AST matematik, TR tarih/saat, ddgs + Wikipedia + BeautifulSoup
+│   ├── main.py                          # FastAPI REST, SSE ve oturum hafızası uç noktaları
+│   ├── memory.py                        # 3 katmanlı oturum izoleli hafıza + zamir çözümleyici
+│   ├── schemas.py                       # Pydantic v2 istek/yanıt modelleri
+│   └── tools.py                         # AST matematik, UTC+3 zaman, ddgs + Wikipedia + BeautifulSoup
 ├── docs/
-│   ├── screenshots/
-│   │   ├── 01_genel_sohbet.png          # Bakır Grafit varsayılan sohbet görünümü
-│   │   ├── 02_tema_ayarlari.png         # Açık Ayarlar (⚙️) çekmecesi ve 5 tema paleti
-│   │   ├── 03_belge_rag_analizi.png     # Belge yükleme, Analist modu ve kaynak çekmecesi
-│   │   ├── 04_kod_yazma.png             # Highlight.js kod bloğu ve kopyalama
-│   │   └── 05_acik_tema_kagit.png       # Kağıt (Açık Tema) okuma ve kod görünümü
-│   ├── PROJE_RAPORU.md                  # Teknik mimari ve final proje raporu
-│   ├── canli_sunum_rehberi.md           # Canlı sunum akışı ve soru-cevap notları
-│   └── test_raporu.md                   # Otomatik üretilen 23/23 gerçek API test raporu
+│   ├── screenshots/                     # 5 güncel arayüz ekran görüntüsü
+│   ├── PROJE_RAPORU.md                  # Teknik mimari raporu
+│   └── test_raporu.md                   # Otomatik test, Playwright görsel & 120 senaryo raporu
 ├── frontend/
-│   ├── app.js                           # Multi-Chat, 5 tema kalıcılığı, SSE, aksiyonlar, akıllı scroll
-│   ├── index.html                       # Parlamasız tema yükleyici, Ayarlar (⚙️) çekmecesi, mod seçici
-│   └── styles.css                       # :root & [data-theme] dinamik CSS değişkenleri ve editöryal akış
+│   ├── app.js                           # Multi-Chat, 5 tema, Hafıza popover, SSE & klavye odaklı Önizle
+│   ├── index.html                       # Parlamasız tema yükleyici, dinamik motor durumu, 0.45 eşiği
+│   └── styles.css                       # 5 temalı CSS değişkenleri & duyarlı editöryal akış
 ├── notebooks/
-│   └── bilgem_colab_server.ipynb        # Colab T4 Pre-Load + /tmp/uvicorn.log + Cloudflare Quick Tunnel
+│   └── bilgem_colab_server.ipynb        # Sert GPU/llm_ready kapılı Colab T4 canlı sunucu defteri
 ├── tests/
-│   ├── __init__.py
 │   ├── run_and_report.py                # Otomatik docs/test_raporu.md üreticisi
-│   └── test_suite.py                    # 23 senaryolu uçtan uca pytest test paketi
-├── .env.example                         # Gizli değer içermeyen ortam değişkeni şablonu
+│   ├── test_100_prompts.py              # 100 senaryo + 20 turlu hafıza stres testi (yerel & canlı Colab)
+│   ├── test_diverse_prompts.py          # 5 alanda 24 rastgele & tuzak senaryo testi
+│   ├── test_suite.py                    # 23 çekirdek API, güvenlik, RAG ve stop_ids testi
+│   └── test_ui_visual.py                # Playwright 3 çözünürlük x 5 tema görsel & E2E denetimi
+├── .env.example
 ├── .gitignore
-├── CHANGELOG.md                         # v2.0 -> v4.0 Pro sürüm geçmişi
-├── LICENSE                              # Apache License 2.0
+├── CHANGELOG.md
+├── LICENSE
 ├── README.md
 └── requirements.txt
 ```
 
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
+</details>
 
-## Test ve Performans
+<details>
+<summary><strong>Test &amp; Performans Metrikleri (Yerel Boru Hattı vs. Canlı Colab T4)</strong></summary>
 
-Tüm uç noktalar [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) üzerinden gerçek FastAPI `TestClient` ile doğrulanır:
+<br />
+
+- **Dürüst Test Ayrımı:** Yerel bilgisayarda 8B model yüklenmez (`engine_mode="no_llm"`). Yerel testler gerçek FastAPI boru hattını, ajan yönlendirmesini, 3 katmanlı hafızayı, belge indekslemeyi, web filtresini ve Playwright arayüzünü doğrular; gerçek dil modeli kalitesi ise yalnızca canlı **Colab T4 (`cuda_8b`)** sunucusunda `BILGEM_LIVE_URL` ile ölçülür.
+- **Otomatik Test Paketleri:**
+  - `tests/test_suite.py` — 23 çekirdek API, belge, AST güvenlik, dinamik `stop_ids` ve SSE testi
+  - `tests/test_diverse_prompts.py` — 5 temel alanda 24 rastgele/tuzak senaryo testi
+  - `tests/test_100_prompts.py` — 10 kategori × 10 soru + 20 turlu hafıza stres testi (**120 senaryo**)
+  - `tests/test_ui_visual.py` — Playwright ile `1920x1080`, `1366x768`, `390x844` ve 5 temada görsel/E2E testi
+- Tüm ayrıntılı sonuçlar ve ölçümler için **[docs/test_raporu.md](docs/test_raporu.md)** dosyasını inceleyebilirsiniz.
 
 ```bash
-pytest -v tests/test_suite.py
-python tests/run_and_report.py
+# Yerel boru hattı ve Playwright görsel testleri (no_llm)
+pytest -v tests/test_suite.py tests/test_diverse_prompts.py tests/test_100_prompts.py tests/test_ui_visual.py
+
+# Canlı Colab T4 Qwen3-8B üzerinde 120 senaryonun tamamını çalıştırma
+BILGEM_LIVE_URL=https://ornek.trycloudflare.com python tests/test_100_prompts.py
 ```
 
-Aşağıdaki ölçümler doğrudan [`docs/test_raporu.md`](docs/test_raporu.md) gerçek test koşumundan alınmıştır:
+</details>
 
-| Ölçüm | Gerçek Sonuç | Bağlam |
-| :--- | :--- | :--- |
-| **Otomatik Test Başarısı** | **23 / 23 BAŞARILI** | Sağlık, RAG, PDF/DOCX, AST güvenlik, hafıza, 4 mod, `<think>` filtresi, web scraping, 5 tema UI |
-| **10 Ardışık Sorgu Gecikmesi (`T12`)** | Ort. `208.34 ms` (Min `15.95 ms`, P95 `311.66 ms`) | `BILGE_MODE=local_light` uçtan uca API çağrısı |
-| **Toplu Belge Tarama (`T14`)** | Okuma `11.94 ms` · İndeks `359.87 ms` · Toplam `445.6 ms` | 9 sayfa PDF (`PyMuPDF`) + 24 paragraf DOCX + 60 satır TXT (`+17` parça) |
-| **Tekil `+` PDF Okuma (`T15`)** | `1.09 ms` okuma | `POST /api/attachments/prepare` (`PyMuPDF`) |
-| **T4 GPU (15 GB) VRAM Bütçesi** | `Bilge-1B` FP16 (~2 GB) + `Qwen3-8B` 4-bit (~5.5 GB) | ~6.5 GB boş KV cache alanı (OOM korumalı) |
+<details>
+<summary><strong>Sık Sorulan Sorular &amp; Sorun Giderme</strong></summary>
 
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
+<br />
 
-## Sürüm Geçmişi ve Yol Haritası
+- **Colab'da `HF_TOKEN` nereye eklenir?**
+  Colab sol menüsündeki **Secrets (Anahtar)** bölümüne `HF_TOKEN` adıyla ekleyin ve *Not defteri erişimi* düğmesini açın. Token hiçbir kod hücresine yazılmaz.
+- **Colab defteri hata verip tüneli açmıyorsa?**
+  Defterde sert güvenlik kapısı vardır: `T4 GPU` seçili değilse veya `Qwen3-8B` yüklenemezse (`llm_ready=False`) tünel açılmaz ve `/tmp/uvicorn.log` içindeki `[BİLGE DEBUG]` nedeni doğrudan ekrana basılır. **Çalışma Zamanı → T4 GPU** seçili olduğundan emin olun.
+- **İlk açılış neden ~2–3 dakika sürer?**
+  `hf_transfer` ile `Bilge-embedding-1B` ve hazır 4-bit `Qwen3-8B` (~5.5 GB) ilk seferde Colab GPU belleğine ön yüklenir; hazır olunca tüm yanıtlar anında akmaya başlar.
+- **`trycloudflare.com` linki ilk saniyede açılmıyorsa?**
+  DNS yayılımı için 10–15 saniye bekleyip yenileyin veya Gizli Sekme deneyin.
+- **Arayüzde "LLM Bağlı Değil" uyarısı ne demek?**
+  Sunucu GPU'suz (`no_llm`) ortamda çalışıyor demektir; sahte yanıt üretmek yerine şeffaf biçimde Colab T4 bağlantısı gerektiğini bildirir.
 
-Detaylı sürüm notları için **[CHANGELOG.md](CHANGELOG.md)** dosyasını inceleyebilirsiniz.
-
-### Bilinen Sınırlar
-- **8B Model Bilgi Sınırı:** Yerel 4-bit 8B modelin yerleşik bilgisi eğitim kesim tarihiyle sınırlıdır; güncel olaylarda web araması açıksa gerçek sayfa içeriği çekilir, erişilemezse model uydurma yapmadan bilgi eksikliğini belirtir.
-- **Web Scraping Zaman Aşımı & Engeller:** Bazı siteler bot koruması veya `4 sn` zaman aşımı nedeniyle tam HTML döndürmeyebilir; bu durumda temiz arama/Wikipedia özetine veya model bilgisine güvenli düşüş yapılır.
-- **Taranmış Görüntü PDF'leri:** Dijital metin katmanı olmayan fotoğraf tabanlı PDF'ler için yerleşik OCR bulunmamaktadır.
-
-### Yol Haritası
-- [ ] Taranmış PDF belgeleri için opsiyonel hafif OCR katmanı
-- [ ] Kalıcı disk tabanlı vektör deposu (oturum kapandığında belgelerin korunması)
-- [ ] Çoklu belge karşılaştırma ve tablo çıkarma iyileştirmeleri
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Tanıtım Videosu
-
-- **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Geliştirici, Şeffaflık ve Kaynakça
-
-- **Geliştirici:** [@58yusuf58](https://github.com/58yusuf58)
-- **Proje Bağlamı:** BL237 Yapay Zekâ Uygulamaları Final Projesi · [Proje Raporu](docs/PROJE_RAPORU.md) · [Test Raporu](docs/test_raporu.md)
-- **Yapay Zekâ Desteği Şeffaflık Beyanı:** Bu projenin mimari tasarımı, FastAPI backend, çok temalı web arayüzü, otomatik test paketi ve dokümantasyon süreçlerinde yapay zekâ geliştirme asistanından destek alınmıştır. Tüm kodlar yerel ve canlı testlerden geçirilerek doğrulanmıştır.
-- **Güvenlik:** Repoda hiçbir API anahtarı, token veya gizli veri bulunmamaktadır; tüm gizli anahtarlar `.env` (Git dışı) veya Colab Secrets üzerinden okunur.
-- **Lisans:** Proje kaynak kodu [Apache License 2.0](LICENSE) ile lisanslanmıştır. Üçüncü parti model ağırlıkları kendi lisanslarına tabidir.
-
-### Kaynakça
-- TÜBİTAK BİLGEM — [Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)
-- Unsloth / Qwen — [unsloth/Qwen3-8B-bnb-4bit](https://huggingface.co/unsloth/Qwen3-8B-bnb-4bit)
-- [FastAPI](https://fastapi.tiangolo.com/) · [PyMuPDF (`fitz`)](https://pymupdf.readthedocs.io/) · [Sentence-Transformers](https://www.sbert.net/) · [Hugging Face Transformers](https://huggingface.co/docs/transformers/)
-- [BeautifulSoup4](https://www.crummy.com/software/BeautifulSoup/) · [Highlight.js](https://highlightjs.org/) · [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) · [Türkçe Wikipedia API](https://tr.wikipedia.org/w/api.php)
+</details>
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
@@ -312,6 +244,6 @@ Detaylı sürüm notları için **[CHANGELOG.md](CHANGELOG.md)** dosyasını inc
 
 <br />
 
-<sub>© 2026 <a href="https://github.com/58yusuf58">@58yusuf58</a> · Apache License 2.0 · <a href="#top">↑ Başa Dön</a></sub>
+<sub>Açık kaynak (<a href="LICENSE">Apache License 2.0</a>) · Geliştirici: <a href="https://github.com/58yusuf58">@58yusuf58</a> · <a href="CHANGELOG.md">Sürüm Geçmişi</a> · <a href="docs/test_raporu.md">Test Raporu</a> · <a href="#top">↑ Başa Dön</a></sub>
 
 </div>

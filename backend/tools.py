@@ -108,8 +108,8 @@ def safe_math(text: str) -> Optional[float]:
     if not expr or not re.search(r"\d", expr):
         return None
 
-    # En az bir ikili aritmetik işlem içermeli (yalnızca "-1" gibi tekli sayı reddedilir)
-    if not re.search(r"\d\s*[\+\-\*\/\%]\s*[\(\-\+]?\s*\d", expr):
+    # En az bir ikili aritmetik işlem içermeli (**, //, +, -, *, /, % dahil; tekli "-1" reddedilir)
+    if not re.search(r"\d\s*(?:\*\*|//|[\+\-\*\/\%])\s*[\(\-\+]?\s*\d", expr):
         return None
 
     # Açık matematik kelimesi veya *,/,+,% yoksa ve metin çok uzunsa (düz yazı) reddet
@@ -475,7 +475,7 @@ async def web_search_candidates(
                 scraped_ok += 1
 
     print(
-        f"[BİLGE DEBUG] [tools:web] q={search_q!r} | ddg={len(ddg_list)} | wiki={len(wiki_list)} | scraped={scraped_ok}",
+        f"[BİLGE DEBUG] [tools:web] raw_q={query!r} | search_q={search_q!r} | ddg={len(ddg_list)} | wiki={len(wiki_list)} | scraped={scraped_ok}",
         flush=True,
     )
     candidates: List[Dict[str, str]] = []

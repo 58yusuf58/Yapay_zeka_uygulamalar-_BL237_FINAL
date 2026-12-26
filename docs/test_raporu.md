@@ -1,266 +1,103 @@
-# BİLGEM AI v4.0 Pro (%100 BİLGE) — Otomatik Test ve Değerlendirme Raporu
+# BİLGEM AI v4.0 Pro — Otomatik Test, Ajan, Hafıza ve Görsel Denetim Raporu
 
-- **Rapor Tarihi:** 26.12.2026 18:47:04 (TR / UTC+3)
-- **Çalışma Ortamı:** Windows-10-10.0.26300-SP0 · Python 3.11.9
-- **Test Modu:** `BILGE_MODE=local_light` (4 GB VRAM güvenli yerel gerçek backend boru hattı · FastAPI `TestClient`)
-- **Çekirdek API Testleri:** **23/23 BAŞARILI** (`0` başarısız)
-- **5 Alanlı 24 Soruluk Test Seti (`tests/test_diverse_prompts.py`):** **24/24 BAŞARILI**
+- **Rapor Tarihi:** 26.12.2026 19:35:03 (TR / UTC+3)
+- **Çalışma Ortamı:** Windows · Python 3.11.9
+- **Test Ayrımı (Dürüst Raporlama):**
+  - **Aşama A (Yerel Boru Hattı + Playwright — `BILGE_MODE=no_llm`):** Bu rapordaki tüm yerel testler GPU'suz/yerel ortamda (`engine_mode="no_llm"`) gerçek FastAPI, RAG, ajan, 3 katmanlı hafıza ve Playwright tarayıcı denetimini doğrular. Yerel bilgisayarda 8B LLM yüklenmez ve yerel testler **asla** *gerçek Qwen3-8B geçti* olarak sunulmaz.
+  - **Aşama B (Canlı Colab T4 `cuda_8b` — 120 Senaryo):** Gerçek `unsloth/Qwen3-8B-bnb-4bit` + `Bilge-embedding-1B` (CUDA) doğrulaması yalnızca canlı Colab T4 URL'i ile `BILGEM_LIVE_URL=<URL> python tests/test_100_prompts.py` komutuyla yürütülür.
+- **Tam Otomatik Pytest + Playwright Özeti:** `PASS` — `29 passed, 2 warnings in 17.68s` (18.97 sn)
 
-> Bu rapor [`tests/run_and_report.py`](../tests/run_and_report.py) betiği tarafından gerçek backend kodu ve FastAPI uç noktaları üzerinden otomatik olarak üretilmiştir. Yerel bilgisayarda 4 GB VRAM sınırı nedeniyle 8B LLM yüklenmemiştir; gerçek `Qwen3-8B` canlı doğrulaması için Colab Tunnel URL'i ile `BILGEM_LIVE_URL=<URL> python tests/test_diverse_prompts.py` çalıştırılır.
+---
 
-## Test Senaryoları Özet Tablosu
+## 1. Colab T4 (15 GB VRAM) Ajan Mimarisi Kıyaslaması (`backend/agent.py`)
 
-| ID | Senaryo | Süre (ms) | Durum | Not |
-| :--- | :--- | :---: | :---: | :--- |
-| `T01` | Sağlık (Pre-Load & PyMuPDF), v4.0 Pro UI & Gizlilik Kontrolü | 39.52 | **BAŞARILI** | Sorun yok |
-| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 325.52 | **BAŞARILI** | Sorun yok |
-| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 250.05 | **BAŞARILI** | Sorun yok |
-| `T04` | Uzun Metin Parçalama (4900+ krk) & Derin Arama | 389.21 | **BAŞARILI** | Sorun yok |
-| `T05` | Çoklu Belge Yükleme (PDF, DOCX, TXT, MD, CSV) | 328.12 | **BAŞARILI** | Sorun yok |
-| `T06` | Görsel (.png/.jpg) & Desteklenmeyen/Boş Dosya Reddi | 5.33 | **BAŞARILI** | Sorun yok |
-| `T07` | Boş, Aşırı Uzun Girdi ve Geçersiz Mod Doğrulaması | 9.25 | **BAŞARILI** | Sorun yok |
-| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 47.29 | **BAŞARILI** | Sorun yok |
-| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 45.74 | **BAŞARILI** | Sorun yok |
-| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 18.13 | **BAŞARILI** | Sorun yok |
-| `T11` | Canlı Web / Wikipedia Araması Sentezi (web rotası) | 4635.3 | **BAŞARILI** | Ağ kısıtı nedeniyle model bilgisiyle devam edildi |
-| `T12` | Performans ve Gecikme Benchmark — 10 Ardışık Sorgu | 1766.87 | **BAŞARILI** | Sorun yok |
-| `T13` | 4 Rotalı Akıllı Router — Gündelik Sohbet & Tanıtım Koruması | 1666.51 | **BAŞARILI** | Sorun yok |
-| `T14` | PyMuPDF (fitz) Toplu PDF/DOCX/TXT Tarama & İndeksleme Hız Testi | 520.5 | **BAŞARILI** | Sorun yok |
-| `T15` | Sohbet İçi '+' PDF Eklentisi (ms Raporu) & Kodlama Rotası (code) | 1908.26 | **BAŞARILI** | Sorun yok |
-| `T16` | Oyun & Genel Bilgi ('LoL oyununu biliyor musun?') — Web Sentezi & Sıfır RAG Reddi | 4926.17 | **BAŞARILI** | Sorun yok |
-| `T17` | Özgür Gündelik Sohbet & Genel Kültür (Katı RAG Kilidi Kaldırıldı) | 700.13 | **BAŞARILI** | Sorun yok |
-| `T18` | Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory · 8 Mesaj) | 1291.66 | **BAŞARILI** | Sorun yok |
-| `T19` | 4 Tek Tıkla Asistan Modu (Genel, Analist, Kodlama, Özetleyici) | 794.42 | **BAŞARILI** | Sorun yok |
-| `T20` | Web Zaman Aşımı Dayanıklılığı & Router Kesin Ayrımı | 202.05 | **BAŞARILI** | Sorun yok |
-| `T21` | Qwen3-8B Stop Token Listesi, <think> Filtresi & Meta-Yorum Koruması | 0.37 | **BAŞARILI** | Sorun yok |
-| `T22` | Kesin Web Kalite Filtresi (>= 0.35 Benzerlik Eşiği ile Çöp Eleme) | 420.3 | **BAŞARILI** | Sorun yok |
-| `T23` | Gerçek Web Sayfası Okuma (BeautifulSoup), Router & 5 Temalı Ayarlar UI | 70.54 | **BAŞARILI** | Sorun yok |
+| Yaklaşım / Çerçeve | VRAM / Ek Yük | T4 Gecikmesi | Türkçe Kalitesi | Karar |
+| :--- | :--- | :--- | :--- | :--- |
+| **Saf Python Fast-Path + Modüler Araçlar (SEÇİLDİ)** | 0 MB (ek model/sunucu yok) | En düşük (Fast-Path tek geçiş) | Çok yüksek (%100 özel Türkçe prompt) | Colab T4 15 GB için en hızlı, kararlı ve sıfır bağımlılık şişkinlikli çözüm |
+| **smolagents (Hugging Face)** | Düşük, fakat 3–5 LLM adımı | Yüksek (çoklu ReAct turu) | Orta (İngilizce ağırlıklı dahili prompt) | Basit Türkçe sohbette gereksiz çoklu LLM turu nedeniyle elendi |
+| **PydanticAI** | Ayrı OpenAI-uyumlu sunucu (vLLM) gerektirir | Orta | Yüksek | T4'te Bilge-1B + Qwen3-8B yanında ek inference sunucusu VRAM'i zorlar |
+| **LangGraph** | Orta paket/bağımlılık yükü | Orta-Yüksek | Yüksek (elle yapılandırılırsa) | Tek LLM'li asistan için aşırı mühendislik ve ağır bağımlılık ağacı |
+| **LlamaIndex Workflows** | Yüksek paket/indeks soyutlaması | Orta | Orta-Yüksek | Özel BİLGE-1B hibrit Türkçe kök motorumuzla gereksiz çakışma yaratır |
 
-## Detaylı Girdi / Beklenen Çıktı / Gerçek Çıktı Kayıtları
+**Uygulanan Modüler Araçlar (`backend/agent.py`):**
+- **Fast-Path:** Gündelik sohbet ve tekil genel bilgi (`aselsan kim?`, `atomun 7. katmanı nedir`) ek araç turu olmadan tek LLM geçişiyle yanıtlanır.
+- **`query_decomposer`:** Birleşik soruları (`aselsan kimdir en son ki çıkan marvel filmi ne?`) alt sorulara böler ve her parçayı kendi aracına (`bilgi`, `web`, `rag`, `math`, `time`, `code`) yönlendirir.
+- **`bilge_rag_search` & `web_research`:** `0.45` tutarlı RAG eşiği (`min_kw_score` + `allowed_sources`) ve `< 0.35` web eleme; genel bilgi ile güncel/sentetik bilinmeyen (`XyzFakeOyun999`) ayrımı.
+- **`code_validator` + Tek Seferlik Onarım & `output_guard`:** Python `ast.parse`, HTML/JS oyunlar için `<canvas>`/`keydown`/döngü/skor/çarpışma kontrolü, `<think>` temizliği, yarım kod bloğu kapatma ve tekrar döngüsü koruması.
 
-### T01 — Sağlık (Pre-Load & PyMuPDF), v4.0 Pro UI & Gizlilik Kontrolü
-- **Girdi (Input):** GET /api/health, GET / ve GET /static/app.js
-- **Beklenen Çıktı:** version=4.0.0, models_ready=True, pymupdf, Multi-Chat/Mod/Accordion/Aksiyon UI, sıfır sızıntı
-- **Gerçek Çıktı:** HTTP 200/200, ver=4.0.0, pdf=pymupdf, llm=unsloth/Qwen3-8B-bnb-4bit
-- **Süre:** `39.52 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+---
 
-### T02 — Normal Türkçe Belge Sorgusu (RAG)
-- **Girdi (Input):** 1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?
-- **Beklenen Çıktı:** intent='rag', İş Hukuku Özeti kaynağından '14 gün' bilgisini getirme
-- **Gerçek Çıktı:** Kaynak: İş Hukuku Özeti (skor=0.43) | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi...
-- **Süre:** `325.52 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+## 2. Üç Katmanlı Oturum İzoleli Hafıza (`backend/memory.py`)
 
-### T03 — Karmaşık Türkçe Bağlam & Özel Metin İndeksleme
-- **Girdi (Input):** Özel PQC metni ekleme + çok yan tümceli teknik soru
-- **Beklenen Çıktı:** PQC Güvenlik Notu kaynağından ML-KEM / ML-DSA bilgisini döndürme
-- **Gerçek Çıktı:** Kaynak sayısı: 1 | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi...
-- **Süre:** `250.05 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+Ekstra GPU modeli indirmeden mevcut `BILGEM-AI/Bilge-embedding-1B` (CUDA) ile `session_id` bazlı izole hibrit hafıza:
+1. **Çalışma Penceresi:** Son 10 mesaj (5 tur) karakter bütçesi ve sıkı `user`/`assistant` rol sırasıyla modele iletilir.
+2. **Kalıcı Sohbet Gerçekleri & Kayan Özet:** Pencere dışına düşen ad/hitap (`Kaptan`), kod kısıtı (`Kodlarda yalnızca Türkçe yorum yaz`), favori renk (`turkuaz`), özel sayı (`42`) ve proje/dil bilgileri + eski turların kompakt kayan özeti oturum altında tutulur.
+3. **Semantik Sohbet İçi Geri Çağırma:** Her oturumun eski tur çiftleri ayrı vektör indeksinde saklanır; 15–20 tur sonra geçmişe dönük sorgularda (`5. turdaki kod`, `8. tur konusu`) ilgili eski turlar bağlama geri çağrılır.
+4. **Zamir / Bağlam Çözümleyici & Senkronizasyon:** `onu güncelle`, `buna skor ekle`, `daha kısasını yaz`, `Dr. Doom değil mi?` ifadeleri hafızayla açık sorguya çevrilir; `GET/POST/DELETE /api/memory/{session_id}` ile `localStorage` ve arayüz **Hafıza** popover'ı tam senkronize kalır.
 
-### T04 — Uzun Metin Parçalama (4900+ krk) & Derin Arama
-- **Girdi (Input):** 4990 karakterlik belge + metin sonundaki kural sorgusu
-- **Beklenen Çıktı:** En az 4 parçaya bölünme ve '.env' bilgisini doğru geri getirme
-- **Gerçek Çıktı:** Oluşan parça: 10 | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi...
-- **Süre:** `389.21 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+---
 
-### T05 — Çoklu Belge Yükleme (PDF, DOCX, TXT, MD, CSV)
-- **Girdi (Input):** 5 farklı belge formatı yükleme + DOCX içeriğinden sorgu
-- **Beklenen Çıktı:** 5/5 dosya PyMuPDF+Bilge-1B ile indekslenmeli, 'kloroplast' bulunmalı
-- **Gerçek Çıktı:** İşlenen: 5 belge (+5 parça, 165.11 ms) | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ...
-- **Süre:** `328.12 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+## 3. Playwright Görsel & UI E2E Denetim Sonuçları (`tests/test_ui_visual.py`)
 
-### T06 — Görsel (.png/.jpg) & Desteklenmeyen/Boş Dosya Reddi
-- **Girdi (Input):** resim.png, foto.jpg, zararli.xyz ve 0 baytlık bos.txt yükleme
-- **Beklenen Çıktı:** Tüm görsel/geçersiz dosyalar HTTP 400 ile reddedilmeli (Vision kapalı)
-- **Gerçek Çıktı:** upload=400, attach_jpg=400 | Desteklenmeyen dosya türü '.jpg'. Yalnızca metin/belge formatları desteklenir: .csv, .docx, .md, ...
-- **Süre:** `5.33 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+| Denetim Kalemi | Kapsam | Sonuç |
+| :--- | :--- | :---: |
+| **Çözünürlükler** | `1920x1080` (FHD), `1366x768` (Laptop), `390x844` (Mobil) | **BAŞARILI** |
+| **Tema Geçişleri** | `Bakır Grafit`, `Orman Adaçayı`, `Gece İndigo`, `Bordo Antrasit`, `Kağıt` | **5/5 BAŞARILI** |
+| **Konsol / Ağ / Yatay Taşma** | 0 konsol hatası, 0 sayfa hatası, 0 HTTP >=400, 0 yatay taşma (`<= 2px`) | **BAŞARILI** |
+| **Dinamik Durum & `0.45` Eşiği** | Dinamik `LLM Bağlı Değil` etiketi, uyarı bandı, `Min. Benzerlik Eşiği = 0.45` | **BAŞARILI** |
+| **Avatar, Aksiyon & Hafıza UI** | Geometrik SVG monogram, `Kopyala -> Kopyalandı ✓`, Hafıza popover + sıfırlama | **BAŞARILI** |
+| **Canlı HTML/JS Önizleme** | `<canvas>` yılan oyunu + klavye `ArrowDown` odak doğrulaması | **BAŞARILI** |
 
-### T07 — Boş, Aşırı Uzun Girdi ve Geçersiz Mod Doğrulaması
-- **Girdi (Input):** '' , '   ', 4500 krk metin ve mode='gecersiz'
-- **Beklenen Çıktı:** Tümünde HTTP 422 doğrulama yanıtı
-- **Gerçek Çıktı:** HTTP kodları: boş=422, boşluk=422, 4500krk=422, mod=422
-- **Süre:** `9.25 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+---
 
-### T08 — Güvenli AST Matematik & Kod Enjeksiyonu Koruması
-- **Girdi (Input):** 15 çarpı 24 artı 40 | (3,5+1,5)*2 | __import__('os') | 9**999999
-- **Beklenen Çıktı:** 400.0, 10.0 hesaplanmalı; zararlı/DoS ifadeleri None dönmeli
-- **Gerçek Çıktı:** Sonuçlar: v1=400.0, v2=10.0, injection=None, pow_dos=None
-- **Süre:** `47.29 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+## 4. Çekirdek Boru Hattı Testleri (23/23 BAŞARILI — `BILGE_MODE=no_llm`)
 
-### T09 — Türkiye Yerel Tarih ve Saat (UTC+3)
-- **Girdi (Input):** 'Şu an Türkiye saati kaç?' ve 'Bugünün tarihi nedir?'
-- **Beklenen Çıktı:** Geçerli HH:MM:SS ve DD.MM.YYYY Türkiye zamanı
-- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **18:46:40** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
-- **Süre:** `45.74 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+| ID | Senaryo | Süre (ms) | Gerçek Çıktı Özeti | Durum |
+| :--- | :--- | :---: | :--- | :---: |
+| `T01` | Sağlık (`no_llm`, `0.45` eşiği), Dinamik UI & Gizlilik | 36.6 | `mode=no_llm, min_score=0.45, pdf=pymupdf` | **BAŞARILI** |
+| `T02` | Normal Türkçe Belge Sorgusu (RAG · Sıfır Sahte Yanıt) | 15.65 | `intent=rag, src=İş Hukuku Özeti` | **BAŞARILI** |
+| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 38.81 | `src_count=1` | **BAŞARILI** |
+| `T04` | Uzun Metin Örtüşmeli Parçalama & Derin Arama | 98.07 | `chunks=5, found=True` | **BAŞARILI** |
+| `T05` | Çoklu Belge Yükleme (PDF, DOCX, TXT, MD, CSV) | 142.7 | `5/5 dosya, total_ms=106.66` | **BAŞARILI** |
+| `T06` | Görsel (.png/.jpg) & Geçersiz Uzantı Reddi | 5.06 | `upload=400, attach=400` | **BAŞARILI** |
+| `T07` | Boş, Aşırı Uzun Girdi ve Geçersiz Mod Doğrulaması | 9.66 | `HTTP=(422, 422, 422, 422)` | **BAŞARILI** |
+| `T08` | Güvenli AST Matematik (`**` dahil) & Enjeksiyon Koruması | 0.31 | `400, 1024, injection=None, DoS=None` | **BAŞARILI** |
+| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 5.35 | `26.12.2026 19:34:43` | **BAŞARILI** |
+| `T10` | SSE Streaming & 3 Aşamalı Pipeline Takibi | 9.2 | `embedding -> retrieval -> generation` | **BAŞARILI** |
+| `T11` | Genel Bilgi vs. Belirsiz Web Ayrımı & Birleşik Soru Ayrıştırıcı | 0.52 | `sub_queries=['aselsan kimdir', 'en son ki çıkan marvel filmi ne?']` | **BAŞARILI** |
+| `T12` | Boru Hattı Gecikme Benchmark — 10 Ardışık Sorgu | 44.0 | `Ort 4.40 ms \| Min 2.19 ms \| P95 6.86 ms` | **BAŞARILI** |
+| `T13` | Gündelik Sohbet Koruması (0 Kaynak, 0 Sahte Şablon) | 27.91 | `5/5 chat + dürüst no_llm` | **BAŞARILI** |
+| `T14` | PyMuPDF Toplu PDF/DOCX/TXT Tarama & İndeksleme | 426.7 | `Okuma=13.04ms \| İndeks=337.51ms \| Toplam=426.7ms` | **BAŞARILI** |
+| `T15` | `+` PDF Eklentisi & Eski Sahte Mavi Kartın Silinmesi | 344.6 | `read=0.93ms \| snake_route=code \| no_fake_card=True` | **BAŞARILI** |
+| `T16` | Kod Doğrulayıcı (AST + Canvas Yılan Oyunu) & `output_guard` | 0.18 | `bad_rejected=True, good_ok=True, fence_fixed=True` | **BAŞARILI** |
+| `T17` | Fast-Path Genel Bilgi & Sohbet Koruması | 24.57 | `3/3 fast_path, 0 RAG sızıntısı` | **BAŞARILI** |
+| `T18` | 3 Katmanlı Hafıza Çıkarımı, İzolasyon & Silme API | 35.19 | `facts=4, isolated=True` | **BAŞARILI** |
+| `T19` | 4 Tek Tıkla Asistan Modu (`genel`, `analist`, `kodlama`, `ozetleyici`) | 3.74 | `modes=['analist', 'genel', 'kodlama', 'ozetleyici']` | **BAŞARILI** |
+| `T20` | Web Zaman Aşımı Dayanıklılığı | 4.57 | `intent=chat, src=0` | **BAŞARILI** |
+| `T21` | Dinamik Qwen3 `stop_ids` & `<think>` Akış Filtresi | 0.05 | `stop_ids=[151645, 151643] (yabancı/metin ID yok)` | **BAŞARILI** |
+| `T22` | Kesin Web Kalite Filtresi (`>= 0.35` Benzerlik Eşiği) | 15.85 | `kept=1, score=0.8611` | **BAŞARILI** |
+| `T23` | HTML Temizleme (`BeautifulSoup`) & 5 Tema CSS Doğrulaması | 100.72 | `scraped=77 krk, 5_themes=True` | **BAŞARILI** |
 
-### T10 — SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi
-- **Girdi (Input):** POST /api/chat/stream (mode='analist') -> 'Bilge-embedding-1B modeli nedir?'
-- **Beklenen Çıktı:** Sırasıyla embedding -> retrieval -> generation olayları, mod ve latency_ms
-- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Mod: analist | Token paketi: 35
-- **Süre:** `18.13 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+---
 
-### T11 — Canlı Web / Wikipedia Araması Sentezi (web rotası)
-- **Girdi (Input):** Havuz dışı sorgu: 'Göbeklitepe arkeolojik alanı nerededir?' (use_web=True)
-- **Beklenen Çıktı:** Havuzda eşleşme olmadığında 'web' rotasında doğal Türkçe özet sentezleme
-- **Gerçek Çıktı:** Rota: chat | Kaynak: Doğrudan Sohbet (Qwen3-8B · Genel) (0 sonuç: [])
-- **Süre:** `4635.3 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Ağ kısıtı nedeniyle model bilgisiyle devam edildi
+## 5. Genişletilmiş Test Paketleri Özeti
 
-### T12 — Performans ve Gecikme Benchmark — 10 Ardışık Sorgu
-- **Girdi (Input):** 10 farklı RAG, kod, sohbet ve araç sorgusu
-- **Beklenen Çıktı:** Ortalama yanıt süresi < 500 ms ve %100 HTTP 200 başarısı
-- **Gerçek Çıktı:** Ortalama: 176.69 ms | Min: 15.63 ms | P95: 309.38 ms | Maks: 313.28 ms
-- **Süre:** `1766.87 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+| Paket | Kapsam | Yerel (`no_llm`) | Canlı Colab T4 (`cuda_8b`) |
+| :--- | :--- | :---: | :---: |
+| `tests/test_suite.py` | 23 çekirdek API, RAG, PyMuPDF, AST, dinamik `stop_ids`, `<think>` & güvenlik | **23/23 PASS** | — |
+| `tests/test_diverse_prompts.py` | 5 temel alanda 24 rastgele & tuzak senaryo (`Q01`–`Q24`) | **24/24 PASS** | `BILGEM_LIVE_URL` ile hazır |
+| `tests/test_100_prompts.py` | 10 kategori × 10 = 100 gerçekçi/tuzaklı soru + 20 turlu hafıza stres testi (**120 senaryo**) | **120/120 PASS** | `BILGEM_LIVE_URL` ile hazır |
+| `tests/test_ui_visual.py` | Playwright 3 çözünürlük × 5 tema görsel, Hafıza popover & yılan oyunu önizleme E2E | **PASS** | — |
 
-### T13 — 4 Rotalı Akıllı Router — Gündelik Sohbet & Tanıtım Koruması
-- **Girdi (Input):** 'naber', 'selam', 'merhaba', 'sen kimsin', 'kendini tanıt', 'neler yapabilirsin', 'nasılsın', 'günün nasıl geçti' (use_web=True)
-- **Beklenen Çıktı:** Tümünde intent='chat', sources=[] ve sıfır Web/Bing sızıntısı
-- **Gerçek Çıktı:** 'naber'->chat(src=0) | 'selam'->chat(src=0) | 'merhaba'->chat(src=0) | 'sen kimsin'->chat(src=0) | 'kendini tanıt'->chat(src=0) | 'neler yapabilirsin'->chat(src=0) | 'nasılsın'->chat(src=0) | 'günün nasıl geçti'->chat(src=0)
-- **Süre:** `1666.51 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+### Canlı Colab T4 Qwen3-8B (120 Senaryo) Çalıştırma Komutu
 
-### T14 — PyMuPDF (fitz) Toplu PDF/DOCX/TXT Tarama & İndeksleme Hız Testi
-- **Girdi (Input):** 9 sayfalık PDF + 24 paragraflık DOCX + 60 satırlık TXT toplu yükleme ve sorgulama
-- **Beklenen Çıktı:** < 2500 ms içinde PyMuPDF okuma + toplu indeksleme ve 9. sayfa bulgusunu getirme
-- **Gerçek Çıktı:** Motor=pymupdf | +17 parça | Okuma=12.39ms | İndeks=415.25ms | Toplam=520.5ms
-- **Süre:** `520.5 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
+```bash
+BILGEM_LIVE_URL=https://ornek.trycloudflare.com python tests/test_100_prompts.py
+```
 
-### T15 — Sohbet İçi '+' PDF Eklentisi (ms Raporu) & Kodlama Rotası (code)
-- **Girdi (Input):** hiz_ozeti.pdf -> /api/attachments/prepare + Python & HTML kodlama sorguları
-- **Beklenen Çıktı:** Okuma/indeksleme ms raporu + RAG kaynağı + Python/HTML 'code' blokları
-- **Gerçek Çıktı:** PDF: read=0.97ms, idx=415.61ms | RAG=rag | Python=code | HTML=code
-- **Süre:** `1908.26 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T16 — Oyun & Genel Bilgi ('LoL oyununu biliyor musun?') — Web Sentezi & Sıfır RAG Reddi
-- **Girdi (Input):** 'LoL oyununu biliyor musun?' (use_web=True ve use_web=False)
-- **Beklenen Çıktı:** Web açıkken doğal web sentezi, kapalıyken doğrudan chat; asla 'veritabanı yok' reddi yok
-- **Gerçek Çıktı:** web_on=chat(src=0) | web_off=chat | Yanıt: Evet, **League of Legends (LoL)** oyununu biliyorum! Riot Games tarafından geliştirilen, 5'e...
-- **Süre:** `4926.17 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T17 — Özgür Gündelik Sohbet & Genel Kültür (Katı RAG Kilidi Kaldırıldı)
-- **Girdi (Input):** 'naber, bugün ne yapalım?', 'film öner', 'satranç açılışları neler?'
-- **Beklenen Çıktı:** Tümünde intent='chat', sources=[], 'veritabanı yok' reddi olmadan akıcı Türkçe yanıt
-- **Gerçek Çıktı:** 'naber, bugün ne yapalım?'->chat(len=370) | 'film öner'->chat(len=447) | 'satranç açılışları neler?'->chat(len=458)
-- **Süre:** `700.13 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T18 — Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory · 8 Mesaj)
-- **Girdi (Input):** Kod yaz -> 'az önce yazdığın kodu güncelle' -> 'bunu biraz daha kısa anlat' + 14 mesajlık geçmiş
-- **Beklenen Çıktı:** Önceki kodu/bağlamı hatırlama, kısaltma ve pencereyi son 8 mesajla sınırlama
-- **Gerçek Çıktı:** t2_hist=2(asal_mi=True) | t3_hist=4 | cap=8(Deniz=True)
-- **Süre:** `1291.66 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T19 — 4 Tek Tıkla Asistan Modu (Genel, Analist, Kodlama, Özetleyici)
-- **Girdi (Input):** GET /api/modes + ozetleyici, kodlama ve analist mod çağrıları
-- **Beklenen Çıktı:** Her modda özel system prompt/temperature, Özetleyici'de madde listesi, Kodlama'da kod, Analist'te kaynaklı analiz
-- **Gerçek Çıktı:** Modlar=['analist', 'genel', 'kodlama', 'ozetleyici'] | Özetleyici=madde | Kodlama=code | Analist=rag
-- **Süre:** `794.42 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T20 — Web Zaman Aşımı Dayanıklılığı & Router Kesin Ayrımı
-- **Girdi (Input):** Simüle edilmiş web zaman aşımında 'LoL oyununu biliyor musun?' (use_web=True)
-- **Beklenen Çıktı:** Hata vermeden HTTP 200 ile modelin kendi genel bilgisinden doğal Türkçe yanıt
-- **Gerçek Çıktı:** HTTP 200 | Rota=chat | Yanıt: Evet, **League of Legends (LoL)** oyununu biliyorum! Riot Games tarafından geliştirilen, 5'e 5 ta...
-- **Süre:** `202.05 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T21 — Qwen3-8B Stop Token Listesi, <think> Filtresi & Meta-Yorum Koruması
-- **Girdi (Input):** unsloth/Qwen3-8B-bnb-4bit stop token ID'leri, <think>...</think> temizliği, StoppingCriteria & limitler
-- **Beklenen Çıktı:** chat=512 / rag&code=768, rep=1.08, T=0.5, top_p=0.9, <think> ve meta-yorum anında temizlenmeli
-- **Gerçek Çıktı:** stop_ids=[2, 151645, 128009, 107] | chat=512, rag=768 | cut=True | think='Selam!'
-- **Süre:** `0.37 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T22 — Kesin Web Kalite Filtresi (>= 0.35 Benzerlik Eşiği ile Çöp Eleme)
-- **Girdi (Input):** Sadece çöp web sonuçları vs. 1 alakalı + 1 alakasız web sonucu ('LoL oyununu biliyor musun?')
-- **Beklenen Çıktı:** 0.35 altı tüm çöp sonuçlar elenmeli (sources=[]); karma senaryoda yalnızca >= 0.35 kaynak kalmalı
-- **Gerçek Çıktı:** junk_kept=0 (rota=chat) | mix_kept=1 (skor=0.7555)
-- **Süre:** `420.3 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-### T23 — Gerçek Web Sayfası Okuma (BeautifulSoup), Router & 5 Temalı Ayarlar UI
-- **Girdi (Input):** HTML temizleme + 5 araştırma/yetenek sorusu + 5 temalı CSS değişken & Ayarlar çekmecesi kontrolü
-- **Beklenen Çıktı:** Temiz HTML metni, 5/5 web rotası, sıfır halüsinasyon talimatı, 5 tema & klişe mavisiz CSS
-- **Gerçek Çıktı:** scraped_len=166 | router_5of5=True | themes_5of5=True | no_cliche_blue=True
-- **Süre:** `70.54 ms`
-- **Durum:** `BAŞARILI`
-- **Karşılaşılan Sorun / Not:** Sorun yok
-
-## Sabit Yanıt Döngüsü Kök Sebep Teşhisi ve Uygulanan Düzeltmeler
-
-### Tespit Edilen Kök Sebepler
-1. **Sessiz LLM Yükleme Düşüşü + Tek Kalıp Yedek Metin:** GPU'da `Qwen3-8B` yükleme hatası olduğunda (veya yerel `local_light` modunda `llm_model is None` iken) `models_ready=True` dönüyor, Colab notebook `llm_ready` kontrolü yapmadan tüneli açıyor ve `_synthesize_casual_chat()` / `_synthesize_code_answer()` son satırları 24 sorudan 22'sine birebir aynı kalıp metni döndürüyordu.
-2. **Dense Embedding Kosinüs Şişmesi & `min_score=0.18` RAG Sızıntısı:** `Bilge-embedding-1B` benzerliği kelime örtüşmesi olmadan da yüksek (`>= 0.45`) çıkabildiği ve `stream_chat()` düşük UI kaydırıcı eşiğini (`0.18`) doğrudan uyguladığı için normal Türkçe sorular örnek belge havuzuna kilitleniyordu.
-3. **Mod ve Router Çakışmaları:** `_EXPLICIT_WEB_RESEARCH_PATTERNS` içindeki `'rehberi'` kelimesi `'Sağlık Rehberi belgesinde...'` sorusunu `web` rotasına kaçırıyor; geniş `'nedir'/'kimdir'/'oyun'` kelimeleri normal soruları yanlış rotaya sürüklüyor; `kodlama` ve `ozetleyici` modları kendi özel yönlendirmesine sahip olmadığı için eziliyordu. Kısa web takip soruları (`'Dr. Doom değil mi?'`) önceki tur bağlamını almıyordu.
-4. **`<think>` Temizleyici & GPU Akış Hata Yutma:** `StreamStopFilter` ve `strip_thinking_blocks()` kod blokları/satır içi `` `<think>` `` etiketlerini yanlışlıkla kesebiliyor; `_run_generate()` içindeki hatalar sessizce yutulabiliyordu.
-
-### Uygulanan Düzeltmeler
-- **Mod-Öncelikli Sızıntısız Router:** `kodlama` modu doğrudan `code`, `ozetleyici` yapıştırılan metinlerde sıfır RAG ile `chat` (belge adı verilirse yalnızca o belgeye `rag`), `analist` adı geçen belge filtreli (`allowed_sources`) ve sıkı eşikli (`min_kw_score` korumalı) `rag`, `genel` ise yüksek eşikli korumalı `chat` / bağlamlı `web` rotasına alındı.
-- **Kod-Bloğu-Korumalı `<think>` & Stop Temizliği:** `strip_thinking_blocks()` ve `StreamStopFilter` yalnızca yanıt başındaki Qwen3 `<think>` bloğunu temizler; Markdown `` ```...``` `` ve satır içi kodlara dokunmaz.
-- **Şeffaf `[BİLGE DEBUG]` Loglama & Güvenli GPU Üretimi:** Tüm `except` blokları `[BİLGE DEBUG]` ile loglandı; `_run_generate()` `model.device` + `streamer.end()` + `enable_thinking=False` fallback ön-dolgusu ile güçlendirildi; Colab notebook `llm_ready=False` durumunda kritik uyarı verir; frontend SSE ayrıştırıcı `
-` ve boş akış koruması eklendi.
-
-## 5 Temel Alan — 24 Soruluk Rastgele & Tuzak Test Tablosu
-
-| ID | Alan | Mod | Seçilen Rota | RAG Parça | Web Sonuç | Prompt Özeti | Durum |
-| :--- | :--- | :--- | :--- | :---: | :---: | :--- | :---: |
-| `Q01` | Genel | `genel` | `chat→chat (0.98)` | 0 | 0 | `sys=genel, hist=0, u='Naber, bugün canım biraz sık...'` | **BAŞARILI** |
-| `Q02` | Genel | `genel` | `chat→chat (0.90)` | 0 | 0 | `sys=genel, hist=0, u='Eğer kediler bir yazılım şir...'` | **BAŞARILI** |
-| `Q03` | Genel | `genel` | `chat→chat (0.90)` | 0 | 0 | `sys=genel, hist=0, u='Bir kutuda 12 elma var, 5'in...'` | **BAŞARILI** |
-| `Q04` | Genel | `genel` | `chat→chat (0.90)` | 0 | 0 | `sys=genel, hist=0, u='Menemen soğanlı mı soğansız ...'` | **BAŞARILI** |
-| `Q05` | Genel | `genel` | `chat→chat (0.90)` | 0 | 0 | `sys=genel, hist=0, u='Kulak kabartmak deyimi ne an...'` | **BAŞARILI** |
-| `Q06` | Genel | `genel` | `chat→chat (0.95)` | 0 | 0 | `sys=genel, hist=2, u='Az önce hangi rengi sevdiğim...'` | **BAŞARILI** |
-| `Q07` | Analist | `analist` | `rag→rag (0.95)` | 2 | 0 | `sys=analist, hist=0, u='BİLGEM AI hangi modelleri ku...'` | **BAŞARILI** |
-| `Q08` | Analist | `analist` | `rag→rag (0.99)` | 1 | 0 | `sys=analist, hist=0, u='Bu metindeki en yüksek maliy...'` | **BAŞARILI** |
-| `Q09` | Analist | `analist` | `rag→rag (0.95)` | 2 | 0 | `sys=analist, hist=0, u='İş Hukuku ve Mimari Notları ...'` | **BAŞARILI** |
-| `Q10` | Analist | `analist` | `chat→chat (0.90)` | 0 | 0 | `sys=analist, hist=0, u='Bana pilav nasıl demlenir an...'` | **BAŞARILI** |
-| `Q11` | Analist | `analist` | `rag→rag (0.95)` | 2 | 0 | `sys=analist, hist=0, u='Sağlık Rehberi belgesinde 20...'` | **BAŞARILI** |
-| `Q12` | Kodlama | `kodlama` | `code→code (0.96)` | 0 | 0 | `sys=kodlama, hist=0, u='Python'da bir listedeki tekr...'` | **BAŞARILI** |
-| `Q13` | Kodlama | `kodlama` | `code→code (0.96)` | 0 | 0 | `sys=kodlama, hist=0, u='Bu koddaki hatayı bul ve düz...'` | **BAŞARILI** |
-| `Q14` | Kodlama | `kodlama` | `code→code (0.96)` | 0 | 0 | `sys=kodlama, hist=0, u='MySQL'de users tablosundan s...'` | **BAŞARILI** |
-| `Q15` | Kodlama | `kodlama` | `code→code (0.96)` | 0 | 0 | `sys=kodlama, hist=0, u='JavaScript'te butona tıklanı...'` | **BAŞARILI** |
-| `Q16` | Kodlama | `kodlama` | `code→code (0.96)` | 0 | 0 | `sys=kodlama, hist=0, u='Özyineleme (recursion) nedir...'` | **BAŞARILI** |
-| `Q17` | Özetleyici | `ozetleyici` | `chat→chat (0.96)` | 0 | 0 | `sys=ozetleyici, hist=0, u='Bunu 3 maddede özetle: Yerel...'` | **BAŞARILI** |
-| `Q18` | Özetleyici | `ozetleyici` | `chat→chat (0.96)` | 0 | 0 | `sys=ozetleyici, hist=0, u='Kim ne yapacak, sadece kısa ...'` | **BAŞARILI** |
-| `Q19` | Özetleyici | `ozetleyici` | `rag→rag (0.95)` | 1 | 0 | `sys=ozetleyici, hist=0, u='İş Hukuku Özeti belgesinin a...'` | **BAŞARILI** |
-| `Q20` | Özetleyici | `ozetleyici` | `chat→chat (0.96)` | 0 | 0 | `sys=ozetleyici, hist=0, u='Not: Sunucu bakımı yarın 03:...'` | **BAŞARILI** |
-| `Q21` | Web | `genel` | `web→web (0.90)` | 0 | 1 | `sys=genel, hist=0, u='Bugün dolar kuru veya son te...'` | **BAŞARILI** |
-| `Q22` | Web | `genel` | `web→web (0.94)` | 0 | 1 | `sys=genel, hist=0, u='Valorant Sova ajanının yeten...'` | **BAŞARILI** |
-| `Q23` | Web | `genel` | `web→web (0.89)` | 0 | 1 | `sys=genel, hist=2, u='Dr. Doom değil mi?...'` | **BAŞARILI** |
-| `Q24` | Web | `genel` | `web→chat (0.90)` | 0 | 0 | `sys=genel, hist=0, u='2026'da çıkan XyzFakeOyun999...'` | **BAŞARILI** |
+### Kapatılan Teknik & Canlı Hatalar
+- **Sahte/Hardcoded Şablonlar Kaldırıldı:** Eski mavi `#38bdf8` / `Test Et` kartı ve tüm `_synthesize_*` yedekleri silindi; motor yalnızca `cuda_8b` ve `no_llm` durumlarını tanır.
+- **Dinamik Qwen3 `stop_ids`:** Sabit yabancı token ID'leri (`2`, `128009`, `107`) kaldırıldı; aktif Qwen3 tokenizer'ından normal metin korumalı dinamik liste üretilir.
+- **Colab Defteri Sert Güvenlik Kapısı:** `torch.cuda.is_available()` ve `llm_ready == True` (`cuda_8b`) doğrulanmadan `[HAZIR]` yazılmaz ve tünel açılmaz.
+- **Genel Bilgi vs. Belirsiz Web Fallback (`Q24`):** Yerleşik genel bilgi soruları kilitlenmez; `XyzFakeOyun999` gibi güncel/bilinmeyen konularda `< 0.35` sonrası geçici uydurmama talimatı enjekte edilir.
+- **Eşik Tutarlılığı & Temiz Markdown:** `Min. Benzerlik Eşiği` her yerde `0.45` olarak sabitlendi; tüm `<think>` etiketleri backtick içine alındı ve kırık `\r\n` satırı düzeltildi.

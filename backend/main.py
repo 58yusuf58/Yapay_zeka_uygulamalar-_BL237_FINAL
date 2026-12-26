@@ -1,13 +1,13 @@
 """
-BİLGEM AI v4.0 Pro (%100 BİLGE) — Asenkron FastAPI Ana Uygulaması.
+BİLGEM AI v4.0 Pro — Asenkron FastAPI Ana Uygulaması.
 
 Özellikler:
-- Pre-Load Mimarisi: Bilge-embedding-1B (CUDA FP16) + unsloth/Qwen3-8B-bnb-4bit (hazır 4-bit)
-- Çok Turlu Hafıza (Sliding Window Memory): Oturum başına son 6–8 mesaj bağlamı
-- 4 Tek Tıkla Asistan Modu: genel | analist | kodlama | ozetleyici
-- PyMuPDF (fitz) öncelikli ultra hızlı belge okuma (PDF/DOCX/TXT/MD/CSV) ve toplu vektörleştirme
-- 4 rotalı akıllı router (chat | rag | code | web) — görsel/Vision kodları içermez
-- Gerçek zamanlı SSE Streaming + önbelleksiz modern karanlık tema web arayüzü
+- Colab T4 GPU (15 GB VRAM) Pre-Load: `Bilge-embedding-1B` (CUDA FP16) + `unsloth/Qwen3-8B-bnb-4bit`
+- İki Net Durum: `cuda_8b` (aktif Colab T4 Qwen3-8B) | `no_llm` (LLM bağlı değil — sıfır sahte yanıt)
+- Hafif Tek-LLM Ajan Mimarisi (`backend/agent.py`): Fast-Path, birleşik soru ayrıştırıcı, RAG,
+  gerçek web okuma, AST matematik, TR saat/tarih, kod doğrulayıcı/onarım, output_guard
+- Üç Katmanlı İzole Hafıza (`backend/memory.py`): Çalışma Penceresi + Kalıcı Gerçekler/Kayan Özet + Semantik Geri Çağırma
+- PyMuPDF (fitz) hızlı belge okuma (PDF/DOCX/TXT/MD/CSV) & Gerçek Zamanlı SSE Streaming
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from backend.bilge_engine import ASSISTANT_MODES, BilgeEngine
 from backend.config import PROJECT_ROOT, settings
@@ -33,17 +34,24 @@ from backend.schemas import (
     DocumentListResponse,
     DocumentSourceInfo,
     HealthResponse,
+    HistoryMessage,
+    MemorySnapshotResponse,
 )
 from backend.tools import get_tr_date_str, get_tr_time_str
 
-# Tekil belge deposu ve %100 BİLGE çekirdek motoru
+# Tekil belge deposu ve çekirdek motor
 document_store = DocumentStore()
 bilge_engine = BilgeEngine(document_store)
 
 
+class MemorySyncRequest(BaseModel):
+    history: List[HistoryMessage] = Field(default_factory=list)
+    mode: str = Field(default="genel", pattern="^(genel|analist|kodlama|ozetleyici)$")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Sunucu açılışında tüm BİLGE modellerini belleğe ön yükler (pre-load)."""
+    """Sunucu açılışında çekirdek motoru ön yükler (pre-load)."""
     bilge_engine.initialize()
     yield
 
@@ -71,7 +79,7 @@ if FRONTEND_DIR.exists():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
-    """Ana sayfada modern karanlık tema arayüzünü önbelleksiz sunar (her zaman güncel v4.0 Pro)."""
+    """Ana sayfada 5 temalı web arayüzünü önbelleksiz sunar."""
     index_file = FRONTEND_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Frontend dosyası bulunamadı.")
@@ -86,7 +94,7 @@ async def serve_frontend():
 
 @app.get("/api/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
-    """Sistemin çalışma durumunu, pre-load hazır bilgisini ve aktif BİLGE özetini döndürür."""
+    """Sistemin çalışma durumunu (`cuda_8b` | `no_llm`), VRAM bilgisini ve yapılandırmayı döndürür."""
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
     sources = document_store.list_sources()
@@ -97,7 +105,7 @@ async def health_check() -> HealthResponse:
         status="ok",
         models_ready=bilge_engine.models_ready,
         embedding_ready=bilge_engine.embedder is not None,
-        llm_ready=bilge_engine.llm_model is not None,
+        llm_ready=bilge_engine.llm_model is not None and bilge_engine.engine_mode == "cuda_8b",
         pdf_engine=PDF_ENGINE,
         engine_mode=bilge_engine.engine_mode,
         engine_label=bilge_engine.engine_label,
@@ -112,7 +120,7 @@ async def health_check() -> HealthResponse:
 
 @app.get("/api/modes")
 async def list_modes():
-    """Tek tıkla seçilebilen 4 asistan modunun genel yapılandırmasını döndürür."""
+    """Tek tıkla seçilebilen 4 asistan modunun yapılandırmasını döndürür."""
     return {
         "modes": [
             {
@@ -127,12 +135,33 @@ async def list_modes():
     }
 
 
+@app.get("/api/memory/{session_id}", response_model=MemorySnapshotResponse)
+async def get_session_memory(session_id: str) -> MemorySnapshotResponse:
+    """Belirli bir oturumun 3 katmanlı hafıza durumunu (gerçekler, tur, özet) döndürür."""
+    snap = bilge_engine.memory.get_snapshot(session_id)
+    return MemorySnapshotResponse(**snap)
+
+
+@app.post("/api/memory/{session_id}/sync", response_model=MemorySnapshotResponse)
+async def sync_session_memory(session_id: str, req: MemorySyncRequest) -> MemorySnapshotResponse:
+    """İstemci `localStorage` geçmişini sunucudaki 3 katmanlı oturum hafızasıyla senkronize eder."""
+    if not bilge_engine.models_ready:
+        bilge_engine.initialize()
+    bilge_engine.memory.sync_from_client_history(session_id, req.history, mode=req.mode)
+    snap = bilge_engine.memory.get_snapshot(session_id)
+    return MemorySnapshotResponse(**snap)
+
+
+@app.delete("/api/memory/{session_id}")
+async def clear_session_memory(session_id: str):
+    """Belirli bir oturumun 3 katmanlı hafızasını tamamen sıfırlar."""
+    cleared = bilge_engine.memory.clear_session(session_id)
+    return {"status": "ok", "session_id": session_id, "cleared": cleared}
+
+
 @app.post("/api/attachments/prepare", response_model=AttachmentPrepareResponse)
 async def prepare_attachment(file: UploadFile = File(...)) -> AttachmentPrepareResponse:
-    """
-    Sohbet kutusundaki '+' butonuyla seçilen belgeyi (PDF, DOCX, TXT, MD, CSV)
-    PyMuPDF/fitz ile hızlıca okur, Bilge-1B ile toplu vektörleştirir ve ms sürelerini döndürür.
-    """
+    """Sohbet kutusundaki '+' butonuyla seçilen belgeyi okur ve toplu vektörleştirir."""
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
 
@@ -188,7 +217,7 @@ def _validate_chat_request(req: ChatRequest) -> str:
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(req: ChatRequest) -> ChatResponse:
-    """Tek JSON yanıtı döndüren asenkron %100 BİLGE v4.0 Pro sohbet uç noktası."""
+    """Tek JSON yanıtı döndüren asenkron sohbet uç noktası."""
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
     cleaned = _validate_chat_request(req)
@@ -209,10 +238,7 @@ async def chat_endpoint(req: ChatRequest) -> ChatResponse:
 
 @app.post("/api/chat/stream")
 async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
-    """
-    Aşama durumlarını (Embedding -> Retrieval -> Generation) ve yanıt token'larını
-    gerçek zamanlı Server-Sent Events (SSE) akışı olarak iletir.
-    """
+    """Aşama durumlarını ve yanıt token'larını gerçek zamanlı SSE akışı olarak iletir."""
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
     cleaned = _validate_chat_request(req)
@@ -274,7 +300,7 @@ async def add_document_text(req: AddTextRequest):
 
 @app.post("/api/documents/upload")
 async def upload_documents(files: List[UploadFile] = File(...)):
-    """Birden fazla belgeyi (PDF, DOCX, TXT, MD, CSV) hızlıca okur ve toplu vektörleştirir."""
+    """Birden fazla belgeyi (PDF, DOCX, TXT, MD, CSV) okur ve toplu vektörleştirir."""
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
 

@@ -72,7 +72,19 @@ const el = {
   chatHistoryList: document.getElementById("chatHistoryList"),
   healthDot: document.getElementById("healthDot"),
   healthText: document.getElementById("healthText"),
+  brandEngineSub: document.getElementById("brandEngineSub"),
   engineChip: document.getElementById("engineChip"),
+  welcomeEngineBadge: document.getElementById("welcomeEngineBadge"),
+  llmNoticeBanner: document.getElementById("llmNoticeBanner"),
+  llmNoticeText: document.getElementById("llmNoticeText"),
+  memoryBtn: document.getElementById("memoryBtn"),
+  memoryDot: document.getElementById("memoryDot"),
+  memoryCountBadge: document.getElementById("memoryCountBadge"),
+  memoryPopover: document.getElementById("memoryPopover"),
+  memoryCloseBtn: document.getElementById("memoryCloseBtn"),
+  memoryStatsText: document.getElementById("memoryStatsText"),
+  memoryFactsList: document.getElementById("memoryFactsList"),
+  resetMemoryBtn: document.getElementById("resetMemoryBtn"),
   latencyVal: document.getElementById("latencyVal"),
   stageHintText: document.getElementById("stageHintText"),
   vramHintText: document.getElementById("vramHintText"),
@@ -343,16 +355,66 @@ function renderMarkdown(markdownText) {
   return rendered;
 }
 
+function injectPreviewKeyboardHelper(htmlSource) {
+  const helper = `<script>(function(){window.addEventListener('keydown',function(e){if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)){e.preventDefault();}},{passive:false});document.addEventListener('pointerdown',function(){try{window.focus();}catch(_){}});})();<\/script>`;
+  if (/<\/body>/i.test(htmlSource)) {
+    return htmlSource.replace(/<\/body>/i, helper + "</body>");
+  }
+  return htmlSource + helper;
+}
+
 function openCodePreview(lang, rawCode) {
   let srcdoc = rawCode;
   if (lang === "css") {
     srcdoc = `<!DOCTYPE html><html><head><style>${rawCode}</style></head><body style="padding:24px;font-family:system-ui;"><h2>CSS Önizleme</h2><div class="card box demo">Örnek öğe</div><button>Örnek Buton</button></body></html>`;
   } else if (lang === "js" || lang === "javascript") {
-    srcdoc = `<!DOCTYPE html><html><body style="background:#0f172a;color:#e2e8f0;font-family:monospace;padding:16px;"><pre id="out">Konsol çıktısı:\n</pre><script>const log=(...a)=>{document.getElementById('out').textContent+=a.join(' ')+'\\n';};console.log=log;try{${rawCode}}catch(e){log('Hata:',e.message);}<\/script></body></html>`;
+    srcdoc = `<!DOCTYPE html><html><body style="background:#111214;color:#ECE8E1;font-family:monospace;padding:16px;"><pre id="out">Konsol çıktısı:\n</pre><script>const log=(...a)=>{document.getElementById('out').textContent+=a.join(' ')+'\\n';};console.log=log;try{${rawCode}}catch(e){log('Hata:',e.message);}<\/script></body></html>`;
+  } else {
+    srcdoc = injectPreviewKeyboardHelper(rawCode);
   }
   el.previewTitle.textContent = `Canlı Kod Önizleme (${lang.toUpperCase()})`;
+  el.previewFrame.onload = () => {
+    try {
+      el.previewFrame.focus();
+      el.previewFrame.contentWindow?.focus();
+    } catch {
+      // Sandbox kısıtı varsa sessiz geç
+    }
+  };
   el.previewFrame.srcdoc = srcdoc;
   el.previewModal.classList.remove("hidden");
+  setTimeout(() => {
+    try {
+      el.previewFrame.focus();
+    } catch {
+      // Sessiz geç
+    }
+  }, 60);
+}
+
+async function copyTextReliable(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Yedek kopyalama yoluna düş
+    }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function closeCodePreview() {
@@ -509,10 +571,12 @@ function switchChat(chatId) {
   saveChatsToStorage();
   renderChatHistorySidebar();
   renderActiveChatMessages();
+  syncActiveChatMemory(target);
   el.sidebar.classList.remove("open");
 }
 
 function deleteChat(chatId) {
+  deleteBackendMemory(chatId);
   state.chats = state.chats.filter((c) => c.id !== chatId);
   if (state.chats.length === 0) {
     createChatSession(state.activeMode);
@@ -522,6 +586,7 @@ function deleteChat(chatId) {
   saveChatsToStorage();
   renderChatHistorySidebar();
   renderActiveChatMessages();
+  syncActiveChatMemory(getActiveChat());
 }
 
 function buildApiHistoryFromChat(chat, upToIndex = null) {
@@ -529,7 +594,7 @@ function buildApiHistoryFromChat(chat, upToIndex = null) {
   const slice = upToIndex === null ? chat.messages : chat.messages.slice(0, upToIndex);
   return slice
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content)
-    .slice(-8)
+    .slice(-10)
     .map((m) => ({ role: m.role, content: m.content }));
 }
 
@@ -670,19 +735,136 @@ async function handleChatDocumentFile(file) {
 
 // =========================== API İŞLEMLERİ ===========================
 
+const MEMORY_FACT_LABELS = {
+  kullanici_adi: "Kullanıcı Adı / Hitap",
+  kod_yorum_kisiti: "Kod Kısıtı",
+  favori_renk: "Favori Renk",
+  ozel_sayi: "Özel Sayı",
+  proje_dili: "Proje Dili",
+  kullanici_rolu: "Rol",
+  uslup_kisiti: "Üslup Kısıtı",
+};
+
+function renderMemorySnapshot(snap) {
+  const facts = (snap && snap.facts) || {};
+  const entries = Object.entries(facts);
+  if (el.memoryCountBadge) el.memoryCountBadge.textContent = String(entries.length);
+  if (el.memoryDot) el.memoryDot.classList.toggle("has-facts", entries.length > 0 || (snap?.turn_count || 0) > 0);
+  if (el.memoryStatsText) {
+    el.memoryStatsText.textContent = `${snap?.turn_count || 0} tur · ${snap?.window_messages || 0} pencere · ${snap?.semantic_indexed_turns || 0} semantik`;
+  }
+  if (!el.memoryFactsList) return;
+  if (entries.length === 0) {
+    el.memoryFactsList.innerHTML = `<p class="memory-empty">Bu sohbette henüz kayıtlı kişisel bilgi veya kısıt yok.</p>`;
+    return;
+  }
+  el.memoryFactsList.innerHTML = entries
+    .map(
+      ([k, v]) => `
+      <div class="memory-fact-item">
+        <span class="memory-fact-key">${escapeHtml(MEMORY_FACT_LABELS[k] || k)}</span>
+        <span class="memory-fact-val">${escapeHtml(v)}</span>
+      </div>`
+    )
+    .join("");
+}
+
+async function refreshActiveMemorySnapshot() {
+  const chat = getActiveChat();
+  if (!chat) {
+    renderMemorySnapshot(null);
+    return;
+  }
+  try {
+    const res = await fetch(`/api/memory/${encodeURIComponent(chat.id)}`);
+    if (res.ok) {
+      renderMemorySnapshot(await res.json());
+    }
+  } catch {
+    // Sessiz geç
+  }
+}
+
+async function syncActiveChatMemory(chat) {
+  if (!chat) {
+    renderMemorySnapshot(null);
+    return;
+  }
+  const hist = (chat.messages || [])
+    .filter((m) => (m.role === "user" || m.role === "assistant") && m.content)
+    .map((m) => ({ role: m.role, content: m.content }));
+  try {
+    if (hist.length > 0) {
+      const res = await fetch(`/api/memory/${encodeURIComponent(chat.id)}/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ history: hist, mode: chat.mode || state.activeMode }),
+      });
+      if (res.ok) {
+        renderMemorySnapshot(await res.json());
+        return;
+      }
+    }
+    await refreshActiveMemorySnapshot();
+  } catch {
+    // Sessiz geç
+  }
+}
+
+async function deleteBackendMemory(sessionId) {
+  if (!sessionId) return;
+  try {
+    await fetch(`/api/memory/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  } catch {
+    // Sessiz geç
+  }
+}
+
+function toggleMemoryPopover(forceState = null) {
+  if (!el.memoryPopover || !el.memoryBtn) return;
+  const isHidden = el.memoryPopover.classList.contains("hidden");
+  const shouldOpen = forceState === null ? isHidden : Boolean(forceState);
+  el.memoryPopover.classList.toggle("hidden", !shouldOpen);
+  el.memoryBtn.classList.toggle("active", shouldOpen);
+  el.memoryBtn.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+  if (shouldOpen) {
+    refreshActiveMemorySnapshot();
+  }
+}
+
 async function refreshHealth() {
   try {
     const res = await fetch("/api/health");
     if (!res.ok) throw new Error("API yanıt vermedi");
     const data = await res.json();
-    el.healthDot.className = "pulse-dot online";
-    el.healthText.textContent = data.models_ready ? "Çevrimiçi" : "Yükleniyor...";
-    el.engineChip.textContent = data.engine_label || data.engine_mode;
+    const llmReady = Boolean(data.llm_ready && data.engine_mode === "cuda_8b");
+    const shortLabel = llmReady ? "Colab T4 · Qwen3-8B" : "LLM Bağlı Değil";
+
+    el.healthDot.className = llmReady ? "pulse-dot online" : "pulse-dot";
+    el.healthText.textContent = llmReady ? "Çevrimiçi" : "LLM Bekleniyor";
+    if (el.brandEngineSub) {
+      el.brandEngineSub.textContent = shortLabel;
+      el.brandEngineSub.title = data.vram_status || shortLabel;
+    }
+    if (el.engineChip) {
+      el.engineChip.textContent = data.engine_label || shortLabel;
+      el.engineChip.classList.toggle("no-llm", !llmReady);
+    }
+    if (el.welcomeEngineBadge) {
+      el.welcomeEngineBadge.textContent = llmReady
+        ? "BİLGEM AI v4.0 Pro · Colab T4 · Qwen3-8B"
+        : "BİLGEM AI v4.0 Pro · LLM Bağlı Değil";
+    }
+    if (el.llmNoticeBanner) {
+      el.llmNoticeBanner.classList.toggle("hidden", llmReady);
+    }
     el.chunkBadge.textContent = `${data.total_chunks} parça`;
     el.vramHintText.textContent = `${data.vram_status || ""} · PDF: ${data.pdf_engine || "pymupdf"}`;
   } catch {
     el.healthDot.className = "pulse-dot offline";
     el.healthText.textContent = "Bağlantı Yok";
+    if (el.brandEngineSub) el.brandEngineSub.textContent = "Sunucu Bağlantısı Yok";
+    if (el.engineChip) el.engineChip.textContent = "Bağlantı Yok";
   }
 }
 
@@ -978,6 +1160,10 @@ async function streamAssistantReply({ chat, text, doc, historyPayload, mode }) {
           fullText += payload.token || "";
           assistant.bodyEl.innerHTML = `${renderMarkdown(fullText)}<span class="stream-cursor"></span>`;
           scrollToBottom(true);
+        } else if (evName === "replace") {
+          fullText = payload.content || fullText;
+          assistant.bodyEl.innerHTML = renderMarkdown(fullText);
+          scrollToBottom(true);
         } else if (evName === "done") {
           setPipelineStage("done");
           const ms = Math.round(payload.latency_ms ?? (performance.now() - startClient));
@@ -989,6 +1175,7 @@ async function streamAssistantReply({ chat, text, doc, historyPayload, mode }) {
           el.stageHintText.textContent = `Tamamlandı · Emb ${timings.embedding_ms ?? 0}ms · Ret ${timings.retrieval_ms ?? 0}ms · Gen ${timings.generation_ms ?? 0}ms`;
           assistant.bodyEl.innerHTML = renderMarkdown(fullText);
           renderMetaTags(assistant.metaEl, latestMeta);
+          refreshActiveMemorySnapshot();
           scrollToBottom(false);
         } else if (evName === "error") {
           throw new Error(payload.detail || "Bilinmeyen hata");
@@ -1129,15 +1316,15 @@ el.messagesList.addEventListener("click", async (ev) => {
   const copyCodeBtn = ev.target.closest(".copy-code-btn");
   if (copyCodeBtn) {
     const raw = decodeURIComponent(copyCodeBtn.dataset.code || "");
-    try {
-      await navigator.clipboard.writeText(raw);
+    const ok = await copyTextReliable(raw);
+    if (ok) {
       copyCodeBtn.textContent = "Kopyalandı ✓";
       copyCodeBtn.classList.add("copied");
       setTimeout(() => {
         copyCodeBtn.textContent = "Kopyala";
         copyCodeBtn.classList.remove("copied");
       }, 1500);
-    } catch {
+    } else {
       copyCodeBtn.textContent = "Kopyalanamadı";
     }
     return;
@@ -1155,16 +1342,16 @@ el.messagesList.addEventListener("click", async (ev) => {
   if (actionCopy) {
     const raw = decodeURIComponent(actionCopy.dataset.text || "");
     const lbl = actionCopy.querySelector(".action-label");
-    try {
-      await navigator.clipboard.writeText(raw);
+    const ok = await copyTextReliable(raw);
+    if (ok) {
       if (lbl) lbl.textContent = "Kopyalandı ✓";
       actionCopy.classList.add("copied");
       setTimeout(() => {
         if (lbl) lbl.textContent = "Kopyala";
         actionCopy.classList.remove("copied");
       }, 1500);
-    } catch {
-      if (lbl) lbl.textContent = "Hata";
+    } else if (lbl) {
+      lbl.textContent = "Hata";
     }
     return;
   }
@@ -1201,8 +1388,39 @@ el.newChatBtn.addEventListener("click", () => {
   renderAttachmentChip();
   renderChatHistorySidebar();
   renderActiveChatMessages();
+  renderMemorySnapshot(null);
   el.messageInput.focus();
   el.sidebar.classList.remove("open");
+});
+
+// Hafıza Popover Olay Dinleyicileri
+if (el.memoryBtn) {
+  el.memoryBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    toggleMemoryPopover();
+  });
+}
+if (el.memoryCloseBtn) {
+  el.memoryCloseBtn.addEventListener("click", () => toggleMemoryPopover(false));
+}
+if (el.resetMemoryBtn) {
+  el.resetMemoryBtn.addEventListener("click", async () => {
+    const chat = getActiveChat();
+    if (chat) {
+      await deleteBackendMemory(chat.id);
+    }
+    renderMemorySnapshot(null);
+    el.stageHintText.textContent = "Aktif oturum hafızası sıfırlandı.";
+  });
+}
+document.addEventListener("click", (ev) => {
+  if (
+    el.memoryPopover &&
+    !el.memoryPopover.classList.contains("hidden") &&
+    !ev.target.closest(".memory-anchor")
+  ) {
+    toggleMemoryPopover(false);
+  }
 });
 
 // Ayarlar Çekmecesi (⚙️) Olay Dinleyicileri
@@ -1267,7 +1485,9 @@ el.previewModal.addEventListener("click", (ev) => {
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
-    if (el.settingsDrawer && !el.settingsDrawer.classList.contains("hidden")) {
+    if (el.memoryPopover && !el.memoryPopover.classList.contains("hidden")) {
+      toggleMemoryPopover(false);
+    } else if (el.settingsDrawer && !el.settingsDrawer.classList.contains("hidden")) {
       closeSettingsDrawer();
     } else if (!el.previewModal.classList.contains("hidden")) {
       closeCodePreview();
@@ -1368,10 +1588,11 @@ el.resetDocsBtn.addEventListener("click", async () => {
   await refreshDocuments();
 });
 
-el.clearChatBtn.addEventListener("click", () => {
+el.clearChatBtn.addEventListener("click", async () => {
   if (state.isStreaming) return;
   const chat = getActiveChat();
   if (chat) {
+    await deleteBackendMemory(chat.id);
     chat.messages = [];
     chat.title = "Yeni Sohbet";
     chat.updatedAt = Date.now();
@@ -1381,7 +1602,8 @@ el.clearChatBtn.addEventListener("click", () => {
   renderAttachmentChip();
   renderChatHistorySidebar();
   renderActiveChatMessages();
-  el.stageHintText.textContent = "Aktif sohbet temizlendi · Yeni soru sorabilirsiniz";
+  renderMemorySnapshot(null);
+  el.stageHintText.textContent = "Aktif sohbet ve oturum hafızası temizlendi · Yeni soru sorabilirsiniz";
 });
 
 el.mobileMenuBtn.addEventListener("click", () => el.sidebar.classList.toggle("open"));
@@ -1396,4 +1618,5 @@ renderChatHistorySidebar();
 renderActiveChatMessages();
 refreshHealth();
 refreshDocuments();
+syncActiveChatMemory(initialChat);
 setInterval(refreshHealth, 20000);

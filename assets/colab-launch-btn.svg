@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="74" viewBox="0 0 520 74" fill="none">
+  <defs>
+    <linearGradient id="colabBtnBg" x1="0" y1="0" x2="520" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6945A"/>
+      <stop offset="52%" stop-color="#D98245"/>
+      <stop offset="100%" stop-color="#C46D34"/>
+    </linearGradient>
+    <linearGradient id="colabInner" x1="0" y1="0" x2="0" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="516" height="70" rx="16" fill="url(#colabBtnBg)"/>
+  <rect x="3" y="3" width="514" height="68" rx="15" fill="url(#colabInner)" stroke="#FFFDF9" stroke-opacity="0.28" stroke-width="1.2"/>
+
+  <!-- Colab infinity emblem -->
+  <g transform="translate(26, 17)">
+    <rect x="0" y="0" width="40" height="40" rx="11" fill="#17181C" fill-opacity="0.9"/>
+    <circle cx="15" cy="20" r="6.5" stroke="#D98245" stroke-width="3.2" fill="none"/>
+    <circle cx="25" cy="20" r="6.5" stroke="#2FA89B" stroke-width="3.2" fill="none"/>
+  </g>
+
+  <text x="82" y="34" fill="#141210" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="18.5" font-weight="800" letter-spacing="-0.2">Google Colab'da Tek Tıkla Başlat</text>
+  <text x="82" y="54" fill="#2A1E16" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="600">Ücretsiz T4 GPU (15 GB) · Kurulum Gerektirmez · Canlı Web Arayüzü</text>
+
+  <!-- Right arrow pill -->
+  <g transform="translate(462, 20)">
+    <rect x="0" y="0" width="36" height="34" rx="10" fill="#17181C" fill-opacity="0.9"/>
+    <path d="M13 17H23M19 12L24 17L19 22" stroke="#ECE8E1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BİLGEM AI v4.0 Pro — Profesyonel Yapay Zekâ Asistanı</title>
+  <title>BİLGEM AI v4.0 Pro — Türkçe Yapay Zekâ Asistanı</title>
 
   <!-- Açılışta renk parlamasını (FOUC) önleyen anlık tema yükleyici -->
   <script>
@@ -35,7 +35,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=4.0.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=4.0.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -43,7 +43,6 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <!-- Minimalist geometrik BİLGE monogramı -->
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
             <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
             <path d="M9 7.5H13.2C14.7 7.5 15.8 8.3 15.8 9.6C15.8 10.6 15.1 11.4 14.1 11.7C15.3 12 16.2 12.9 16.2 14.2C16.2 15.7 15 16.5 13.3 16.5H9V7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
@@ -52,7 +51,7 @@
         </div>
         <div class="brand-text">
           <h1>BİLGEM AI <span class="version-tag">v4.0 Pro</span></h1>
-          <span class="brand-sub">Bilge-1B (CUDA) + Qwen3-8B</span>
+          <span class="brand-sub" id="brandEngineSub" title="Aktif motor durumu">Bağlanıyor...</span>
         </div>
       </div>
 
@@ -120,9 +119,9 @@
 
             <div class="control-row">
               <label for="minScoreSlider">Min. Benzerlik Eşiği</label>
-              <span class="control-val" id="minScoreVal">0.18</span>
+              <span class="control-val" id="minScoreVal">0.45</span>
             </div>
-            <input type="range" id="minScoreSlider" min="0.05" max="0.70" step="0.01" value="0.18" />
+            <input type="range" id="minScoreSlider" min="0.05" max="0.80" step="0.01" value="0.45" />
 
             <label class="toggle-row">
               <span>Güncel sorularda Web'de ara</span>
@@ -150,7 +149,7 @@
             <span id="healthText">Bağlanıyor...</span>
           </div>
           <span class="version-chip" title="Uygulama Sürümü">v4.0 Pro</span>
-          <span class="engine-chip" id="engineChip" title="Aktif yapay zekâ motoru">Bilge-1B (CUDA) + Qwen3-8B (4-bit)</span>
+          <span class="engine-chip" id="engineChip" title="Aktif yapay zekâ motoru">Bağlanıyor...</span>
         </div>
 
         <!-- 3 Aşamalı BİLGE Pipeline Göstergesi -->
@@ -176,12 +175,45 @@
             <span>⚡</span>
             <span id="latencyVal">— ms</span>
           </div>
+
+          <!-- 3 Katmanlı Oturum Hafızası Göstergesi & Popover -->
+          <div class="memory-anchor">
+            <button type="button" class="memory-trigger-btn" id="memoryBtn" title="Aktif sohbet hafızasını gör" aria-expanded="false" aria-controls="memoryPopover">
+              <span class="memory-dot" id="memoryDot"></span>
+              <span>Hafıza</span>
+              <span class="memory-count" id="memoryCountBadge">0</span>
+            </button>
+            <div class="memory-popover hidden" id="memoryPopover" role="dialog" aria-label="Sohbet Hafızası Durumu">
+              <div class="memory-pop-header">
+                <div>
+                  <h4>3 Katmanlı Oturum Hafızası</h4>
+                  <span class="memory-pop-sub" id="memoryStatsText">0 tur · 0 pencere · 0 semantik</span>
+                </div>
+                <button type="button" class="memory-close-btn" id="memoryCloseBtn" aria-label="Hafıza panelini kapat">✕</button>
+              </div>
+              <div class="memory-pop-body">
+                <div class="memory-facts-list" id="memoryFactsList">
+                  <p class="memory-empty">Bu sohbette henüz kayıtlı kişisel bilgi veya kısıt yok.</p>
+                </div>
+              </div>
+              <div class="memory-pop-footer">
+                <button type="button" class="btn-memory-reset" id="resetMemoryBtn">Hafızayı Sıfırla</button>
+              </div>
+            </div>
+          </div>
+
           <button type="button" class="settings-trigger-btn" id="settingsBtn" title="Görünüm ve Tema Ayarları" aria-label="Ayarlar">
             <span class="settings-gear" aria-hidden="true">⚙️</span>
             <span>Ayarlar</span>
           </button>
         </div>
       </header>
+
+      <!-- LLM BAĞLI DEĞİL DURUM UYARISI (Yalnızca no_llm durumunda görünür) -->
+      <div class="llm-notice-banner hidden" id="llmNoticeBanner" role="status" aria-live="polite">
+        <span class="llm-notice-dot" aria-hidden="true"></span>
+        <span id="llmNoticeText">Aktif Qwen3-8B bağlı değil — Colab T4 sunucusunu kontrol edin.</span>
+      </div>
 
       <!-- SOHBET ALANI (100dvh, min-height: 0, akıllı scroll kilidi) -->
       <div class="chat-stage">
@@ -195,10 +227,10 @@
                 <line x1="9" y1="11.9" x2="14" y2="11.9" stroke="currentColor" stroke-width="1.4"/>
               </svg>
             </div>
-            <div class="welcome-badge">BİLGEM AI v4.0 Pro · Bilge-1B (CUDA) + Qwen3-8B (4-bit)</div>
+            <div class="welcome-badge" id="welcomeEngineBadge">BİLGEM AI v4.0 Pro · Colab T4 GPU</div>
             <h2>Merhaba, ben BİLGEM AI</h2>
             <p>
-              Çok turlu sohbet hafızası, tek tıkla 4 uzman mod, gerçek web sayfası okuma ve
+              Üç katmanlı sohbet hafızası, tek tıkla 4 uzman mod, gerçek web sayfası okuma ve
               <strong>PyMuPDF + Bilge-1B</strong> ile milisaniyeler içinde belge analizi.
               Başlamak için bir kart seçin veya aşağıdan yazın.
             </p>
@@ -208,20 +240,20 @@
                 <span class="chip-title">Gündelik Sohbet</span>
                 <span class="chip-desc">Naber? Bugün nasıl gidiyor, biraz sohbet edelim mi?</span>
               </button>
-              <button type="button" class="prompt-chip" data-mode="genel" data-web="true" data-prompt="LoL oyununu biliyor musun? Kısaca anlatır mısın?">
+              <button type="button" class="prompt-chip" data-mode="genel" data-web="true" data-prompt="ASELSAN kimdir ve en son çıkan Marvel filmi hangisi?">
                 <span class="chip-icon">🌐</span>
-                <span class="chip-title">Web'de Güncel Bilgi Ara</span>
-                <span class="chip-desc">LoL oyununu biliyor musun? Kısaca anlatır mısın?</span>
+                <span class="chip-title">Genel Bilgi &amp; Web</span>
+                <span class="chip-desc">ASELSAN kimdir ve en son çıkan Marvel filmi hangisi?</span>
               </button>
               <button type="button" class="prompt-chip" data-mode="analist" data-prompt="1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür? Kaynaklı analiz et.">
                 <span class="chip-icon">📄</span>
                 <span class="chip-title">Belge / PDF Analizi</span>
                 <span class="chip-desc">Yıllık ücretli izin süresini kaynaklı analiz et</span>
               </button>
-              <button type="button" class="prompt-chip" data-mode="kodlama" data-prompt="Python ile asal sayı kontrolü yapan hızlı bir fonksiyon yaz">
+              <button type="button" class="prompt-chip" data-mode="kodlama" data-prompt="HTML ile basit ve oynanabilir bir yılan oyunu yap">
                 <span class="chip-icon">💻</span>
-                <span class="chip-title">Python Kodu Yaz</span>
-                <span class="chip-desc">Python ile asal sayı kontrolü yapan hızlı bir fonksiyon yaz</span>
+                <span class="chip-title">Kodlama &amp; Canlı Önizleme</span>
+                <span class="chip-desc">HTML ile basit ve oynanabilir bir yılan oyunu yap</span>
               </button>
             </div>
           </div>
@@ -443,6 +475,7 @@
         <div class="preview-title-wrap">
           <span class="preview-dot"></span>
           <span id="previewTitle">Canlı HTML/CSS/JS Önizleme</span>
+          <span class="preview-kbd-hint">Klavye odağı aktif</span>
         </div>
         <button type="button" class="preview-close-btn" id="previewCloseBtn" aria-label="Önizlemeyi kapat">✕</button>
       </div>
@@ -450,12 +483,13 @@
         id="previewFrame"
         class="preview-frame"
         sandbox="allow-scripts"
+        tabindex="0"
         title="Kod Önizleme Çerçevesi"
       ></iframe>
     </div>
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
-  <script src="/static/app.js?v=4.0.1"></script>
+  <script src="/static/app.js?v=4.0.2"></script>
 </body>
 </html>
