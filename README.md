@@ -1,31 +1,39 @@
-[![Open In Colab — FastAPI GPU Sunucusu](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb)
+[![Open In Colab — T4 GPU Canlı Sunucu](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb)
+![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v3.2%20(%25100%20B%C4%B0LGE)-38bdf8)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white)
-![Cloudflare Tunnel](https://img.shields.io/badge/Colab%20Tunnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
-![Architecture](https://img.shields.io/badge/Stack-100%25%20B%C4%B0LGE-38bdf8)
-![Tests](https://img.shields.io/badge/Tests-15%2F15%20Passed-22c55e)
+![Cloudflare Tunnel](https://img.shields.io/badge/Canl%C4%B1%20T%C3%BCnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
+![Testler](https://img.shields.io/badge/Testler-15%2F15%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
 
-# BİLGEM AI v3.2 (%100 BİLGE) — Ultra Hızlı Belge Tarama & Türkçe Sohbet Asistanı
+# BİLGEM AI v3.2 — %100 BİLGE Tabanlı Hızlı Belge & Sohbet Asistanı
 
-**GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL  
-**YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
+**BİLGEM AI v3.2**, tüm görsel (Vision) yüklerinden arındırılmış, yalnızca **%100 BİLGE ekosistemi** üzerine inşa edilmiş ultra hızlı bir Türkçe belge tarama (RAG), doğal sohbet ve temel kodlama asistanıdır.
 
-> **Video Çekimi ve Gizlilik Uyarısı:** Tanıtım videosu kaydı sırasında `.env` dosyası, Colab **Secrets** paneli, `HF_TOKEN` ve `COLAB_API_KEY` değerlerinin ekranda görünmemesine dikkat edin.
+### Öne Çıkan Özellikler
+- **%100 BİLGE Çekirdek Yığını:** Semantik arama ve hibrit RAG için **`BILGEM-AI/Bilge-embedding-1B`** (CUDA, FP16), doğal Türkçe sohbet ve üretim için BİLGE-9B tabanlı **`OrkhonAI/Tigin-9B-Instruct`** (4-bit NF4).
+- **Ön Yüklemeli (Pre-Load) Mimari:** Her iki model sunucu açılışında GPU belleğine yüklenir; ilk soruda donma veya bekleme yaşanmaz, yanıtlar **Server-Sent Events (SSE)** ile gerçek zamanlı akar.
+- **Ultra Hızlı Belge Tarama:** **PDF (`PyMuPDF / fitz`), DOCX, TXT, MD ve CSV** belgelerini milisaniyeler içinde okur, cümle sınırlarını koruyarak parçalar, `Bilge-embedding-1B` ile toplu (`batch_size=64`) vektörleştirir ve okuma/indeksleme süresini (`ms`) kullanıcıya gösterir.
+- **4 Rotalı Akıllı Router (`chat | rag | code | web`):** *"naber"*, *"selam"*, *"sen kimsin"* gibi gündelik mesajlar asla web aramasına veya alakasız RAG kaynaklarına düşmez.
+- **Temel Kodlama & Canlı Önizleme:** **Highlight.js** sözdizimi renklendirme, dil etiketi, tek tıkla **Kopyala** butonu ve HTML/CSS/JS için korumalı (sandboxed) **Önizle** penceresi.
+- **Token Gerektirmeyen Canlı Erişim:** Google Colab T4 GPU üzerinde hesap veya ngrok token gerektirmeyen **Cloudflare Quick Tunnel** (`trycloudflare.com`) bağlantısı.
+- **Modern Karanlık Tema Arayüz:** Glassmorphism kartlar, canlı 3 aşamalı durum çubuğu (`Embedding → Retrieval → Generation`), `ms` yanıt süresi sayacı ve mesaj kutusunun solunda `+` belge ekleme butonu.
 
 ---
 
-## 1. Sistem Tasarımı (%100 BİLGE Mimarisi)
+## 1. Sistem Mimarisi ve BİLGE Entegrasyonu
 
-**BİLGEM AI v3.2**, tüm görsel/Vision bağımlılıklarından arındırılmış, yalnızca **metin & belge tarama** ve **doğal Türkçe sohbet/kodlama** odaklı %100 BİLGE tabanlı bir yapay zekâ platformudur:
+### Modeller Nerede ve Nasıl Kullanılır?
 
-- **Merkez Embedding & RAG:** [`BILGEM-AI/Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) (CUDA, FP16, `batch_size=64` toplu vektörleştirme)
-- **Türkçe Sohbet & Üretim:** [`OrkhonAI/Tigin-9B-Instruct`](https://huggingface.co/OrkhonAI/Tigin-9B-Instruct) (BİLGE-9B tabanlı, 4-bit NF4, `float16` compute)
-- **Pre-Load (Donmasız Başlatma):** Lazy loading yoktur; Colab T4 GPU açılışında her iki model de belleğe ön yüklenir, ilerleme `/tmp/uvicorn.log` üzerinden canlı gösterilir ve modeller %100 hazır olunca Cloudflare Quick Tunnel linki verilir.
-- **Ultra Hızlı Belge Motoru:** PDF dosyaları C++ tabanlı **PyMuPDF (`fitz`)** (yedeği `pypdf`) ile milisaniyeler içinde okunur; DOCX, TXT, MD ve CSV desteklenir.
+| Bileşen | Model / Motor | Çalışma Hassasiyeti | Sistemdeki Görevi |
+| :--- | :--- | :--- | :--- |
+| **Anlamsal Arama & RAG** | `BILGEM-AI/Bilge-embedding-1B` | CUDA `FP16` (`batch_size=64`) | Yüklenen belgeleri `encode_document()` ile vektörleştirir, kullanıcı sorgularını `encode_query()` ile karşılaştırarak `%76 vektör + %24 Türkçe kök` hibrit skorlamasıyla en alakalı kaynak pasajları getirir. |
+| **Türkçe Sohbet & Sentez** | `OrkhonAI/Tigin-9B-Instruct` | 4-bit `NF4` (`float16` compute) | Gündelik sohbet (`chat`), temel kodlama (`code`) ve BİLGE-1B'nin getirdiği belge/web bağlamını (`rag`, `web`) `TextIteratorStreamer` üzerinden doğal ve akıcı Türkiye Türkçesiyle gerçek zamanlı yanıtlar. |
+| **Hızlı Belge Okuyucu** | `PyMuPDF (fitz)` + `python-docx` | C++ Yerel Bağlayıcı | Çok sayfalı PDF, DOCX, TXT, MD ve CSV dosyalarını milisaniyeler içinde metne dönüştürür (`pypdf` otomatik yedek). |
+| **Asenkron API & Akış** | `FastAPI` + `SSE` | ASGI (`uvicorn`) | `Embedding → Retrieval → Generation` aşama olaylarını, kaynak kartlarını ve yanıt token'larını düşük gecikmeyle arayüze aktarır. |
 
 ```mermaid
 flowchart LR
-    UI["Modern Dark Glassmorphism UI<br/>(v3.2 %100 BİLGE · + Belge Ekle · Highlight.js)"] -->|"SSE Streaming / Upload"| API["FastAPI Pre-Load Sunucu<br/>(backend/main.py)"]
+    UI["Modern Karanlık Tema UI<br/>(frontend/ · + Belge · Highlight.js)"] -->|"SSE Streaming / Upload"| API["FastAPI Pre-Load Sunucu<br/>(backend/main.py)"]
     API --> DOC["PyMuPDF (fitz) + DocumentStore<br/>PDF / DOCX / TXT / MD / CSV"]
     API --> RTR["4 Rotalı Akıllı Router<br/>chat | rag | code | web"]
     RTR -->|"rag"| EMB["BILGEM-AI/Bilge-embedding-1B<br/>(CUDA FP16 · Batch=64)"]
@@ -36,54 +44,52 @@ flowchart LR
     LLM -->|"event: stage / sources / token / done"| UI
 ```
 
-### Temiz Klasör Yapısı
+### Güncel Klasör Yapısı
 
 ```text
 ├── backend/
 │   ├── __init__.py
 │   ├── config.py                  # .env tabanlı yapılandırma (sıfır hardcoded secret)
-│   ├── schemas.py                 # Pydantic v2 istek/yanıt ve ms ölçüm şemaları
+│   ├── schemas.py                 # Pydantic v2 istek/yanıt ve ms ölçüm modelleri
 │   ├── document_store.py          # PyMuPDF (fitz) + DOCX/TXT/MD/CSV hızlı okuma & parçalama
 │   ├── tools.py                   # Güvenli AST matematik, TR tarih/saat, asenkron web araması
 │   ├── bilge_engine.py            # Pre-loaded Bilge-1B + Tigin-9B-Instruct + 4 rotalı router + SSE
 │   └── main.py                    # Asenkron FastAPI API + önbelleksiz Frontend sunucusu
 ├── frontend/
 │   ├── index.html                 # Modern karanlık tema, v3.2 (%100 BİLGE) rozeti, '+' belge butonu
-│   ├── styles.css                 # Glassmorphism, okuma/indeksleme ms çipi, Highlight.js teması
-│   └── app.js                     # SSE istemcisi, 3 aşamalı durum çubuğu, Kopyala & Önizle
+│   ├── styles.css                 # Glassmorphism, sabit header/composer, ince scrollbar, Highlight.js
+│   └── app.js                     # SSE istemcisi, otomatik kaydırma, okuma/indeksleme ms çipi, Kopyala & Önizle
 ├── notebooks/
 │   └── bilgem_colab_server.ipynb  # Colab T4 Pre-Load + /tmp/uvicorn.log + Cloudflare Quick Tunnel
 ├── tests/
-│   ├── test_suite.py              # 15 senaryolu pytest test paketi (toplu belge hız testi dâhil)
-│   └── run_and_report.py          # Otomatik docs/test_raporu.md üreticisi
+│   ├── test_suite.py              # 15 senaryolu pytest otomatik test paketi
+│   └── run_and_report.py          # Otomatik docs/test_raporu.md rapor üreticisi
 ├── docs/
-│   ├── PROJE_RAPORU.md            # Yönergeye tam uyumlu final proje raporu
-│   ├── test_raporu.md             # Otomatik üretilen gerçek test raporu
-│   ├── canli_sunum_rehberi.md     # Satır satır mimari + canlı sunum & soru-cevap rehberi
+│   ├── PROJE_RAPORU.md            # Yönergeye %100 uyumlu final proje raporu
+│   ├── test_raporu.md             # Gerçek API çağrılarıyla üretilen otomatik test raporu
+│   ├── canli_sunum_rehberi.md     # Satır satır mimari + canlı sunum ve soru-cevap rehberi
 │   └── screenshots/               # Uygulama ekran görüntüleri klasörü
 ├── .env.example                   # Ortam değişkenleri şablonu (gerçek anahtar içermez)
 ├── .gitignore                     # .env ve geçici dosya koruması
-└── requirements.txt               # %100 BİLGE bağımlılıkları (PyMuPDF dâhil, Vision/Pillow yok)
+├── requirements.txt               # %100 BİLGE Python bağımlılıkları (PyMuPDF dâhil)
+└── README.md
 ```
 
 ---
 
-## 2. BİLGE Entegrasyonu ve Öne Çıkan Özellikler (v3.2)
+## 2. Kurulum ve Çalıştırma
 
-| Bileşen | Model / Teknoloji | Görevi |
-| :--- | :--- | :--- |
-| **Merkez Embedding & RAG** | `BILGEM-AI/Bilge-embedding-1B` (FP16) | CUDA toplu (`batch_size=64`) belge vektörleştirme ve hibrit anlamsal arama |
-| **Türkçe Üretim Modeli** | `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4) | Doğal, akıcı Türkiye Türkçesi sohbet, kaynaklı RAG sentezi ve temel kodlama |
-| **Hızlı Belge Okuyucu** | `PyMuPDF` (`fitz`) + `python-docx` | PDF, DOCX, TXT, MD ve CSV dosyalarını milisaniyeler içinde parçalama ve ms raporu |
-| **4 Rotalı Akıllı Router** | `chat`, `rag`, `code`, `web` | Gündelik sohbet ve tanıtım soruları ASLA web/RAG'a düşmez |
-| **Modern Web Arayüzü** | Dark Glassmorphism + Highlight.js | Sol `+` belge butonu, okuma/indeksleme `ms` çipi, 3 aşamalı durum çubuğu, Kopyala & Önizle |
-| **Colab Canlı Link** | `/tmp/uvicorn.log` + Cloudflare Tunnel | Pre-load tamamlanınca token gerektirmeyen `https://....trycloudflare.com` linki |
+### A) Google Colab (Ücretsiz T4 GPU) — Önerilen Canlı Çalıştırma
+1. Sayfanın üstündeki **Open In Colab — T4 GPU Canlı Sunucu** rozetine tıklayarak [`notebooks/bilgem_colab_server.ipynb`](notebooks/bilgem_colab_server.ipynb) dosyasını açın.
+2. Üst menüden **Çalışma zamanı → Çalışma zamanı türünü değiştir → T4 GPU** seçeneğini aktif edin.
+3. Sol menüdeki **Secrets (Anahtar)** bölümüne yalnızca Hugging Face erişim anahtarınızı `HF_TOKEN` adıyla ekleyin ve *"Not defteri erişimi"* anahtarını açın (ek ngrok hesabı veya tünel token'ı gerekmez).
+4. **Çalışma zamanı → Tümünü çalıştır** seçeneğini başlatın; `/tmp/uvicorn.log` üzerinden model yükleme ilerlemesini canlı olarak izleyebilirsiniz.
 
----
+> **ÖNEMLİ NOT — İlk Kurulum Süresi:** İlk çalıştırmada Python bağımlılıklarının kurulması ve her iki modelin (`Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct` 4-bit NF4) GPU belleğine ön yüklenmesi (*pre-load*) nedeniyle ilk başlatma **yaklaşık 5 dakika** sürer. Bu süre tamamlandığında tıklanabilir `https://....trycloudflare.com` canlı web arayüzü bağlantısı otomatik olarak ekranda görünür ve bundan sonraki tüm belge tarama ve sohbet yanıtları **saniyeler içinde** gelir.
 
-## 3. Kurulum ve Çalıştırma
+> **Cloudflare Link İpucu:** Oluşan `trycloudflare.com` bağlantısı açılırken geçici bir DNS yayılım gecikmesi (`DNS_PROBE_FINISHED_NXDOMAIN` vb.) görürseniz **15–20 saniye bekleyip** linki **Gizli Sekmede (Incognito)** açın veya cihazınızda **Cloudflare `1.1.1.1` DNS** kullanın.
 
-### Yerel Ortamda Hızlı Başlatma
+### B) Yerel Bilgisayarda Hızlı Çalıştırma
 ```bash
 git clone https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL.git
 cd Yapay_zeka_uygulamalar-_BL237_FINAL
@@ -97,54 +103,71 @@ cp .env.example .env
 
 uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
-Tarayıcıda **`http://localhost:8000`** adresini açın.
-
-### Google Colab T4 GPU Üzerinde Çalıştırma (Pre-Load + Token Gerektirmeyen Link)
-1. Yukarıdaki **Open In Colab — FastAPI GPU Sunucusu** rozetine tıklayın (`notebooks/bilgem_colab_server.ipynb`).
-2. **Çalışma zamanı → Çalışma zamanı türünü değiştir → T4 GPU** seçeneğini aktif edin.
-3. Colab **Secrets** paneline yalnızca `HF_TOKEN` ekleyin (ngrok hesabı veya tünel token'ı gerekmez).
-4. Hücreleri sırayla çalıştırın; `/tmp/uvicorn.log` üzerinden `Bilge-1B` ve `Tigin-9B-Instruct` modellerinin yükleme ilerlemesini canlı izleyin. Her iki model belleğe alındığında **Cloudflare Quick Tunnel** tıklanabilir `https://....trycloudflare.com` adresini ekrana basar.
+Tarayıcıdan **`http://localhost:8000`** adresini açarak arayüzü anında kullanabilirsiniz (düşük VRAM'li dizüstü bilgisayarlarda `BILGE_MODE=auto` otomatik olarak yerel hızlı moda geçer).
 
 ---
 
-## 4. Uygulama Görüntüleri
+## 3. Test ve Değerlendirme
 
-> Ekran görüntülerinizi `docs/screenshots/` klasörüne ekleyerek aşağıdaki önizlemeleri etkinleştirebilirsiniz:
-
-- **Ana Arayüz (`v3.2 (%100 BİLGE)`) & Canlı Durum Çubuğu:** `![Ana Arayüz](docs/screenshots/01_ana_ekran_durum_cubugu.png)`
-- **Hızlı PDF/DOCX Yükleme Çipi (`ms` Süresi) & Kaynak Kartları:** `![Belge RAG](docs/screenshots/02_belge_rag_kaynaklar.png)`
-- **Highlight.js Kod Bloğu, Kopyala & Canlı Önizleme:** `![Kod ve Önizleme](docs/screenshots/03_kod_blok_streaming.png)`
-
----
-
-## 5. Test ve Değerlendirme
+Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **15 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
 
 ```bash
 pytest -v tests/test_suite.py
 python tests/run_and_report.py
 ```
 
-15 kapsamlı test senaryosu (sağlık/pre-load/gizlilik kontrolü, normal/karmaşık/uzun Türkçe RAG, çok formatlı yükleme, desteklenmeyen dosya/görsel uzantı reddi, boş/aşırı uzun girdi, AST kod enjeksiyonu engelleme, TR tarih-saat, 3 aşamalı SSE streaming, canlı web fallback, 10 sorgu hız testi, gündelik sohbet router koruması, **PyMuPDF hızlı PDF/DOCX/TXT toplu tarama & indeksleme hız testi**, sohbet içi `+` PDF eklentisi ve kodlama niyeti) **15/15 BAŞARILI** olarak doğrulanmıştır.
+| Test Kapsamı | Senaryo ID'leri | Sonuç |
+| :--- | :--- | :---: |
+| Sağlık (`models_ready`, `pymupdf`), `v3.2` Arayüz & Gizlilik Sızıntı Kontrolü | `T01` | **BAŞARILI** |
+| Normal, Karmaşık ve 4900+ Karakter Uzun Türkçe Belge RAG | `T02`, `T03`, `T04` | **BAŞARILI** |
+| Çok Formatlı Yükleme (PDF/DOCX/TXT/MD/CSV) & Görsel/Geçersiz Dosya Reddi | `T05`, `T06` | **BAŞARILI** |
+| Boş/Aşırı Uzun Girdi, AST Kod Enjeksiyonu Engelleme & TR Tarih/Saat | `T07`, `T08`, `T09` | **BAŞARILI** |
+| SSE Streaming (3 Aşama), Canlı Web Fallback & 10 Sorgu Hız Benchmark | `T10`, `T11`, `T12` | **BAŞARILI** |
+| Gündelik Sohbet & Tanıtım Router Koruması (Web/RAG/Bing Kapalı) | `T13` | **BAŞARILI** |
+| PyMuPDF Toplu PDF (9 sayfa) + DOCX + TXT Tarama & İndeksleme Hız Testi | `T14` | **BAŞARILI** |
+| Sohbet İçi `+` PDF Eklentisi (`read_ms` / `index_ms`) & Kodlama (`code`) | `T15` | **BAŞARILI** |
 
-- Detaylı test çıktıları: **[docs/test_raporu.md](docs/test_raporu.md)**
+- Otomatik üretilen detaylı test raporu: **[docs/test_raporu.md](docs/test_raporu.md)**
 - Final proje raporu: **[docs/PROJE_RAPORU.md](docs/PROJE_RAPORU.md)**
 - Canlı sunum ve kod hâkimiyeti rehberi: **[docs/canli_sunum_rehberi.md](docs/canli_sunum_rehberi.md)**
 
 ---
 
-## 6. Sonuç, Kazanımlar ve Sınırlılıklar
+## 4. Ekran Görüntüleri, Video ve Bağlantılar
 
-- **Kazanımlar:** Tüm Vision yükü kaldırılarak %100 BİLGE yığınına (`Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct` 4-bit NF4) geçildi; sunucu açılışında pre-load + canlı `/tmp/uvicorn.log` izleme ile ilk mesajdaki donma sorunu ortadan kaldırıldı ve PyMuPDF + toplu vektörleştirme ile milisaniyeler içinde belge tarama sağlandı.
-- **Sınırlılıklar:** Her iki BİLGE modelinin eşzamanlı GPU ön yüklemesi için Colab T4 (15 GB VRAM) önerilir; 4 GB yerel dizüstü GPU'larda sistem otomatik olarak yerel hızlı moda geçer. Taranmış görüntü PDF'leri için OCR modülü yer almamaktadır.
+- **GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL
+- **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
+
+> **Video Çekimi Gizlilik Hatırlatması:** Tanıtım videosu kaydı sırasında `.env` dosyası, terminaldeki gizli değişkenler ve Colab **Secrets** (`HF_TOKEN`) paneli kesinlikle ekranda görünmemelidir.
+
+### Uygulama Ekran Görüntüleri (Yer Tutucular)
+> Ekran görüntülerinizi `docs/screenshots/` klasörüne ekleyerek aşağıdaki görselleri doğrudan aktif edebilirsiniz:
+
+1. **Ana Arayüz (`v3.2 %100 BİLGE`) ve 3 Aşamalı Canlı Durum Çubuğu**  
+   `![Ana Arayüz ve Canlı Durum Çubuğu](docs/screenshots/01_ana_ekran_durum_cubugu.png)`
+2. **`+` Butonu ile Hızlı PDF/DOCX Tarama (`ms` Süresi Çipi) ve Kaynak Kartları**  
+   `![Hızlı Belge Tarama ve Kaynaklar](docs/screenshots/02_belge_rag_kaynaklar.png)`
+3. **Highlight.js Kod Bloğu, Tek Tıkla Kopyalama ve Canlı Önizleme Penceresi**  
+   `![Kod Renklendirme ve Canlı Önizleme](docs/screenshots/03_kod_blok_streaming.png)`
 
 ---
 
-## 7. Yapay Zekâ Desteği ve Kaynakça
+## 5. Güvenlik, Yapay Zekâ Desteği ve Kaynakça
 
-### Yapay Zekâ Desteği Bildirimi
-Bu projenin %100 BİLGE v3.2 mimari tasarımı, FastAPI pre-load arka uç ve modern web arayüzü geliştirilmesi, 15 senaryolu otomatik test paketinin oluşturulması ve dokümantasyonun hazırlanması aşamalarında yapay zekâ geliştirme asistanından destek alınmıştır. Tüm kodlar yerel ortamda çalıştırılarak doğrulanmış, bulunan hatalar düzeltilmiştir.
+### Gizlilik ve Güvenlik Beyanı
+- Bu repoda **hiçbir API anahtarı, Hugging Face token'ı, tünel anahtarı, şifre veya kişisel veri bulunmamaktadır**.
+- Tüm gizli değişkenler yalnızca yerel `.env` dosyasından (`.gitignore` içinde tanımlıdır) veya Google Colab **Secrets** üzerinden okunur; repoda yalnızca boş şablon olarak [`.env.example`](.env.example) yer alır.
+- Otomatik gizli veri taraması (`0` bulgu) ve AST tabanlı matematik enjeksiyon koruması ile güvenlik doğrulanmıştır.
+
+### Yapay Zekâ Desteği Şeffaflık Bildirimi
+Bu projenin mimari tasarımı, modüler FastAPI backend ve modern karanlık tema frontend kodlaması, 15 senaryolu otomatik test paketinin hazırlanması ve teknik dokümantasyonun düzenlenmesi süreçlerinde yapay zekâ geliştirme asistanından destek alınmıştır. Üretilen tüm kodlar yerel ortamda çalıştırılarak test edilmiş, tespit edilen hatalar düzeltilmiş ve nihai doğrulama yapılmıştır.
 
 ### Kaynakça
-- TÜBİTAK BİLGEM — [BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)
-- OrkhonAI (BİLGE-9B tabanlı) — [OrkhonAI/Tigin-9B-Instruct](https://huggingface.co/OrkhonAI/Tigin-9B-Instruct)
-- [PyMuPDF (fitz)](https://pymupdf.readthedocs.io/) · [FastAPI](https://fastapi.tiangolo.com/) · [Sentence-Transformers](https://www.sbert.net/) · [Hugging Face Transformers](https://huggingface.co/docs/transformers/) · [Highlight.js](https://highlightjs.org/) · [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+- **TÜBİTAK BİLGEM — Bilge-embedding-1B:** https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
+- **OrkhonAI — Tigin-9B-Instruct (BİLGE-9B Tabanlı):** https://huggingface.co/OrkhonAI/Tigin-9B-Instruct
+- **FastAPI (ASGI & SSE Streaming):** https://fastapi.tiangolo.com/
+- **PyMuPDF (`fitz`) Hızlı PDF Motoru:** https://pymupdf.readthedocs.io/
+- **Sentence-Transformers & Hugging Face Transformers / BitsAndBytes:** https://www.sbert.net/ · https://huggingface.co/docs/transformers/
+- **python-docx & PyPDF:** https://python-docx.readthedocs.io/ · https://pypdf.readthedocs.io/
+- **Highlight.js & Cloudflare Quick Tunnel:** https://highlightjs.org/ · https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/
+- **Türkçe Wikipedia MediaWiki API:** https://tr.wikipedia.org/w/api.php
