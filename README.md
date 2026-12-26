@@ -1,7 +1,7 @@
 [![Open In Colab — FastAPI GPU Sunucusu](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb)
-[![Open In Colab — Tek Defter Sürümü](https://img.shields.io/badge/Colab-bilgem__v1.ipynb-F9AB00?logo=googlecolab&logoColor=white)](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1.ipynb)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white)
+![Cloudflare Tunnel](https://img.shields.io/badge/Colab%20Tunnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
 ![Tests](https://img.shields.io/badge/Tests-12%2F12%20Passed-22c55e)
 
 # BİLGEM AI v3.0 — BİLGE Tabanlı Türkçe Semantik Arama & Streaming AI Asistanı
@@ -9,7 +9,7 @@
 **GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL  
 **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
 
-> **Video Çekimi ve Gizlilik Uyarısı:** Tanıtım videosu kaydı sırasında `.env` dosyası, Colab **Secrets** paneli, `HF_TOKEN`, `NGROK_AUTHTOKEN` ve `COLAB_API_KEY` değerlerinin ekranda görünmemesine dikkat edin.
+> **Video Çekimi ve Gizlilik Uyarısı:** Tanıtım videosu kaydı sırasında `.env` dosyası, Colab **Secrets** paneli, `HF_TOKEN` ve `COLAB_API_KEY` değerlerinin ekranda görünmemesine dikkat edin.
 
 ---
 
@@ -42,15 +42,15 @@ flowchart LR
 │   ├── styles.css                 # Glassmorphism, animasyonlar, kod renklendirme teması
 │   └── app.js                     # SSE istemcisi, 3 aşamalı durum çubuğu, tek tıkla kopyalama
 ├── notebooks/
-│   └── bilgem_colab_server.ipynb  # Google Colab T4 GPU canlı FastAPI sunucu defteri
+│   └── bilgem_colab_server.ipynb  # Colab T4 GPU + Cloudflare Quick Tunnel canlı sunucu defteri
 ├── tests/
 │   ├── test_suite.py              # 12 senaryolu pytest test paketi
 │   └── run_and_report.py          # Otomatik docs/test_raporu.md üreticisi
 ├── docs/
 │   ├── PROJE_RAPORU.md            # Yönergeye tam uyumlu final proje raporu
 │   ├── test_raporu.md             # Otomatik üretilen gerçek test raporu
-│   └── canli_sunum_rehberi.md     # Satır satır mimari + canlı sunum & soru-cevap rehberi
-├── bilgem_v1.ipynb                # Colab tek defter (Gradio) referans sürümü
+│   ├── canli_sunum_rehberi.md     # Satır satır mimari + canlı sunum & soru-cevap rehberi
+│   └── screenshots/               # Uygulama ekran görüntüleri klasörü
 ├── .env.example                   # Ortam değişkenleri şablonu (gerçek anahtar içermez)
 ├── .gitignore                     # .env ve geçici dosya koruması
 └── requirements.txt               # Python bağımlılık listesi
@@ -89,11 +89,11 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 Tarayıcıda **`http://localhost:8000`** adresini açın.
 
-### Google Colab T4 GPU Üzerinde Çalıştırma
+### Google Colab T4 GPU Üzerinde Çalıştırma (Token Gerektirmeyen Canlı Link)
 1. Yukarıdaki **Open In Colab — FastAPI GPU Sunucusu** rozetine tıklayın (`notebooks/bilgem_colab_server.ipynb`).
 2. **Çalışma zamanı → Çalışma zamanı türünü değiştir → T4 GPU** seçeneğini aktif edin.
-3. Colab **Secrets** paneline `HF_TOKEN` (ve opsiyonel `NGROK_AUTHTOKEN`) ekleyin; asla koda yazmayın.
-4. Hücreleri sırayla çalıştırarak canlı arayüz bağlantısını açın.
+3. Colab **Secrets** paneline yalnızca `HF_TOKEN` ekleyin (ngrok hesabı veya tünel token'ı gerekmez).
+4. Hücreleri sırayla çalıştırın; FastAPI 8000 portunda hazır olunca **Cloudflare Quick Tunnel** (`cloudflared`) anında tıklanabilir `https://....trycloudflare.com` canlı web arayüzü linkini ekrana yazdırır.
 
 ---
 

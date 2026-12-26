@@ -1,6 +1,6 @@
 # BİLGEM AI v3.0 — Otomatik Test ve Değerlendirme Raporu
 
-- **Rapor Tarihi:** 26.12.2026 14:18:13 (TR / UTC+3)
+- **Rapor Tarihi:** 26.12.2026 14:30:17 (TR / UTC+3)
 - **Çalışma Ortamı:** Windows-10-10.0.26300-SP0 · Python 3.11.9
 - **Test Modu:** `BILGE_MODE=local_light` (FastAPI `TestClient` üzerinden uçtan uca)
 - **Özet Sonuç:** **12/12 BAŞARILI** (`0` başarısız)
@@ -11,18 +11,18 @@
 
 | ID | Senaryo | Süre (ms) | Durum | Not |
 | :--- | :--- | :---: | :---: | :--- |
-| `T01` | Sağlık, Frontend Servisi & Gizlilik Kontrolü | 41.48 | **BAŞARILI** | Sorun yok |
-| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 340.21 | **BAŞARILI** | Sorun yok |
-| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 247.33 | **BAŞARILI** | Sorun yok |
-| `T04` | Uzun Metin Parçalama (4000+ krk) & Derin Arama | 420.34 | **BAŞARILI** | Sorun yok |
-| `T05` | Çoklu Belge Yükleme (TXT, MD, CSV, PDF, DOCX) | 389.78 | **BAŞARILI** | Sorun yok |
-| `T06` | Desteklenmeyen ve Boş Dosya Yükleme Koruması | 3.38 | **BAŞARILI** | Sorun yok |
-| `T07` | Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi | 11.93 | **BAŞARILI** | Sorun yok |
-| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 62.16 | **BAŞARILI** | Sorun yok |
-| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 47.39 | **BAŞARILI** | Sorun yok |
-| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 21.32 | **BAŞARILI** | Sorun yok |
-| `T11` | Canlı Web / Wikipedia Araması Fallback | 1582.46 | **BAŞARILI** | Wikipedia/Web canlı erişimi doğrulandı |
-| `T12` | Performans ve Gecikme (Latency) Benchmark — 10 Ardışık Sorgu | 2017.61 | **BAŞARILI** | Sorun yok |
+| `T01` | Sağlık, Frontend Servisi & Gizlilik Kontrolü | 34.26 | **BAŞARILI** | Sorun yok |
+| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 336.53 | **BAŞARILI** | Sorun yok |
+| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 252.05 | **BAŞARILI** | Sorun yok |
+| `T04` | Uzun Metin Parçalama (4000+ krk) & Derin Arama | 392.51 | **BAŞARILI** | Sorun yok |
+| `T05` | Çoklu Belge Yükleme (TXT, MD, CSV, PDF, DOCX) | 316.98 | **BAŞARILI** | Sorun yok |
+| `T06` | Desteklenmeyen ve Boş Dosya Yükleme Koruması | 2.05 | **BAŞARILI** | Sorun yok |
+| `T07` | Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi | 4.1 | **BAŞARILI** | Sorun yok |
+| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 57.5 | **BAŞARILI** | Sorun yok |
+| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 47.59 | **BAŞARILI** | Sorun yok |
+| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 11.12 | **BAŞARILI** | Sorun yok |
+| `T11` | Canlı Web / Wikipedia Araması Fallback | 1545.56 | **BAŞARILI** | Wikipedia/Web canlı erişimi doğrulandı |
+| `T12` | Performans ve Gecikme (Latency) Benchmark — 10 Ardışık Sorgu | 1977.58 | **BAŞARILI** | Sorun yok |
 
 ## Detaylı Girdi / Beklenen Çıktı / Gerçek Çıktı Kayıtları
 
@@ -30,7 +30,7 @@
 - **Girdi (Input):** GET /api/health ve GET /
 - **Beklenen Çıktı:** HTTP 200, status='ok', ham token/anahtar sızıntısı olmaması
 - **Gerçek Çıktı:** HTTP 200/200, mode=local_light, chunks=5, secret_leak=False
-- **Süre:** `41.48 ms`
+- **Süre:** `34.26 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -38,7 +38,7 @@
 - **Girdi (Input):** 1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?
 - **Beklenen Çıktı:** İş Hukuku Özeti kaynağından '14 gün' bilgisini getirme
 - **Gerçek Çıktı:** Kaynak: İş Hukuku Özeti (skor=0.43) | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu: > 4...
-- **Süre:** `340.21 ms`
+- **Süre:** `336.53 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -46,7 +46,7 @@
 - **Girdi (Input):** Özel PQC metni ekleme + çok yan tümceli teknik soru
 - **Beklenen Çıktı:** PQC Güvenlik Notu kaynağından ML-KEM / ML-DSA bilgisini döndürme
 - **Gerçek Çıktı:** Kaynak sayısı: 1 | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu: > P...
-- **Süre:** `247.33 ms`
+- **Süre:** `252.05 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -54,7 +54,7 @@
 - **Girdi (Input):** 4990 karakterlik belge + metin sonundaki kural sorgusu
 - **Beklenen Çıktı:** En az 4 parçaya bölünme ve '.env' bilgisini doğru geri getirme
 - **Gerçek Çıktı:** Oluşan parça: 10 | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu: > r...
-- **Süre:** `420.34 ms`
+- **Süre:** `392.51 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -62,7 +62,7 @@
 - **Girdi (Input):** 5 farklı formatta gerçek belge yükleme + DOCX içeriğinden sorgu
 - **Beklenen Çıktı:** 5/5 dosya indekslenmeli, sorgu 'kloroplast' yanıtını bulmalı
 - **Gerçek Çıktı:** İşlenen: 5 dosya (+5 parça) | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakal...
-- **Süre:** `389.78 ms`
+- **Süre:** `316.98 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -70,7 +70,7 @@
 - **Girdi (Input):** zararli.xyz + 0 baytlık bos.txt yükleme
 - **Beklenen Çıktı:** Sunucu çökmeden HTTP 400 ve anlaşılır Türkçe hata mesajı
 - **Gerçek Çıktı:** HTTP 400: zararli.xyz: Desteklenmeyen dosya türü '.xyz'. İzin verilenler: .csv, .docx, .md, .pdf, .txt \| bos.txt: Yüklenen dos...
-- **Süre:** `3.38 ms`
+- **Süre:** `2.05 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -78,7 +78,7 @@
 - **Girdi (Input):** '' , '   ' ve 4500 karakterlik metin
 - **Beklenen Çıktı:** Tümünde HTTP 422 doğrulama yanıtı
 - **Gerçek Çıktı:** HTTP kodları: boş=422, boşluk=422, 4500krk=422
-- **Süre:** `11.93 ms`
+- **Süre:** `4.1 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -86,23 +86,23 @@
 - **Girdi (Input):** 15 çarpı 24 artı 40 | (3,5+1,5)*2 | __import__('os') | 9**999999
 - **Beklenen Çıktı:** 400.0, 10.0 hesaplanmalı; zararlı/DoS ifadeleri None dönmeli
 - **Gerçek Çıktı:** Sonuçlar: v1=400.0, v2=10.0, injection=None, pow_dos=None
-- **Süre:** `62.16 ms`
+- **Süre:** `57.5 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T09 — Türkiye Yerel Tarih ve Saat (UTC+3)
 - **Girdi (Input):** 'Şu an Türkiye saati kaç?' ve 'Bugünün tarihi nedir?'
 - **Beklenen Çıktı:** Geçerli HH:MM:SS ve DD.MM.YYYY Türkiye zamanı
-- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **14:18:09** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
-- **Süre:** `47.39 ms`
+- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **14:30:13** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
+- **Süre:** `47.59 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T10 — SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi
 - **Girdi (Input):** POST /api/chat/stream -> 'Bilge-embedding-1B modeli nedir?'
 - **Beklenen Çıktı:** Sırasıyla embedding -> retrieval -> generation olayları, token akışı ve latency_ms
-- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Token paketi: 23 | Süreler: {'embedding_ms': 2.45, 'retrieval_ms': 3.48, 'generation_ms': 10.3}
-- **Süre:** `21.32 ms`
+- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Token paketi: 23 | Süreler: {'embedding_ms': 1.8, 'retrieval_ms': 2.0, 'generation_ms': 4.76}
+- **Süre:** `11.12 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -110,15 +110,15 @@
 - **Girdi (Input):** Havuz dışı sorgu: 'Göbeklitepe arkeolojik alanı nerededir?' (use_web=True)
 - **Beklenen Çıktı:** Havuzda eşleşme olmadığında Wikipedia/Web aramasından kaynak getirme
 - **Gerçek Çıktı:** Kaynak: Canlı Web / Wikipedia Araması (3 sonuç: ['Web: Göbeklitepe - ktb.gov.tr', 'Web: GÖBEKLİTEPE - Kültür Portalı']) | Yanıt: **Canlı Web / Wikipedia Araması** üzerinden BİLGE hibrit anlamsal arama ile en ala...
-- **Süre:** `1582.46 ms`
+- **Süre:** `1545.56 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Wikipedia/Web canlı erişimi doğrulandı
 
 ### T12 — Performans ve Gecikme (Latency) Benchmark — 10 Ardışık Sorgu
 - **Girdi (Input):** 10 farklı RAG, kod, tarih/saat ve matematik sorgusu
 - **Beklenen Çıktı:** Ortalama yanıt süresi < 500 ms ve %100 HTTP 200 başarısı
-- **Gerçek Çıktı:** Ortalama: 201.76 ms | Min: 15.87 ms | P95: 342.24 ms | Maks: 349.84 ms
-- **Süre:** `2017.61 ms`
+- **Gerçek Çıktı:** Ortalama: 197.76 ms | Min: 15.43 ms | P95: 330.97 ms | Maks: 344.26 ms
+- **Süre:** `1977.58 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 

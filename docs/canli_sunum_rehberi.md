@@ -20,7 +20,7 @@ Bir kullanıcı arayüzden mesaj gönderdiğinde sistem şu sırayla çalışır
 
 3. **Yapılandırma ve Gizlilik (`backend/config.py`)**
    - `load_dotenv()` ile `.env` dosyasını okur.
-   - `HF_TOKEN`, `COLAB_API_KEY`, `NGROK_AUTHTOKEN` gibi tüm gizli veriler yalnızca ortam değişkeninden gelir; `safe_public_dict()` hiçbir gizli değeri dışarı sızdırmaz.
+   - `HF_TOKEN` ve `COLAB_API_KEY` gibi tüm gizli veriler yalnızca ortam değişkeninden gelir; `safe_public_dict()` hiçbir gizli değeri dışarı sızdırmaz.
 
 4. **Belge Depolama ve Parçalama (`backend/document_store.py`)**
    - `extract_text_from_bytes()`: Uzantıya göre TXT/MD/CSV (`utf-8`), PDF (`pypdf.PdfReader`) ve DOCX (`python-docx`) okur; izin verilmeyen uzantılarda `ValueError` fırlatır.
@@ -61,11 +61,11 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 Tarayıcıdan **`http://localhost:8000`** adresini açın.
 
-### B) Google Colab T4 GPU Üzerinde (Tam `Bilge-embedding-1B` + 4-bit NF4 LLM)
+### B) Google Colab T4 GPU Üzerinde (Token Gerektirmeyen Cloudflare Quick Tunnel)
 1. `notebooks/bilgem_colab_server.ipynb` dosyasını Colab'da açın.
 2. **Çalışma zamanı → Çalışma zamanı türünü değiştir → T4 GPU** seçin.
-3. Sol menüdeki **Secrets (Anahtar)** bölümüne `HF_TOKEN` (ve isteğe bağlı `NGROK_AUTHTOKEN`) ekleyin.
-4. Hücreleri sırayla çalıştırın; son hücrede çıkan canlı URL üzerinden modern karanlık tema arayüzüne bağlanın.
+3. Sol menüdeki **Secrets (Anahtar)** bölümüne yalnızca `HF_TOKEN` ekleyin (ek tünel/ngrok token'ı gerekmez).
+4. Hücreleri sırayla çalıştırın; FastAPI 8000 portunda hazır olunca `cloudflared` anında tıklanabilir `https://....trycloudflare.com` canlı web arayüzü bağlantısını ekrana yazdırır.
 
 ### C) Testleri Canlı Çalıştırma
 ```powershell
@@ -103,7 +103,7 @@ python tests/run_and_report.py
 > `Bilge-embedding-1B` FP16 olarak yaklaşık 2.4 GB VRAM kaplar ve yönlendirici olarak bellekte kalır. Dil modeli ise `BitsAndBytesConfig` (4-bit NF4 + double quantization) ile ~5.5 GB VRAM'e indirilir. Ayrıca yerel 4 GB GPU'larda sistem kilitlenmesin diye `BILGE_MODE=auto` VRAM kapasitesini kontrol edip 6 GB altındaysa otomatik yerel moda geçer.
 
 **S6: API anahtarlarının güvenliğini nasıl sağladınız?**
-> Tüm gizli anahtarlar (`HF_TOKEN`, `COLAB_API_KEY`, `NGROK_AUTHTOKEN`) yalnızca `.env` dosyasından veya Colab Secrets'tan okunur. `.env` dosyası `.gitignore` içindedir; repoda yalnızca boş şablon olarak `.env.example` bulunur. `/api/health` ucu bile hiçbir ham anahtar döndürmez ve otomatik gizli veri taramasıyla doğrulandı.
+> Tüm gizli anahtarlar (`HF_TOKEN`, `COLAB_API_KEY`) yalnızca `.env` dosyasından veya Colab Secrets'tan okunur; Colab canlı bağlantısı için token gerektirmeyen Cloudflare Quick Tunnel (`cloudflared`) kullanılır. `.env` dosyası `.gitignore` içindedir; repoda yalnızca boş şablon olarak `.env.example` bulunur. `/api/health` ucu bile hiçbir ham anahtar döndürmez ve otomatik gizli veri taramasıyla doğrulandı.
 
 **S7: Uzun belgelerde bağlam kopmasını nasıl engelliyorsunuz?**
 > `split_into_chunks()` fonksiyonu metni 800 karakterlik parçalara bölerken cümle sonlarını (`. `, `? `, `! `) gözetir ve parçalar arasında 120 karakter örtüşme (`overlap`) bırakır. Böylece bir bilgi iki parçanın sınırına denk gelse bile kaybolmaz.

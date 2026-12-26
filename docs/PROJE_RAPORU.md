@@ -4,7 +4,7 @@
 **GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL  
 **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
 
-> **Video Çekimi Gizlilik Uyarısı:** Tanıtım videosu kaydı sırasında `.env` dosyası, terminal ortam değişkenleri, Google Colab **Secrets** paneli, `HF_TOKEN`, `NGROK_AUTHTOKEN` ve `COLAB_API_KEY` değerleri **kesinlikle ekranda görünmemelidir**.
+> **Video Çekimi Gizlilik Uyarısı:** Tanıtım videosu kaydı sırasında `.env` dosyası, terminal ortam değişkenleri, Google Colab **Secrets** paneli, `HF_TOKEN` ve `COLAB_API_KEY` değerleri **kesinlikle ekranda görünmemelidir**.
 
 ---
 
@@ -44,7 +44,7 @@ flowchart LR
 | `backend/bilge_engine.py` | BİLGE embedding, niyet yönlendirme, hibrit RAG ve SSE streaming motoru |
 | `backend/main.py` | FastAPI REST + SSE uç noktaları ve frontend statik servisi |
 | `frontend/index.html`, `styles.css`, `app.js` | Karanlık tema, glassmorphism, canlı 3 aşamalı durum çubuğu, kod renklendirme & kopyalama |
-| `notebooks/bilgem_colab_server.ipynb` | Colab T4 GPU üzerinde FastAPI + BİLGE sunucu başlatma defteri |
+| `notebooks/bilgem_colab_server.ipynb` | Colab T4 GPU üzerinde FastAPI + BİLGE + token gerektirmeyen Cloudflare Quick Tunnel (`trycloudflare.com`) başlatıcı |
 | `tests/test_suite.py` & `tests/run_and_report.py` | 12 senaryolu otomatik test paketi ve rapor üreticisi |
 | `docs/` | Proje raporu, otomatik test raporu ve canlı sunum rehberi |
 
@@ -81,7 +81,7 @@ flowchart LR
 
 ## 5. Gizlilik ve Güvenlik Önlemleri
 
-- **Sıfır Hardcoded Gizli Veri:** Tüm erişim anahtarları (`HF_TOKEN`, `COLAB_API_KEY`, `NGROK_AUTHTOKEN`) yalnızca `.env` veya Colab Secrets üzerinden okunur.
+- **Sıfır Hardcoded Gizli Veri:** Tüm erişim anahtarları (`HF_TOKEN`, `COLAB_API_KEY`) yalnızca `.env` veya Colab Secrets üzerinden okunur. Colab dış erişimi için ek hesap/token gerektirmeyen `cloudflared` (Cloudflare Quick Tunnel) kullanılır.
 - **`.gitignore` Koruması:** `.env` ve `.env.*` dosyaları Git takibinin dışında tutulur; repoda yalnızca boş şablon olarak `.env.example` yer alır.
 - **API Güvenliği:** `/api/health` çıktısı gizli alanları kesinlikle döndürmez; mesaj uzunluğu (4000 karakter) ve dosya boyutu (10 MB) üst sınırlarla korunur.
 - **Kod Enjeksiyonu Koruması:** Matematik aracı `eval()` yerine katı AST beyaz listesi kullanır; `__import__`, `exec` ve aşırı üs alma DoS girişimlerini reddeder.
