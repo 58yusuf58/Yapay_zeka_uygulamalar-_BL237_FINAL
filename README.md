@@ -25,6 +25,8 @@
 
 > **3 Adımda Kullanıma Hazır:**
 > **1.** Yukarıdaki butona tıkla → **2.** Üst menüden **Çalışma Zamanı → T4 GPU** seç ve **Tümünü Çalıştır**'a bas → **3.** Ekranda çıkan `trycloudflare.com` linkine tıkla ve kullanmaya başla.
+>
+> *İpucu: Kısıtlı modeller veya hız limiti için ücretsiz **Read** Hugging Face token'ınızı [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) adresinden alıp Colab Secrets (`HF_TOKEN`) bölümüne ya da defterdeki giriş kutusuna ekleyebilirsiniz.*
 
 <br />
 
@@ -184,6 +186,7 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 │   ├── test_100_prompts.py              # 100 senaryo + 20 turlu hafıza stres testi (yerel & canlı Colab)
 │   ├── test_diverse_prompts.py          # 5 alanda 24 rastgele & tuzak senaryo testi
 │   ├── test_suite.py                    # 23 çekirdek API, güvenlik, RAG ve stop_ids testi
+│   ├── test_trap_stress.py              # 32 bağımsız tuzak stres testi (liderler, oyunlar, dizi/film, öncül)
 │   └── test_ui_visual.py                # Playwright 3 çözünürlük x 5 tema görsel & E2E denetimi
 ├── .env.example
 ├── .gitignore
@@ -205,15 +208,17 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
   - `tests/test_suite.py` — 23 çekirdek API, belge, AST güvenlik, dinamik `stop_ids` ve SSE testi
   - `tests/test_diverse_prompts.py` — 5 temel alanda 24 rastgele/tuzak senaryo testi
   - `tests/test_100_prompts.py` — 10 kategori × 10 soru + 20 turlu hafıza stres testi (**120 senaryo**)
+  - `tests/test_trap_stress.py` — 4 kategori × 8 soru = **32 bağımsız tuzak stres testi** (her biri izole oturum)
   - `tests/test_ui_visual.py` — Playwright ile `1920x1080`, `1366x768`, `390x844` ve 5 temada görsel/E2E testi
 - Tüm ayrıntılı sonuçlar ve ölçümler için **[docs/test_raporu.md](docs/test_raporu.md)** dosyasını inceleyebilirsiniz.
 
 ```bash
 # Yerel boru hattı ve Playwright görsel testleri (no_llm)
-pytest -v tests/test_suite.py tests/test_diverse_prompts.py tests/test_100_prompts.py tests/test_ui_visual.py
+pytest -v tests/test_suite.py tests/test_diverse_prompts.py tests/test_100_prompts.py tests/test_trap_stress.py tests/test_ui_visual.py
 
-# Canlı Colab T4 Qwen3-8B üzerinde 120 senaryonun tamamını çalıştırma
+# Canlı Colab T4 Qwen3-8B üzerinde 120 senaryo + 32 bağımsız tuzak testini çalıştırma
 BILGEM_LIVE_URL=https://ornek.trycloudflare.com python tests/test_100_prompts.py
+BILGEM_LIVE_URL=https://ornek.trycloudflare.com python tests/test_trap_stress.py
 ```
 
 </details>

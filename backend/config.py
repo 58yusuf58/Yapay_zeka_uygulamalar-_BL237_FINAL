@@ -56,8 +56,11 @@ class Settings:
     enable_llm_generation: str = os.getenv("ENABLE_LLM_GENERATION", "auto").strip().lower()
     embed_batch_size: int = _get_env_int("EMBED_BATCH_SIZE", 64)
 
-    # Gizli erişim anahtarı — yalnızca ortam değişkeninden okunur
-    hf_token: str = os.getenv("HF_TOKEN", "").strip()
+    # Gizli erişim anahtarı — HF_TOKEN veya HUGGING_FACE_HUB_TOKEN ortam değişkeninden okunur
+    hf_token: str = (
+        os.getenv("HF_TOKEN", "").strip()
+        or os.getenv("HUGGING_FACE_HUB_TOKEN", "").strip()
+    )
 
     # Sunucu, 3 katmanlı hafıza, router ve güvenlik sınırları
     host: str = os.getenv("HOST", "0.0.0.0").strip()

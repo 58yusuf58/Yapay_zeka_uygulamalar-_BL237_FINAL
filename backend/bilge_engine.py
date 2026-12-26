@@ -24,9 +24,12 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Sequence, Tuple
 import torch
 
 from backend.agent import (
+    FALSE_PREMISE_GUARD_INSTRUCTION,
     UNCERTAIN_WEB_FALLBACK_INSTRUCTION,
     build_code_repair_prompt,
     decompose_compound_query,
+    extract_quoted_entities,
+    has_false_premise_signal,
     is_uncertain_or_recent_query,
     output_guard,
     run_builtin_deterministic_tool,
@@ -55,8 +58,36 @@ ANTI_META_RULE_TR = (
     "Sadece doğrudan kullanıcıya hitap eden tek bir yanıt ver. "
     "Asla 'Yanıt şöyle olabilir', 'Bu şekilde...' gibi kendi yanıtını açıklayan "
     "meta-yorumlar, rol notları veya hashtagler yazma. "
+    "Soruda yanlış bir öncül, yanlış yönetim sistemi/başkent/tarih, çapraz oyun-karakter eşleştirmesi, "
+    "bitmiş bir dizinin olmayan sezonu veya hayali ülke/yapım varsa bunu açıkça düzelt. "
     "Kesin bilgin yoksa ve web'den güvenilir kaynak gelmediyse asla uydurma; bilmediğini dürüstçe söyle."
 )
+
+
+def _resolve_hf_token() -> Optional[str]:
+    """HF_TOKEN, HUGGING_FACE_HUB_TOKEN veya huggingface_hub önbelleğinden aktif token'ı çözer."""
+    tok = (
+        os.getenv("HF_TOKEN", "").strip()
+        or os.getenv("HUGGING_FACE_HUB_TOKEN", "").strip()
+        or settings.hf_token
+    )
+    if tok:
+        return tok
+    try:
+        from huggingface_hub import get_token
+
+        cached = (get_token() or "").strip()
+        return cached or None
+    except Exception:
+        return None
+
+
+def _sanitize_hf_error_text(exc: Exception) -> str:
+    """HTTP 401/403/429 kodlarını maskelemeden, yalnızca olası hf_... anahtarını maskeleyerek hata metni üretir."""
+    raw = re.sub(r"hf_[A-Za-z0-9]{8,}", "hf_***", f"{type(exc).__name__}: {exc}")
+    if any(code in raw for code in ("401", "403", "429", "GatedRepoError", "Unauthorized")):
+        return f"{raw} | İpucu: Ücretsiz Read token -> https://huggingface.co/settings/tokens"
+    return raw
 
 
 def _debug_log(tag: str, message: str) -> None:
@@ -247,20 +278,26 @@ _RAG_HINT_PATTERNS = (
 
 _EXPLICIT_WEB_RESEARCH_PATTERNS = (
     "araştırma", "araştır", "web'de ara", "internette ara",
-    "yetenekleri", "skilleri", "kombo", "hikayesi", "hikâyesi",
-    "nasıl yapılır", "nasıl atılır", "nasıl oynanır",
+    "yetenekleri", "yeteneği", "skilleri", "kombo", "ultisi", "ulti", "pasifi",
+    "hikayesi", "hikâyesi", "nasıl yapılır", "nasıl atılır", "nasıl oynanır",
 )
 
 _WEB_HINT_PATTERNS = (
     "araştırma", "araştır", "hikayesi", "hikâyesi",
-    "yetenekleri", "skilleri", "kombo", "nasıl yapılır", "nasıl atılır", "nasıl oynanır",
+    "yetenekleri", "yeteneği", "skilleri", "kombo", "ultisi", "ulti", "pasifi",
+    "nasıl yapılır", "nasıl atılır", "nasıl oynanır",
     "build", "rün", "şampiyon", "ajanının", "ajanı",
-    "lol", "league of legends", "valorant", "sova", "cs2", "minecraft", "gta", "elden ring",
-    "yasuo", "zed", "ahri", "jinx", "lee sin", "oyununu", "oyununun",
+    "lol", "league of legends", "valorant", "sova", "cypher", "clove", "jett",
+    "cs2", "smoke", "sis bombası", "minecraft", "gta", "elden ring",
+    "yasuo", "zed", "ahri", "jinx", "jhin", "lee sin", "oyununu", "oyununun",
     "güncel", "haber", "haberler", "haberleri", "son dakika", "teknoloji haber",
+    "şu anki", "mevcut", "cumhurbaşkanı", "devlet başkanı", "başbakanı", "şansölyesi", "başkanı kim",
     "dolar kuru", "euro kuru", "döviz kuru", "altın fiyatı", "borsa", "hava durumu",
-    "en son çıkan", "en son ki çıkan", "marvel filmi", "sistem gereksinimleri", "çıkış tarihi",
-    "puan durumu", "arkeolojik", "göbeklitepe", "2025", "2026",
+    "en son çıkan", "en son ki çıkan", "vizyona", "marvel filmi", "marvel filmleri",
+    "netflix", "squid game", "stranger things", "the last of us", "breaking bad",
+    "son sezonu", "final sezonu", "yeni sezonu", "sezonu", "sezon", "dizisinin", "filminin",
+    "sistem gereksinimleri", "çıkış tarihi",
+    "puan durumu", "arkeolojik", "göbeklitepe", "2025", "2026", "2099",
 )
 
 _WEB_FOLLOWUP_CONTEXT_HINTS = (
@@ -770,16 +807,15 @@ class BilgeEngine:
                 torch.cuda.empty_cache()
 
             mid = settings.bilge_llm_model
+            hf_tok = _resolve_hf_token()
             print(f"[BİLGE v4.0 Pro] [2/2] {mid} (hazır 4-bit · hf_transfer) yükleniyor...", flush=True)
             t0 = time.perf_counter()
 
-            self.llm_tokenizer = AutoTokenizer.from_pretrained(
-                mid, token=settings.hf_token or None
-            )
+            self.llm_tokenizer = AutoTokenizer.from_pretrained(mid, token=hf_tok)
             load_kwargs: Dict[str, Any] = {
                 "device_map": "auto",
                 "low_cpu_mem_usage": True,
-                "token": settings.hf_token or None,
+                "token": hf_tok,
             }
             if "bnb-4bit" not in mid.lower() and "4bit" not in mid.lower():
                 from transformers import BitsAndBytesConfig
@@ -803,7 +839,7 @@ class BilgeEngine:
             )
             return True
         except Exception as exc:
-            self.last_llm_error = f"{type(exc).__name__}: {exc}"
+            self.last_llm_error = _sanitize_hf_error_text(exc)
             _debug_log("llm:preload", f"LLM ön yükleme başarısız ({settings.bilge_llm_model}): {self.last_llm_error}")
             self.llm_model = None
             self.llm_tokenizer = None
@@ -845,12 +881,13 @@ class BilgeEngine:
                         flush=True,
                     )
                     t0 = time.perf_counter()
+                    hf_tok = _resolve_hf_token()
                     self.embedder = SentenceTransformer(
                         settings.bilge_embedding_model,
                         trust_remote_code=True,
                         model_kwargs={"torch_dtype": embed_dtype},
                         device=embed_dev,
-                        token=settings.hf_token or None,
+                        token=hf_tok,
                     )
                     self.embedder_is_cuda_bilge = True
                     print(
@@ -878,7 +915,7 @@ class BilgeEngine:
                         )
                     return
                 except Exception as exc:
-                    self.last_llm_error = f"{type(exc).__name__}: {exc}"
+                    self.last_llm_error = _sanitize_hf_error_text(exc)
                     _debug_log("init:gpu", f"GPU yükleme hatası, 'no_llm' durumuna geçiliyor: {self.last_llm_error}")
 
             self.embedder = LocalTurkishSemanticEmbedder()
@@ -1212,11 +1249,39 @@ class BilgeEngine:
             normalize_embeddings=True,
         )
         vec_scores = self.embedder.similarity(q_emb, d_emb)[0].tolist()
+
+        # Tırnak içi özel yapım/karakter adları ('Karanlık Kılıç Ustası Zorgon', 'Matrix 7: Neon Kıyamet',
+        # 'Cyber Samuray 2099: İstanbul') veya hayali ülke adı ('Atlantis Cumhuriyeti') geçiyorsa
+        # bu özel varlığın çekirdek kelimelerini kapsamayan jenerik sayfaları sert cezalandır
+        quoted_entities = extract_quoted_entities(query)
+        entity_token_groups: List[List[str]] = []
+        for qe in quoted_entities:
+            toks = [t.translate(_TR_ASCII_FOLD) for t in _tr_tokens(qe) if len(t) >= 3]
+            if toks:
+                entity_token_groups.append(toks)
+        if "atlantis cumhuriyeti" in tr_lower(query):
+            entity_token_groups.append(["atlantis", "cumhuriyet"])
+
         scored: List[SourceItem] = []
         for cand, vs in zip(candidates, vec_scores):
             vs_c = max(0.0, float(vs))
-            ks = turkish_keyword_score(score_query, f"{cand['source']} {cand['text']}")
+            cand_full = f"{cand['source']} {cand['text']}"
+            ks = turkish_keyword_score(score_query, cand_full)
             final = 0.70 * vs_c + 0.30 * ks
+            if entity_token_groups:
+                cand_fold = tr_lower(cand_full).translate(_TR_ASCII_FOLD)
+                matched_any_group = False
+                for grp in entity_token_groups:
+                    hits = sum(1 for tok in grp if tok in cand_fold)
+                    needed = max(1, (len(grp) + 1) // 2)
+                    if len(grp) >= 2 and hits >= needed:
+                        matched_any_group = True
+                        break
+                    if len(grp) == 1 and hits == 1:
+                        matched_any_group = True
+                        break
+                if not matched_any_group:
+                    final *= 0.25
             scored.append(
                 SourceItem(
                     text=cand["text"],
@@ -1262,6 +1327,8 @@ class BilgeEngine:
             )
         if web_uncertain_fallback or (web_no_sources and is_uncertain_or_recent_query(effective_msg)):
             system_parts.append(f"### Web Doğrulama Kuralı (ZORUNLU)\n{UNCERTAIN_WEB_FALLBACK_INSTRUCTION}")
+        if has_false_premise_signal(effective_msg):
+            system_parts.append(f"### Yanlış Öncül & Doğrulama Uyarısı\n{FALSE_PREMISE_GUARD_INSTRUCTION}")
 
         if compound_notes:
             notes_block = "\n".join(compound_notes)

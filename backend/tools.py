@@ -195,16 +195,34 @@ def build_web_search_query(raw_query: str, history: Optional[List[Dict[str, str]
                 if prev_words and not all(w.lower() in q.lower() for w in prev_words[:2]):
                     q = f"{' '.join(prev_words)} {q}"
 
+    # Türkçe kesme eklerini (örn. "CS2'de", "Valorant'taki", "Jett'in", "2026'da") temizle
+    q = re.sub(r"['’](?:taki|teki|daki|deki|nin|nın|nun|nün|ten|tan|den|dan|de|da|te|ta|in|ın|un|ün|a|e)\b", "", q, flags=re.IGNORECASE)
     # Yaygın kısaltmaları arama kalitesi için genişlet
     q = re.sub(r"\blol\b", "League of Legends", q, flags=re.IGNORECASE)
     q = re.sub(r"\bcs2\b", "Counter-Strike 2", q, flags=re.IGNORECASE)
     q = re.sub(r"\bgta\b", "Grand Theft Auto", q, flags=re.IGNORECASE)
     # Sohbet dolgu kalıplarını temizle
+    raw_low = q.lower()
+    wants_fresh_year = bool(
+        re.search(
+            r"\b(şu\s+anki|şu\s+an|mevcut|güncel|son\s+sezon|final\s+sezon|yeni\s+sezon|başkanı|cumhurbaşkanı|başbakanı|şansölyesi)\b",
+            raw_low,
+        )
+    ) and not re.search(r"\b(?:19|20)\d{2}\b", raw_low)
+
     q = _WEB_QUERY_NOISE_RE.sub(" ", q)
     q = re.sub(r"\b(değil\s+mi|nelerdir|neler|hangisi|var\s+mı)\b", " ", q, flags=re.IGNORECASE)
-    q = re.sub(r"[?!.,;:\"'()\[\]]+", " ", q)
-    words = [w for w in q.split() if len(w) >= 2]
-    cleaned = " ".join(words[:9]).strip()
+    q = re.sub(r"[?!.,;:\"'’()\[\]]+", " ", q)
+    words = [
+        w
+        for w in q.split()
+        if len(w) >= 2 or w.isdigit() or w.upper() in {"Q", "W", "E", "R", "C", "X"}
+    ]
+    cleaned = " ".join(words[:10]).strip()
+    if wants_fresh_year and cleaned:
+        yr = str(get_tr_now().year)
+        if yr not in cleaned:
+            cleaned = f"{cleaned} {yr}"
     return cleaned or raw_query.strip()
 
 

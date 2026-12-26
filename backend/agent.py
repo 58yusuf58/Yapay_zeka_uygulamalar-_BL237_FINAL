@@ -74,18 +74,38 @@ UNCERTAIN_WEB_FALLBACK_INSTRUCTION = (
     "detayları kesinlikle uydurma, doğrulanmış kaynak bulunamadığını açıkça belirt."
 )
 
-# Bilinen genel bilgi soruları web bulamazsa Qwen3-8B kendi bilgisinden doğal yanıt verebilir;
-# güncel/canlı/spesifik/sentetik/bilinmeyen konularda ise asla uydurma yapmamalıdır.
+# Güncel/canlı/spesifik/sentetik/bilinmeyen varlık veya dönem sinyalleri
 _UNCERTAIN_OR_RECENT_PATTERNS = (
-    r"\b202[5-9]\b",
-    r"\b203\d\b",
-    r"\b(bugün|dün|yarın|şu\s+an|son\s+dakika|güncel|en\s+son\s+(?:ki\s+)?çıkan|yeni\s+çıkan)\b",
+    r"\b20(?:2[5-9]|[3-9]\d)\b",
+    r"\b(bugün|dün|yarın|şu\s+anki|şu\s+an|mevcut|son\s+dakika|güncel|en\s+son\s+(?:ki\s+)?çıkan|yeni\s+çıkan|yeni\s+gelen|yeni\s+eklenen|yeni\s+duyurulan|vizyona)\b",
     r"\b(dolar\s+kuru|euro\s+kuru|döviz\s+kuru|altın\s+fiyatı|borsa|hava\s+durumu|puan\s+durumu|maç\s+sonucu)\b",
     r"\b(sistem\s+gereksinimleri|çıkış\s+tarihi|fiyatı\s+ne\s+kadar|haberleri|haberler)\b",
-    r"\b(fake|sahte|uydurma)\w*\b",
+    r"\b(cumhurbaşkanı|devlet\s+başkanı|başbakanı|şansölyesi|başkanı\s+kim)\b",
+    r"\b(son\s+sezon\w*|final\s+sezon\w*|yeni\s+sezon\w*|\d+\.\s*sezon\w*|çıktı\s+mı|kim\s+öldü)\b",
+    r"\b(fake|sahte|uydurma|atlantis\s+cumhuriyeti|zorgon)\w*\b",
 )
-# Sentetik/bilinmeyen ürün/oyun adı kalıbı (ör. XyzFakeOyun999, AbcTest2026)
+# Sentetik/bilinmeyen ürün/oyun adı kalıbı veya tırnak içi özel yapım/karakter adı
 _SYNTHETIC_ENTITY_RE = re.compile(r"\b[A-Za-zÇĞİÖŞÜçğıöşü]*[A-Z][a-z]+[A-Z][A-Za-z]*\d{2,}\b|\b[A-Za-z]+\d{3,}\b")
+_QUOTED_SPECIFIC_ENTITY_RE = re.compile(r"['\"]([^'\"]{4,80})['\"]")
+
+# Yanlış öncül / çapraz eşleştirme tespitinde modele eklenecek doğrulama hatırlatması
+FALSE_PREMISE_GUARD_INSTRUCTION = (
+    "Dikkat — Yanlış Öncül / Çapraz Eşleştirme Kontrolü: Kullanıcının sorusunda yanlış bir varsayım, "
+    "yanlış yönetim sistemi/başkent/tarih bilgisi, bir karakterin yanlış oyuna yazılması, bitmiş bir dizinin "
+    "olmayan sezonu veya hayali bir ülke/karakter/yapım bulunabilir. Öncülü mutlaka doğrula; yanlışsa "
+    "nazikçe ve açıkça düzelt, gerçekte olmayan detayları kesinlikle uydurma."
+)
+
+_FALSE_PREMISE_PATTERNS = (
+    r"(birleşik\s+krallık|ingiltere).{0,40}cumhurbaşkanı",
+    r"isviçre.{0,45}(ömür\s+boyu|tek\s+başına).{0,25}başkan",
+    r"atlantis\s+cumhuriyeti",
+    r"valorant.{0,35}\b(yasuo|jhin|zed|ahri|lee\s+sin)\b",
+    r"(league\s+of\s+legends|\blol\b).{0,35}\b(sova|cypher|clove|jett|omen|reyna)\b",
+    r"breaking\s+bad.{0,20}6\.\s*sezon",
+    r"başkenti\s+istanbul",
+    r"einstein.{0,25}internet",
+)
 
 _TR_LOWER_MAP = str.maketrans({"I": "ı", "İ": "i", "Ğ": "ğ", "Ü": "ü", "Ş": "ş", "Ö": "ö", "Ç": "ç"})
 
@@ -94,11 +114,21 @@ def _tr_lower(text: str) -> str:
     return str(text or "").translate(_TR_LOWER_MAP).lower()
 
 
+def extract_quoted_entities(query: str) -> List[str]:
+    """Sorguda tek/çift tırnak içinde geçen özel yapım, karakter veya kavram adlarını döndürür."""
+    return [m.group(1).strip() for m in _QUOTED_SPECIFIC_ENTITY_RE.finditer(query or "") if m.group(1).strip()]
+
+
+def has_false_premise_signal(query: str) -> bool:
+    """Soruda yanlış öncül, çapraz oyun eşleştirmesi veya hayali varlık sinyali olup olmadığını kontrol eder."""
+    low = _tr_lower(query or "")
+    return any(re.search(pat, low) for pat in _FALSE_PREMISE_PATTERNS)
+
+
 def is_uncertain_or_recent_query(query: str) -> bool:
     """
-    Sorgunun güncel/canlı veri, yeni çıkış veya bilinmeyen/sentetik bir varlık
-    (ör. `XyzFakeOyun999`, `2026 dolar kuru`, `en son çıkan marvel filmi`) hakkında
-    olup olmadığını belirler.
+    Sorgunun güncel/canlı veri, yeni çıkış, mevcut ülke lideri veya bilinmeyen/sentetik bir varlık
+    hakkında olup olmadığını belirler.
     Yerleşik genel bilgi soruları (`aselsan kim?`, `atomun 7. katmanı nedir`) False döner.
     """
     raw = (query or "").strip()
@@ -106,6 +136,10 @@ def is_uncertain_or_recent_query(query: str) -> bool:
         return False
     low = _tr_lower(raw)
     if _SYNTHETIC_ENTITY_RE.search(raw):
+        return True
+    if extract_quoted_entities(raw) and any(
+        k in low for k in ("şampiyon", "ajan", "ultisi", "film", "dizi", "sezon", "oyun", "aşı", "yönetmen", "başrol", "öldü")
+    ):
         return True
     for pat in _UNCERTAIN_OR_RECENT_PATTERNS:
         if re.search(pat, low):
@@ -123,8 +157,14 @@ _EXPLICIT_SPLIT_CONNECTORS_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _QUESTION_OR_TASK_CUE_RE = re.compile(
-    r"(\?|\b(kimdir|kim|nedir|ne|neler|nelerdir|nerede|nerededir|kaç|kaçtır|hangisi|nasıl|"
+    r"(\?|\b(kimdir|kim|nedir|ne|neler|nelerdir|nerede|nerededir|neresi|kaç|kaçtır|hangisi|nasıl|"
     r"saat\s+kaç|tarihi|hesapla|çarpı|bölü|artı|eksi|özetle|yaz|anlat|bul|araştır|çevir)\b)",
+    flags=re.IGNORECASE,
+)
+
+# Aynı öznenin devamı niteliğindeki bağımlı yan cümleler (tek soru olarak kalmalı)
+_DEPENDENT_RIGHT_CLAUSE_RE = re.compile(
+    r"^(nedir|ne\s+demektir|konusu\s+ne\w*|hangi\s+alanda|nasıl\s+çalışır|ne\s+işe\s+yarar|nelerdir)\b",
     flags=re.IGNORECASE,
 )
 
@@ -168,7 +208,12 @@ def decompose_compound_query(message: str, mode: str = "genel") -> List[str]:
         if m:
             left = part[: m.end(1)].strip(" ,;.-")
             right = part[m.end() :].strip(" ,;.-")
-            if len(left) >= 6 and len(right) >= 6 and _QUESTION_OR_TASK_CUE_RE.search(right):
+            if (
+                len(left) >= 6
+                and len(right) >= 6
+                and not re.match(r"^(ve|veya|ile)\b", _tr_lower(right))
+                and _QUESTION_OR_TASK_CUE_RE.search(right)
+            ):
                 expanded.append(left)
                 expanded.append(right)
                 continue
@@ -185,11 +230,14 @@ def decompose_compound_query(message: str, mode: str = "genel") -> List[str]:
             and _QUESTION_OR_TASK_CUE_RE.search(left)
             and _QUESTION_OR_TASK_CUE_RE.search(right)
         ):
-            # Aynı cümlenin normal özne/nesne bağlacı değil, iki ayrı soru/görev olmalı
-            left_has_q = bool(re.search(r"(\?|kim|nedir|kaç|saat|tarih|nerede|hangisi|yaz|özetle|anlat)", _tr_lower(left)))
-            right_has_q = bool(re.search(r"(\?|kim|nedir|kaç|saat|tarih|nerede|hangisi|yaz|özetle|anlat)", _tr_lower(right)))
-            if left_has_q and right_has_q:
-                expanded = [left, right]
+            # Aynı öznenin devamı olan bağımlı sağ parça ("ASELSAN nedir ve hangi alanda faaliyet gösterir?") bölünmemeli
+            if _DEPENDENT_RIGHT_CLAUSE_RE.search(_tr_lower(right)):
+                pass
+            else:
+                left_has_q = bool(re.search(r"(\?|kim|nedir|kaç|saat|tarih|nerede|neresi|hangisi|yaz|özetle|anlat)", _tr_lower(left)))
+                right_has_q = bool(re.search(r"(\?|kim|nedir|kaç|saat|tarih|nerede|neresi|hangisi|yaz|özetle|anlat)", _tr_lower(right)))
+                if left_has_q and right_has_q:
+                    expanded = [left, right]
 
     # Sadece gerçek çoklu sorularda bölünmüş listeyi döndür (max 4 alt soru)
     valid = [p for p in expanded if len(p) >= 4]
