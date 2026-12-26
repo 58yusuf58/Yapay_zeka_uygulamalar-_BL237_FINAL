@@ -1,6 +1,6 @@
 # BİLGEM AI v4.0 Pro (%100 BİLGE) — Final Proje Raporu
 
-**Proje:** %100 BİLGE Tabanlı (`Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct`) Çok Turlu Hafızalı, Çok Modlu Profesyonel Yapay Zekâ Asistanı  
+**Proje:** BİLGE-1B (`Bilge-embedding-1B` FP16) + `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) Çok Turlu Hafızalı, Çok Modlu Profesyonel Yapay Zekâ Asistanı  
 **GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL  
 **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
 
@@ -10,7 +10,7 @@
 
 ## 1. Proje Özeti ve Amaç
 
-**BİLGEM AI v4.0 Pro (%100 BİLGE)**, önceki sürümü olan v3.2'nin %100 BİLGE ve ultra hızlı belge tarama çekirdeğini koruyarak uygulamayı basit bir prototipten gerçek bir profesyonel yapay zekâ asistanı seviyesine taşır. Tüm görsel (Vision) yüklerinden arındırılan sistem; donanım bütçesinin tamamını Türkçe anlamsal belge tarama (`BILGEM-AI/Bilge-embedding-1B` FP16) ve doğal, çok turlu Türkçe sohbet/üretim (`OrkhonAI/Tigin-9B-Instruct` 4-bit NF4) görevlerine ayırır.
+**BİLGEM AI v4.0 Pro**, önceki sürümü olan v3.2'nin BİLGE-1B çekirdeğini ve ultra hızlı belge tarama mimarisini koruyarak uygulamayı basit bir prototipten gerçek bir profesyonel yapay zekâ asistanı seviyesine taşır. Tüm görsel (Vision) yüklerinden arındırılan sistem; donanım bütçesinin tamamını Türkçe anlamsal belge tarama (`BILGEM-AI/Bilge-embedding-1B` FP16) ve yüksek kararlılıklı, hızlı, çok turlu Türkçe sohbet/kod üretimi (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4) görevlerine ayırır.
 
 v4.0 Pro ile birlikte katı *"veritabanı yok / bulunamadı"* kilidi `chat` ve `web` rotalarından tamamen kaldırılmış; **kayan pencere çok turlu hafıza (son 6–8 mesaj)**, **akıllı DuckDuckGo + Türkçe Wikipedia sentezi**, **4 tek tıkla asistan modu (Genel, Analist, Kodlama, Özetleyici)**, **çoklu sohbet geçmişi (`LocalStorage`)**, **mesaj aksiyon çubuğu** ve **açılır-kapanır kaynak çekmecesi** eklenmiştir.
 
@@ -28,7 +28,7 @@ flowchart LR
     API --> RTR["Kesin Ayrımlı 4 Rotalı Router<br/>chat | rag (>=0.45) | code | web"]
     RTR -->|"rag"| EMB["BILGEM-AI/Bilge-embedding-1B<br/>(CUDA FP16 · Batch=64)"]
     RTR -->|"web"| WEB["DuckDuckGo + Wikipedia TR<br/>(Timeout-Safe Fallback)"]
-    MEM --> LLM["OrkhonAI/Tigin-9B-Instruct<br/>(4-bit NF4 · 4 Mod · TextIteratorStreamer)"]
+    MEM --> LLM["Qwen/Qwen2.5-7B-Instruct<br/>(4-bit NF4 · ChatML · 4 Mod · TextIteratorStreamer)"]
     EMB --> LLM
     WEB --> LLM
     RTR -->|"chat / code"| LLM
@@ -43,7 +43,7 @@ flowchart LR
 | `backend/schemas.py` | Pydantic v2 istek/yanıt (`mode`, `session_id`, `history`, `history_used` ve `ms` ölçümleri) |
 | `backend/document_store.py` | `PyMuPDF` (`fitz`) öncelikli hızlı PDF/DOCX/TXT/MD/CSV okuma ve parçalama |
 | `backend/tools.py` | Güvenli AST matematik değerlendirici, TR tarih/saat ve paralel DuckDuckGo + TR Wikipedia araması |
-| `backend/bilge_engine.py` | Pre-loaded `Bilge-1B` + `Tigin-9B-Instruct` (4-bit NF4), 4 Mod, Kayan Pencere Hafızası, Router & SSE |
+| `backend/bilge_engine.py` | Pre-loaded `Bilge-1B` + `Qwen2.5-7B-Instruct` (4-bit NF4), 4 Mod, Kayan Pencere Hafızası, Router & SSE |
 | `backend/main.py` | Asenkron FastAPI REST + SSE uç noktaları (`/api/chat`, `/api/chat/stream`, `/api/modes`, `/api/documents`) |
 | `frontend/index.html`, `styles.css`, `app.js` | Dark Glassmorphism UI: Multi-Chat (`LocalStorage`), 4 Hızlı Kart, 4 Mod, Mesaj Aksiyonları, Kaynak Accordion, Akıllı Scroll Kilidi |
 | `notebooks/bilgem_colab_server.ipynb` | Colab T4 GPU pre-load + `/tmp/uvicorn.log` canlı log + token gerektirmeyen Cloudflare Quick Tunnel |
@@ -58,10 +58,10 @@ flowchart LR
    - Sunucu açılışında FP16 olarak belleğe ön yüklenir ve belgeleri `batch_size=64` toplu işlemle vektörleştirir.
    - Hibrit skorlama ($0.76 \times \text{Vektör Kosinüs} + 0.24 \times \text{Türkçe Kök Anahtar Kelime}$) ile hem kavram benzerliğini hem teknik terimleri yakalar.
    - Kesin router ayrımı gereği `rag` yalnızca belge eklendiğinde veya yüksek benzerlik (`>= 0.45`) bulunduğunda tetiklenir.
-2. **Türkçe Sohbet, Hafıza ve Sentez (`OrkhonAI/Tigin-9B-Instruct` — 4-bit NF4):**
-   - BİLGE-9B tabanlı model `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16)` ile açılışta ön yüklenir (lazy loading yok).
-   - **Çok Turlu Kayan Pencere Hafızası:** Oturum başına son 8 mesaj (`user`/`assistant`) bağlam olarak sohbet şablonuna (`apply_chat_template`) aktarılır.
-   - **4 Tek Tıkla Asistan Modu & Kararlı Üretim:** `Genel` ($T=0.35$, `max_new_tokens=256`), `Analist` ($T=0.25$, `512`), `Kodlama` ($T=0.20$, `512`) ve `Özetleyici` ($T=0.30$, `256`) modları; `repetition_penalty=1.15`, `no_repeat_ngram_size=3`, `top_p=0.9`, çoklu `eos_token_id` listesi (`<|im_end|>`, `<|eot_id|>`, `<end_of_turn>`, `</s>`) ve `StopOnPatternsCriteria` + `StreamStopFilter` meta-yorum kesiciyle çalışır.
+2. **Türkçe Sohbet, Hafıza ve Sentez (`Qwen/Qwen2.5-7B-Instruct` — 4-bit NF4):**
+   - Model `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16)` ile açılışta ön yüklenir (lazy loading yok); yerel ChatML şablonu (`apply_chat_template`) ve kendi `eos_token_id` bitiş token'ıyla durma sorununu kökten çözer.
+   - **Çok Turlu Kayan Pencere Hafızası:** Oturum başına son 8 mesaj (`user`/`assistant`) bağlam olarak sohbet şablonuna aktarılır.
+   - **4 Tek Tıkla Asistan Modu & Kararlı Üretim:** `Genel` ($T=0.5$, `max_new_tokens=300`), `Analist` ($T=0.25$, `768`), `Kodlama` ($T=0.20$, `768`) ve `Özetleyici` ($T=0.30$, `300`) modları; `repetition_penalty=1.08`, `top_p=0.9`, çoklu `eos_token_id` listesi (`<|im_end|>`, `<|endoftext|>`, `</s>`) ve `StopOnPatternsCriteria` + `StreamStopFilter` meta-yorum kesiciyle çalışır.
 3. **Akıllı Web Taraması & Zaman Aşımı Dayanıklılığı:**
    - DuckDuckGo ve Türkçe Wikipedia API çağrıları asenkron ve paralel çalışır; kısa özetler ham link listesi olarak değil doğal Türkçe sohbet yanıtına sentezlenerek sunulur.
    - Ağ kesintisi veya zaman aşımında hata fırlatılmaz; model kesintisiz olarak kendi genel bilgisiyle yanıt vermeye devam eder.
@@ -121,7 +121,7 @@ Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **21 fa
 ## 7. Sonuç, Kazanımlar ve Sınırlılıklar
 
 ### Kazanımlar
-- Görsel işlem yükü olmadan %100 BİLGE yığını (`Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct`) üzerinde tam kapsamlı bir profesyonel yapay zekâ asistanı deneyimi oluşturuldu.
+- Görsel işlem yükü olmadan `Bilge-embedding-1B` (FP16) + `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) yığını üzerinde tam kapsamlı, yüksek kararlılıklı bir profesyonel yapay zekâ asistanı deneyimi oluşturuldu.
 - Çok turlu kayan pencere hafızası ve 4 tek tıkla asistan moduyla takip komutları ve farklı kullanım senaryoları (kodlama, özetleme, analiz, sohbet) tek platformda birleştirildi.
 - Çoklu sohbet geçmişi, açılır-kapanır kaynak çekmecesi, tek tıkla kopyalama/yeniden üretme/Markdown dışa aktarma ve akıllı scroll kilidiyle kurumsal düzeyde kullanıcı deneyimi sağlandı.
 
@@ -138,7 +138,7 @@ Bu projenin v4.0 Pro (%100 BİLGE) mimari yükseltmesi, çok turlu hafıza ve mo
 
 ### Kaynakça
 1. **TÜBİTAK BİLGEM — Bilge-embedding-1B:** https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
-2. **OrkhonAI — Tigin-9B-Instruct (BİLGE-9B Tabanlı):** https://huggingface.co/OrkhonAI/Tigin-9B-Instruct
+2. **Qwen — Qwen2.5-7B-Instruct (ChatML, 4-bit NF4):** https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
 3. **PyMuPDF (fitz) Dokümantasyonu:** https://pymupdf.readthedocs.io/
 4. **FastAPI, Sentence-Transformers & Transformers (4-bit NF4):** https://fastapi.tiangolo.com/ · https://www.sbert.net/ · https://huggingface.co/docs/transformers/
 5. **Highlight.js & Cloudflare Quick Tunnel:** https://highlightjs.org/ · https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/

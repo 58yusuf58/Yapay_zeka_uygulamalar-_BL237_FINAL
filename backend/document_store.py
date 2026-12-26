@@ -42,9 +42,9 @@ DEFAULT_KNOWLEDGE_CHUNKS: List[Dict[str, str]] = [
     },
     {
         "text": (
-            "BİLGEM AI v4.0 Pro (%100 BİLGE) mimarisinde merkez anlamsal arama motoru olarak "
-            "BILGEM-AI/Bilge-embedding-1B (FP16), sohbet ve yanıt üretimi için ise BİLGE-9B "
-            "tabanlı OrkhonAI/Tigin-9B-Instruct (4-bit NF4) modeli sunucu açılışında belleğe "
+            "BİLGEM AI v4.0 Pro mimarisinde merkez anlamsal arama motoru olarak "
+            "BILGEM-AI/Bilge-embedding-1B (FP16), sohbet ve yanıt üretimi için ise "
+            "Qwen/Qwen2.5-7B-Instruct (4-bit NF4) modeli sunucu açılışında belleğe "
             "ön yüklemeli (pre-load) olarak alınır. Çok turlu hafıza, 4 asistan modu ve "
             "PyMuPDF (fitz) hızlı belge tarama ile yüksek performans sunar."
         ),

@@ -1,7 +1,7 @@
 """
 BİLGE Çekirdek Motoru (v4.0 Pro — %100 BİLGE, Çok Turlu Hafıza & Asistan Modları):
 - Merkez Embedding & RAG : BILGEM-AI/Bilge-embedding-1B (CUDA, FP16, toplu batch vektörleştirme)
-- Merkez Türkçe LLM      : OrkhonAI/Tigin-9B-Instruct (BİLGE-9B tabanlı, 4-bit NF4, float16 compute)
+- Merkez Üretim LLM      : Qwen/Qwen2.5-7B-Instruct (ChatML, 4-bit NF4, float16 compute)
 - Pre-Load Mimarisi      : GPU modunda her iki model sunucu açılışında hemen belleğe yüklenir
 - Çok Turlu Hafıza       : Oturum başına son 6–8 mesajlık kayan pencere (Sliding Window Memory)
 - 4 Tek Tıkla Asistan Modu: genel | analist | kodlama | ozetleyici (özel system prompt + temperature)
@@ -43,6 +43,7 @@ ANTI_META_RULE_TR = (
 # Modelin durması gereken özel bitiş token'ları ve metin bazlı kesme kalıpları
 STOP_TOKEN_TEXTS: Tuple[str, ...] = (
     "<|im_end|>",
+    "<|endoftext|>",
     "<|eot_id|>",
     "<end_of_turn>",
     "</s>",
@@ -56,15 +57,15 @@ STOP_STRINGS: Tuple[str, ...] = (
     "Bu şekilde hem",
     "Kullanıcı selamlaşmış",
     "<|im_end|>",
+    "<|endoftext|>",
     "<end_of_turn>",
     "<|eot_id|>",
 )
 
-# Üretim (generation) varsayılan kararlılık parametreleri
-DEFAULT_GENERATION_TEMPERATURE = 0.35
+# Üretim (generation) varsayılan Qwen2.5-7B-Instruct parametreleri
+DEFAULT_GENERATION_TEMPERATURE = 0.5
 DEFAULT_GENERATION_TOP_P = 0.9
-DEFAULT_REPETITION_PENALTY = 1.15
-DEFAULT_NO_REPEAT_NGRAM_SIZE = 3
+DEFAULT_REPETITION_PENALTY = 1.08
 
 # transformers yüklü değilse (yerel CPU test modu) hafif taban sınıflar
 try:
@@ -86,7 +87,7 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "description": "Doğal, samimi ve geniş genel kültürlü Türkçe sohbet",
         "temperature": DEFAULT_GENERATION_TEMPERATURE,
         "top_p": DEFAULT_GENERATION_TOP_P,
-        "max_new_tokens": 256,
+        "max_new_tokens": 300,
         "system_prompt": (
             "Adın BİLGEM AI. Türkçe konuşan, geniş genel kültüre sahip, doğal, samimi ve net yanıtlar veren "
             "profesyonel bir yapay zekâ asistanısın. Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; "
@@ -102,7 +103,7 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "description": "Belge/PDF özetleme, derin inceleme ve kaynaklı yanıt",
         "temperature": 0.25,
         "top_p": DEFAULT_GENERATION_TOP_P,
-        "max_new_tokens": 512,
+        "max_new_tokens": 768,
         "system_prompt": (
             "Adın BİLGEM AI (Analist Modu). Türkçe konuşan, titiz, objektif ve kaynak odaklı bir belge analistisin. "
             "Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Yüklenen belgeleri ve pasajları yapılandırılmış biçimde "
@@ -117,7 +118,7 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "description": "Temiz, çalışır kod bloğu ve kısa teknik açıklama",
         "temperature": 0.2,
         "top_p": DEFAULT_GENERATION_TOP_P,
-        "max_new_tokens": 512,
+        "max_new_tokens": 768,
         "system_prompt": (
             "Adın BİLGEM AI (Kodlama Modu). Deneyimli bir yazılım mühendisi olarak temiz, okunabilir, hatasız ve "
             "çalışmaya hazır kod üretirsin. Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Kodları mutlaka uygun "
@@ -133,7 +134,7 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "description": "Madde madde, kısa, net ve hızlı taranabilir yanıtlar",
         "temperature": 0.3,
         "top_p": DEFAULT_GENERATION_TOP_P,
-        "max_new_tokens": 256,
+        "max_new_tokens": 300,
         "system_prompt": (
             "Adın BİLGEM AI (Özetleyici Modu). Gereksiz uzatmalardan kaçınan, en kritik noktaları madde madde "
             "('- ' listesi şeklinde), kısa ve net Türkiye Türkçesiyle sunan bir asistansın. Asla 'Ben Sen...' gibi "
@@ -277,23 +278,21 @@ def get_mode_config(mode: Optional[str]) -> Dict[str, Any]:
 
 def resolve_generation_params(intent: str, mode: str = "genel") -> Dict[str, Any]:
     """
-    Rota ve asistan moduna göre kararlı üretim parametrelerini belirler:
-    - chat (Genel / Özetleyici): max_new_tokens=256 (kısa, doğal ve hızlı sohbet)
-    - rag ve code: max_new_tokens=512
-    - repetition_penalty=1.15, no_repeat_ngram_size=3, temperature=0.35 (Genel), top_p=0.9
+    Qwen/Qwen2.5-7B-Instruct için rota ve asistan moduna göre üretim parametrelerini belirler:
+    - chat (Genel / Özetleyici): max_new_tokens=300, temperature=0.5 (Genel), top_p=0.9, repetition_penalty=1.08
+    - rag ve code: max_new_tokens=768
     """
     norm_mode = normalize_mode(mode)
     mode_cfg = ASSISTANT_MODES[norm_mode]
     if intent in ("rag", "code") or norm_mode in ("analist", "kodlama"):
-        max_new_tokens = 512
+        max_new_tokens = 768
     else:
-        max_new_tokens = 256
+        max_new_tokens = 300
     return {
         "max_new_tokens": max_new_tokens,
         "temperature": float(mode_cfg["temperature"]),
         "top_p": float(mode_cfg["top_p"]),
         "repetition_penalty": DEFAULT_REPETITION_PENALTY,
-        "no_repeat_ngram_size": DEFAULT_NO_REPEAT_NGRAM_SIZE,
         "do_sample": True,
     }
 
@@ -506,7 +505,7 @@ class LocalTurkishSemanticEmbedder:
 
 class BilgeEngine:
     """
-    %100 BİLGE (Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct) Pre-Load RAG,
+    Bilge-embedding-1B (FP16) + Qwen/Qwen2.5-7B-Instruct (4-bit NF4) Pre-Load RAG,
     Çok Turlu Kayan Pencere Hafızalı, 4 Asistan Modlu SSE Motoru (v4.0 Pro).
     """
 
@@ -607,7 +606,7 @@ class BilgeEngine:
 
     def _preload_gpu_llm(self) -> bool:
         """
-        OrkhonAI/Tigin-9B-Instruct (BİLGE-9B tabanlı, 4-bit NF4, float16 compute)
+        Qwen/Qwen2.5-7B-Instruct (ChatML, 4-bit NF4, float16 compute)
         modelini sunucu açılışında hemen belleğe yükler (lazy loading yok).
         """
         if settings.enable_llm_generation == "false":
@@ -662,7 +661,7 @@ class BilgeEngine:
         """
         Sunucu açılışında çalışır:
         - `gpu_full` (veya `auto` + >=10 GB CUDA GPU) modunda hem `Bilge-embedding-1B`
-          hem `OrkhonAI/Tigin-9B-Instruct` hemen belleğe ön yüklenir (pre-load).
+          hem `Qwen/Qwen2.5-7B-Instruct` hemen belleğe ön yüklenir (pre-load).
         - Düşük VRAM / CPU ortamlarında yerel hızlı motor anında hazır olur.
         """
         with self._init_lock:
@@ -702,7 +701,7 @@ class BilgeEngine:
 
                     llm_ok = self._preload_gpu_llm()
                     self.engine_label = (
-                        "Bilge-1B (FP16) + Tigin-9B-Instruct (4-bit NF4)"
+                        "Bilge-1B (FP16) + Qwen2.5-7B-Instruct (4-bit NF4)"
                         if llm_ok
                         else "Bilge-1B (FP16 · Yalnızca RAG Modu)"
                     )
@@ -1190,9 +1189,9 @@ class BilgeEngine:
             return "Görüşmek üzere, iyi günler dilerim! İhtiyaç duyduğunuzda tekrar yazabilirsiniz."
         if any(k in low for k in ("kimsin", "adın ne", "ismin ne", "kendini tanıt", "kendinden bahset", "ne yapabilirsin", "neler yapabilirsin", "ne işe yararsın")):
             return (
-                "Merhaba! Adım **BİLGEM AI** (**v4.0 Pro — %100 BİLGE**). "
-                "Çekirdeğimde TÜBİTAK `BILGEM-AI/Bilge-embedding-1B` anlamsal arama motoru ve "
-                "BİLGE-9B tabanlı `OrkhonAI/Tigin-9B-Instruct` Türkçe dil modeli bulunuyor.\n\n"
+                "Merhaba! Adım **BİLGEM AI** (**v4.0 Pro**). "
+                "Çekirdeğimde TÜBİTAK `BILGEM-AI/Bilge-embedding-1B` (FP16) anlamsal arama motoru ve "
+                "`Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) dil modeli bulunuyor.\n\n"
                 "Size şu konularda yardımcı olabilirim:\n"
                 "- **Doğal Çok Turlu Sohbet:** Önceki mesajlarımızı hatırlayarak samimi ve akıcı Türkçe yanıtlar veririm.\n"
                 "- **4 Tek Tıkla Asistan Modu:** Genel, Analist, Kodlama ve Özetleyici modlarıyla ihtiyacınıza uyum sağlarım.\n"
@@ -1353,7 +1352,7 @@ class BilgeEngine:
         raw = self._synthesize_casual_chat(message, history=history)
         return self._apply_mode_formatting(raw, mode, intent)
 
-    async def _stream_tigin_llm_tokens(
+    async def _stream_qwen_llm_tokens(
         self,
         message: str,
         context_text: str = "",
@@ -1362,9 +1361,10 @@ class BilgeEngine:
         mode: str = "genel",
     ) -> AsyncGenerator[str, None]:
         """
-        Belleğe önceden yüklenmiş (pre-loaded) `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4)
-        modelinden seçili asistan modu ve kayan pencere hafızası (son 6–8 mesaj) ile
-        `TextIteratorStreamer` üzerinden gerçek zamanlı Türkçe SSE token akışı üretir.
+        Belleğe önceden yüklenmiş (pre-loaded) `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4)
+        modelinden yerel ChatML formatı (`apply_chat_template`), kendi `eos_token_id`
+        stop token'ları, seçili asistan modu ve kayan pencere hafızası (son 6–8 mesaj)
+        ile `TextIteratorStreamer` üzerinden gerçek zamanlı Türkçe SSE akışı üretir.
         """
         from transformers import TextIteratorStreamer
 
@@ -1520,10 +1520,10 @@ class BilgeEngine:
             origin = builtin_result[0]
             ret_label = "Yerleşik güvenli araç çalıştırılıyor..."
         elif intent == "chat":
-            origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
+            origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
             ret_label = "Doğal sohbet algılandı — doğrudan yanıt üretiliyor..."
         elif intent == "code":
-            origin = "Kodlama Asistanı (Tigin-9B)"
+            origin = "Kodlama Asistanı (Qwen2.5-7B)"
             ret_label = "Kodlama görevi algılandı — temiz kod bloğu hazırlanıyor..."
         elif intent == "web":
             origin = "Canlı Web / Wikipedia Sentezi"
@@ -1553,7 +1553,7 @@ class BilgeEngine:
                     intent = "web"
                 else:
                     intent = "chat"
-                    origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
+                    origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         if intent == "web":
             if use_web:
@@ -1568,11 +1568,11 @@ class BilgeEngine:
                     # Web zaman aşımı / boş sonuç durumunda hata vermeden doğrudan sohbete dön
                     intent = "chat"
                     sources = []
-                    origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
+                    origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
             else:
                 intent = "chat"
                 sources = []
-                origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
+                origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         ret_ms = round((time.perf_counter() - t_ret0) * 1000.0, 2)
 
@@ -1588,13 +1588,13 @@ class BilgeEngine:
             },
         )
 
-        # AŞAMA 3: GENERATION (PRE-LOADED TİGİN-9B STREAMING VEYA YEREL SENTEZ)
+        # AŞAMA 3: GENERATION (PRE-LOADED QWEN2.5-7B-INSTRUCT STREAMING VEYA YEREL SENTEZ)
         t_gen0 = time.perf_counter()
         yield self._sse(
             "stage",
             {
                 "stage": "generation",
-                "label": "BİLGE yanıt akışı (streaming) üretiliyor...",
+                "label": "BİLGE + Qwen2.5 yanıt akışı (streaming) üretiliyor...",
                 "mode": norm_mode,
             },
         )
@@ -1613,7 +1613,7 @@ class BilgeEngine:
             and self.llm_tokenizer is not None
         ):
             used_gpu_stream = True
-            async for tok in self._stream_tigin_llm_tokens(
+            async for tok in self._stream_qwen_llm_tokens(
                 msg,
                 context_text=context_text,
                 intent=intent,

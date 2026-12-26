@@ -450,7 +450,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent-cyan); cursor: poi
   background: rgba(15, 23, 42, 0.65);
   border: 1px solid var(--border-glass);
 }
-.engine-chip { color: #cbd5e1; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.engine-chip { color: #cbd5e1; max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .latency-chip { font-family: var(--font-mono); color: var(--accent-amber); }
 
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-amber); box-shadow: 0 0 8px var(--accent-amber); }

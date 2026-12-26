@@ -438,8 +438,8 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             for i in range(1, 9)
         ]
         pages.append(
-            "Sayfa 9 Ozel Bulgu: Tigin-9B-Instruct modeli OrkhonAI tarafindan BILGE-9B tabanli "
-            "gelistirilmis olup 4-bit NF4 nicemleme ile T4 GPU bellekte on yuklemeli calisir."
+            "Sayfa 9 Ozel Bulgu: Qwen2.5-7B-Instruct modeli ChatML formati ve 4-bit NF4 nicemleme ile "
+            "Bilge-embedding-1B (FP16) yaninda T4 GPU bellekte on yuklemeli calisir."
         )
         t0 = time.perf_counter()
         up_bench = client.post(
@@ -454,14 +454,14 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         bd = up_bench.json()
         q_bench = client.post(
             "/api/chat",
-            json={"message": "Tigin-9B-Instruct modeli hangi tabanda geliştirilmiş ve nasıl çalışır?", "use_web": False},
+            json={"message": "Qwen2.5-7B-Instruct modeli hangi format ve nicemleme ile çalışır?", "use_web": False},
         ).json()
         ok = (
             up_bench.status_code == 200
             and bd["pdf_engine"] == "pymupdf"
             and bd["total_added_chunks"] >= 10
             and elapsed_ms < 2500.0
-            and "Tigin-9B-Instruct" in q_bench["answer"]
+            and "Qwen2.5-7B-Instruct" in q_bench["answer"]
         )
         record(
             "T14",
@@ -707,12 +707,11 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         ok = (
             ANTI_META_RULE_TR in SYSTEM_PROMPT_TR
             and stop_ids == [2, 151645, 128009, 107]
-            and p_chat["max_new_tokens"] == 256
-            and p_rag["max_new_tokens"] == 512
-            and p_code["max_new_tokens"] == 512
-            and p_chat["repetition_penalty"] == 1.15
-            and p_chat["no_repeat_ngram_size"] == 3
-            and p_chat["temperature"] == 0.35
+            and p_chat["max_new_tokens"] == 300
+            and p_rag["max_new_tokens"] == 768
+            and p_code["max_new_tokens"] == 768
+            and p_chat["repetition_penalty"] == 1.08
+            and p_chat["temperature"] == 0.5
             and p_chat["top_p"] == 0.9
             and (not crit_before)
             and crit_after
@@ -722,9 +721,9 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         )
         record(
             "T21",
-            "Stop Token Listesi, StoppingCriteria & Meta-Yorum Sızıntısı Koruması",
-            "Tigin-9B stop token ID'leri, StoppingCriteria, StreamStopFilter & token limitleri",
-            "chat=256 / rag&code=512, rep=1.15, ngram=3, T=0.35, top_p=0.9, meta-yorum anında kesilmeli",
+            "Qwen2.5 Stop Token Listesi, StoppingCriteria & Meta-Yorum Koruması",
+            "Qwen2.5-7B-Instruct ChatML stop token ID'leri, StoppingCriteria, StreamStopFilter & token limitleri",
+            "chat=300 / rag&code=768, rep=1.08, T=0.5, top_p=0.9, meta-yorum anında kesilmeli",
             f"stop_ids={stop_ids} | chat={p_chat['max_new_tokens']}, rag={p_rag['max_new_tokens']} | cut={cut_triggered} | clean='{cleaned_stream}'",
             ms,
             ok,
@@ -781,7 +780,7 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
             "1. **Özgür Sohbet & Akıllı Web Sentezi:** Katı 'veritabanı yok / bulunamadı' kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; DuckDuckGo + Türkçe Wikipedia özetleri doğal sohbet yanıtına sentezlenir ve zaman aşımında model kendi bilgisiyle hatasız devam eder.",
             "2. **Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory):** Oturum başına son 8 mesaj bağlam olarak korunur; 'az önce yazdığın kodu güncelle' ve 'bunu biraz daha kısa anlat' gibi takip komutları önceki mesajları hatırlayarak işlenir.",
             "3. **4 Tek Tıkla Asistan Modu & Profesyonel UI:** Genel, Analist, Kodlama ve Özetleyici modları optimize system prompt + temperature ile çalışır; çoklu sohbet geçmişi (`LocalStorage`), açılır-kapanır kaynak çekmecesi, mesaj aksiyonları ve akıllı scroll kilidi doğrulandı.",
-            "4. **%100 BİLGE & Güvenlik:** Görsel (Vision) kodu içermez; `Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4) ve PyMuPDF (`fitz`) mimarisi korunurken tüm gizlilik, dosya uzantısı ve AST enjeksiyon testleri %100 başarıyla geçildi.",
+            "4. **BİLGE-1B + Qwen2.5-7B-Instruct & Güvenlik:** Görsel (Vision) kodu içermez; `Bilge-embedding-1B` (FP16) + `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4, ChatML) ve PyMuPDF (`fitz`) mimarisi korunurken tüm gizlilik, dosya uzantısı ve AST enjeksiyon testleri %100 başarıyla geçildi.",
             "",
         ]
     )

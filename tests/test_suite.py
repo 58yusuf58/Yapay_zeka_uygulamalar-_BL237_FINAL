@@ -80,7 +80,8 @@ def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
     assert data["embedding_ready"] is True
     assert data["pdf_engine"] == "pymupdf"
     assert data["config"]["app_version"] == "4.0.0"
-    assert data["config"]["llm_model"] == "OrkhonAI/Tigin-9B-Instruct"
+    assert data["config"]["llm_model"] == "Qwen/Qwen2.5-7B-Instruct"
+    assert data["config"]["embedding_model"] == "BILGEM-AI/Bilge-embedding-1B"
     assert data["config"]["auto_rag_threshold"] == 0.45
     assert data["config"]["history_window_size"] == 8
 
@@ -93,6 +94,7 @@ def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
     assert "no-store" in ui_res.headers.get("cache-control", "")
     html = ui_res.text
     assert "v4.0 Pro" in html
+    assert "Bilge-1B (FP16) + Qwen2.5-7B-Instruct (4-bit NF4)" in html
     assert 'id="newChatBtn"' in html
     assert 'id="chatHistoryList"' in html
     assert 'id="modeSelector"' in html
@@ -381,8 +383,8 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
         for i in range(1, 9)
     ]
     pages.append(
-        "Sayfa 9 Ozel Bulgu: Tigin-9B-Instruct modeli OrkhonAI tarafindan BILGE-9B tabanli "
-        "olarak gelistirilmis olup 4-bit NF4 nicemleme ile T4 GPU bellekte on yuklemeli calisir."
+        "Sayfa 9 Ozel Bulgu: Qwen2.5-7B-Instruct modeli ChatML formati ve 4-bit NF4 nicemleme ile "
+        "Bilge-embedding-1B (FP16) yaninda T4 GPU bellekte on yuklemeli calisir."
     )
     big_pdf = _make_pdf_bytes(pages)
     big_docx = _make_docx_bytes([f"DOCX Bolum {i}: Yapay zeka belge indeksleme testi." for i in range(1, 25)])
@@ -408,10 +410,10 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
 
     q = client.post(
         "/api/chat",
-        json={"message": "Tigin-9B-Instruct modeli hangi tabanda geliştirilmiş ve nasıl çalışır?", "use_web": False},
+        json={"message": "Qwen2.5-7B-Instruct modeli hangi format ve nicemleme ile çalışır?", "use_web": False},
     )
     assert q.status_code == 200
-    assert "Tigin-9B-Instruct" in q.json()["answer"]
+    assert "Qwen2.5-7B-Instruct" in q.json()["answer"]
     assert any(s["source"] == "cok_sayfali_rapor.pdf" for s in q.json()["sources"])
 
 
@@ -552,7 +554,7 @@ def test_19_four_assistant_persona_modes(client: TestClient):
     # Her modun kendine özgü optimize temperature ve system_prompt değerleri olmalı
     assert ASSISTANT_MODES["kodlama"]["temperature"] <= 0.25
     assert ASSISTANT_MODES["analist"]["temperature"] <= 0.30
-    assert ASSISTANT_MODES["genel"]["temperature"] == 0.35
+    assert ASSISTANT_MODES["genel"]["temperature"] == 0.5
     assert len({m["system_prompt"] for m in ASSISTANT_MODES.values()}) == 4
 
     # Özetleyici modu -> kısa madde madde ('- ') çıktı
@@ -643,19 +645,18 @@ def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestC
     assert isinstance(stop_ids, list)
     assert stop_ids == [2, 151645, 128009, 107]
 
-    # 3) Moda göre akıllı token limiti ve kararlı üretim parametreleri
+    # 3) Qwen2.5-7B-Instruct moda göre akıllı token limiti ve kararlı üretim parametreleri
     p_chat = resolve_generation_params(intent="chat", mode="genel")
-    assert p_chat["max_new_tokens"] == 256
-    assert p_chat["temperature"] == 0.35
+    assert p_chat["max_new_tokens"] == 300
+    assert p_chat["temperature"] == 0.5
     assert p_chat["top_p"] == 0.9
-    assert p_chat["repetition_penalty"] == 1.15
-    assert p_chat["no_repeat_ngram_size"] == 3
+    assert p_chat["repetition_penalty"] == 1.08
 
     p_rag = resolve_generation_params(intent="rag", mode="genel")
     p_code = resolve_generation_params(intent="code", mode="kodlama")
-    assert p_rag["max_new_tokens"] == 512
-    assert p_code["max_new_tokens"] == 512
-    assert p_rag["repetition_penalty"] == 1.15 and p_rag["no_repeat_ngram_size"] == 3
+    assert p_rag["max_new_tokens"] == 768
+    assert p_code["max_new_tokens"] == 768
+    assert p_rag["repetition_penalty"] == 1.08 and p_code["repetition_penalty"] == 1.08
 
     # 4) StoppingCriteria meta-yorum veya stop kalıbı üretildiği an True dönmeli
     criteria = StopOnPatternsCriteria(tokenizer=tok, prompt_length=2, stop_strings=STOP_STRINGS)

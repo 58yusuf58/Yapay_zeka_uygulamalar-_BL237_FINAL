@@ -28,7 +28,7 @@ Bir kullanıcı arayüzden mesaj gönderdiğinde sistem şu sırayla çalışır
 
 5. **%100 BİLGE Pre-Load Çekirdek Motoru (`backend/bilge_engine.py`)**
    - **Mod Seçimi ve Ön Yükleme (`initialize`)**:
-     - `gpu_full` (veya `auto` + >=10 GB CUDA GPU): Sunucu açılışında lazy loading olmadan **hem** `SentenceTransformer("BILGEM-AI/Bilge-embedding-1B", FP16)` **hem** `OrkhonAI/Tigin-9B-Instruct` (BİLGE-9B tabanlı, 4-bit NF4, `float16` compute) belleğe yüklenir ve `/tmp/uvicorn.log` üzerinden ilerleme canlı gösterilir.
+     - `gpu_full` (veya `auto` + >=10 GB CUDA GPU): Sunucu açılışında lazy loading olmadan **hem** `SentenceTransformer("BILGEM-AI/Bilge-embedding-1B", FP16)` **hem** `Qwen/Qwen2.5-7B-Instruct` (ChatML, 4-bit NF4, `float16` compute) belleğe yüklenir ve `/tmp/uvicorn.log` üzerinden ilerleme canlı gösterilir.
      - `local_light` (CPU / 4 GB dizüstü GPU): `LocalTurkishSemanticEmbedder` ile birebir aynı `encode_query` / `encode_document` / `similarity` sözleşmesini milisaniyeler içinde çalıştırır.
    - **Aşama 1 — 4 Rotalı Akıllı Router (`detect_intent`)**: Yalnızca 4 net rota kullanılır: `chat` (gündelik sohbet + yerleşik AST matematik/TR saat-tarih, Web/RAG kapalı), `rag` (belge ve bilgi havuzu), `code` (temel kodlama), `web` (yalnızca güncel bilgi gerektiğinde ve havuzda yoksa).
    - **Aşama 2 — Retrieval (`hybrid_search`)**:
@@ -90,7 +90,7 @@ python tests/run_and_report.py
 > `Bilge-embedding-1B`, TÜBİTAK BİLGEM tarafından Türkçe için özel olarak eğitilmiş çift yönlü bir embedding modelidir. Eş anlamlı ifadeleri ve eklemeli Türkçe yapısını anlamsal vektör uzayında yakalar. Buna %24 ağırlıkla Türkçe kök duyarlı anahtar kelime skoru ekleyerek hibrit arama yaptık; böylece hem kavram benzerliği hem de özel terim/kısaltma eşleşmesi (ör. `ML-KEM`, `BL237`) yüksek doğrulukla çalışır.
 
 **S2: Embedding modeli metin üretmez; yanıtlar nasıl oluşuyor?**
-> Sistemde iki katmanlı, %100 BİLGE odaklı bir yanıt stratejisi var: Colab T4 GPU modunda (`gpu_full`), `Bilge-embedding-1B` bağlamı getiriyor ve açılışta belleğe ön yüklenmiş (pre-loaded) 4-bit NF4 `OrkhonAI/Tigin-9B-Instruct` modeli `TextIteratorStreamer` ile gerçek zamanlı Türkçe yanıt akıtıyor. Düşük VRAM'li yerel bilgisayarlarda ise yerel hızlı sentezleyici anında yanıt veriyor.
+> Sistemde iki katmanlı, yüksek hızlı bir yanıt stratejisi var: Colab T4 GPU modunda (`gpu_full`), `Bilge-embedding-1B` bağlamı getiriyor ve açılışta belleğe ön yüklenmiş (pre-loaded) 4-bit NF4 `Qwen/Qwen2.5-7B-Instruct` modeli `TextIteratorStreamer` ile gerçek zamanlı Türkçe yanıt akıtıyor. Düşük VRAM'li yerel bilgisayarlarda ise yerel hızlı sentezleyici anında yanıt veriyor.
 
 **S3: Neden Flask veya sadece Gradio yerine FastAPI + SSE seçtiniz?**
 > FastAPI ASGI tabanlı asenkron bir çerçevedir; `StreamingResponse` ile Server-Sent Events (SSE) akışını düşük gecikmeyle sunabilir. Ayrıca Pydantic ile otomatik girdi doğrulaması (boş/aşırı uzun mesaj engelleme) ve kendi modern karanlık tema Glassmorphism arayüzümüzü tam kontrolle sunma özgürlüğü verir.

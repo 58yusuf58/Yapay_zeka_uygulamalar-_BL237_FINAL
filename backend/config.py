@@ -42,12 +42,12 @@ class Settings:
     # Çalışma modu: auto | gpu_full | local_light | colab_bridge
     bilge_mode: str = os.getenv("BILGE_MODE", "auto").strip().lower()
 
-    # %100 BİLGE modelleri: Bilge-embedding-1B (FP16) + Tigin-9B-Instruct (4-bit NF4)
+    # Çekirdek modeller: Bilge-embedding-1B (FP16) + Qwen2.5-7B-Instruct (4-bit NF4)
     bilge_embedding_model: str = os.getenv(
         "BILGE_EMBEDDING_MODEL", "BILGEM-AI/Bilge-embedding-1B"
     ).strip()
     bilge_llm_model: str = os.getenv(
-        "BILGE_LLM_MODEL", "OrkhonAI/Tigin-9B-Instruct"
+        "BILGE_LLM_MODEL", "Qwen/Qwen2.5-7B-Instruct"
     ).strip()
     enable_llm_generation: str = os.getenv("ENABLE_LLM_GENERATION", "auto").strip().lower()
     embed_batch_size: int = _get_env_int("EMBED_BATCH_SIZE", 64)

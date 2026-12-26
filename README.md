@@ -10,13 +10,13 @@
 **BİLGEM AI v4.0 Pro**, öğrenci prototipi düzeyinden gerçek bir profesyonel yapay zekâ asistanı seviyesine yükseltilmiş; görsel (Vision) yüklerinden tamamen arındırılmış, **%100 BİLGE ekosistemi** üzerine kurulu, çok turlu hafızalı, çok modlu ve ultra hızlı Türkçe belge/sohbet platformudur.
 
 ### v4.0 Pro ile Gelen Yenilikler ve Öne Çıkan Özellikler
-- **Özgür Sohbet & Sıfır RAG Kilidi:** *"Yeterli veritabanı yok / bilgi havuzunda bulunamadı"* kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; `OrkhonAI/Tigin-9B-Instruct` gündelik sohbette ve genel kültür sorularında (*"LoL oyununu biliyor musun?"*, *"satranç açılışları neler?"*, *"naber?"*) kendi bilgisiyle doğal ve samimi Türkçe yanıt verir.
+- **Özgür Sohbet & Sıfır RAG Kilidi:** *"Yeterli veritabanı yok / bilgi havuzunda bulunamadı"* kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; `Qwen/Qwen2.5-7B-Instruct` gündelik sohbette ve genel kültür sorularında (*"LoL oyununu biliyor musun?"*, *"satranç açılışları neler?"*, *"naber?"*) kendi bilgisiyle doğal ve samimi Türkçe yanıt verir.
 - **Akıllı Web Sentezi (DuckDuckGo + Türkçe Wikipedia):** *"Web'de ara"* açıkken güncel olaylar, oyunlar veya kişiler hızlıca taranıp ham link listesi basmadan doğal sohbet cevabına sentezlenir; zaman aşımında hata vermeden modelin kendi bilgisiyle devam eder.
 - **Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory):** Her oturumda son 6–8 mesaj bağlam olarak korunur; *"az önce yazdığın kodu güncelle"* veya *"bunu biraz daha kısa anlat"* gibi takip komutları önceki mesajları hatırlayarak işlenir.
 - **4 Tek Tıkla Asistan Modu (Persona Selector):** `💬 Genel`, `📄 Analist`, `💻 Kodlama` ve `⚡ Özetleyici` modları kendi optimize edilmiş `system_prompt` ve `temperature` değerleriyle çalışır.
 - **Çoklu Sohbet Geçmişi (Multi-Chat · `LocalStorage`):** Sol panelde `+ Yeni Sohbet` butonu ve kayıtlı sohbetler arasında geçiş/silme desteği.
 - **Profesyonel UX Dokunuşları:** Hoş geldin ekranında 4 hızlı başlangıç kartı, her AI yanıtı altında **Kopyala** (*"Kopyalandı ✓"*), **Yeniden Üret (Regenerate)** ve **Sohbeti İndir (`.md`)** butonları, varsayılan kapalı açılır-kapanır **Kaynak Çekmecesi (Accordion)**, klavye kısayolları (`Enter`, `Shift+Enter`, `Esc` ile durdurma) ve akıllı scroll kilidi.
-- **%100 BİLGE & Ultra Hızlı Belge Tarama:** `BILGEM-AI/Bilge-embedding-1B` (FP16) + `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4) pre-load mimarisi ve `PyMuPDF (fitz)` ile PDF/DOCX/TXT/MD/CSV tarama.
+- **BİLGE-1B + Qwen2.5 & Ultra Hızlı Belge Tarama:** `BILGEM-AI/Bilge-embedding-1B` (FP16) + `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) pre-load mimarisi ve `PyMuPDF (fitz)` ile PDF/DOCX/TXT/MD/CSV tarama.
 
 ---
 
@@ -27,7 +27,7 @@
 | Bileşen | Model / Motor | Çalışma Hassasiyeti | Sistemdeki Görevi |
 | :--- | :--- | :--- | :--- |
 | **Anlamsal Arama & RAG** | `BILGEM-AI/Bilge-embedding-1B` | CUDA `FP16` (`batch_size=64`) | Belgeleri `encode_document()` ile vektörleştirir, sorguları `encode_query()` ile karşılaştırarak `%76 vektör + %24 Türkçe kök` hibrit skorlaması yapar. `rag` yalnızca belge eklendiğinde veya yüksek benzerlik (`>= 0.45`) bulunduğunda tetiklenir. |
-| **Türkçe Sohbet, Hafıza & Sentez** | `OrkhonAI/Tigin-9B-Instruct` | 4-bit `NF4` (`float16` compute) | 4 asistan moduna göre dinamik `system_prompt` / `temperature` ve son 8 mesajlık kayan pencere hafızasıyla `TextIteratorStreamer` üzerinden gerçek zamanlı Türkçe yanıtlar üretir. |
+| **Türkçe Sohbet, Hafıza & Sentez** | `Qwen/Qwen2.5-7B-Instruct` | 4-bit `NF4` (`float16` compute) | Yerel ChatML formatı, kendi `eos_token_id` stop token'ı, 4 asistan modu (`chat`: 300 token / `rag` & `code`: 768 token) ve son 8 mesajlık kayan pencere hafızasıyla `TextIteratorStreamer` üzerinden gerçek zamanlı Türkçe yanıtlar üretir. |
 | **Hızlı Belge Okuyucu** | `PyMuPDF (fitz)` + `python-docx` | C++ Yerel Bağlayıcı | Çok sayfalı PDF, DOCX, TXT, MD ve CSV dosyalarını milisaniyeler içinde metne dönüştürür (`pypdf` otomatik yedek). |
 | **Asenkron API & Akış** | `FastAPI` + `SSE` | ASGI (`uvicorn`) | `Embedding → Retrieval → Generation` aşama olaylarını, açılır-kapanır kaynak kartlarını ve yanıt token'larını düşük gecikmeyle arayüze aktarır. |
 
@@ -39,7 +39,7 @@ flowchart LR
     API --> RTR["Kesin Ayrımlı 4 Rotalı Router<br/>chat | rag (>=0.45) | code | web"]
     RTR -->|"rag"| EMB["BILGEM-AI/Bilge-embedding-1B<br/>(CUDA FP16 · Batch=64)"]
     RTR -->|"web"| WEB["DuckDuckGo + Wikipedia TR<br/>(Timeout-Safe Fallback)"]
-    MEM --> LLM["OrkhonAI/Tigin-9B-Instruct<br/>(4-bit NF4 · 4 Mod · SSE)"]
+    MEM --> LLM["Qwen/Qwen2.5-7B-Instruct<br/>(4-bit NF4 · ChatML · 4 Mod · SSE)"]
     EMB --> LLM
     WEB --> LLM
     RTR -->|"chat / code"| LLM
@@ -55,7 +55,7 @@ flowchart LR
 │   ├── schemas.py                 # Pydantic v2 istek/yanıt (mode, session_id, history, ms ölçümleri)
 │   ├── document_store.py          # PyMuPDF (fitz) + DOCX/TXT/MD/CSV hızlı okuma & parçalama
 │   ├── tools.py                   # Güvenli AST matematik, TR tarih/saat, paralel DuckDuckGo + TR Wikipedia
-│   ├── bilge_engine.py            # Pre-loaded Bilge-1B + Tigin-9B-Instruct, 4 Mod, Hafıza, 4 Rotalı Router & SSE
+│   ├── bilge_engine.py            # Pre-loaded Bilge-1B + Qwen2.5-7B-Instruct, 4 Mod, Hafıza, 4 Rotalı Router & SSE
 │   └── main.py                    # Asenkron FastAPI (/api/chat, /api/chat/stream, /api/modes, /api/documents)
 ├── frontend/
 │   ├── index.html                 # v4.0 Pro UI: Multi-Chat sidebar, Hoş Geldin kartları, 4 Mod, '+' belge butonu
@@ -87,7 +87,7 @@ flowchart LR
 3. Sol menüdeki **Secrets (Anahtar)** bölümüne yalnızca Hugging Face erişim anahtarınızı `HF_TOKEN` adıyla ekleyin ve *"Not defteri erişimi"* anahtarını açın (ek ngrok hesabı veya tünel token'ı gerekmez).
 4. **Çalışma zamanı → Tümünü çalıştır** seçeneğini başlatın; `/tmp/uvicorn.log` üzerinden model yükleme ilerlemesini canlı olarak izleyebilirsiniz.
 
-> **ÖNEMLİ NOT — İlk Kurulum Süresi:** İlk çalıştırmada Python bağımlılıklarının kurulması ve her iki modelin (`Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct` 4-bit NF4) GPU belleğine ön yüklenmesi (*pre-load*) nedeniyle ilk başlatma **yaklaşık 5 dakika** sürer. Bu süre tamamlandığında tıklanabilir `https://....trycloudflare.com` canlı web arayüzü bağlantısı otomatik olarak ekranda görünür ve bundan sonraki tüm belge tarama ve sohbet yanıtları **saniyeler içinde** gelir.
+> **ÖNEMLİ NOT — İlk Kurulum Süresi:** İlk çalıştırmada Python bağımlılıklarının kurulması ve her iki modelin (`Bilge-embedding-1B` + `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4) GPU belleğine ön yüklenmesi (*pre-load*) nedeniyle ilk başlatma **yaklaşık 5 dakika** sürer. Bu süre tamamlandığında tıklanabilir `https://....trycloudflare.com` canlı web arayüzü bağlantısı otomatik olarak ekranda görünür ve bundan sonraki tüm belge tarama ve sohbet yanıtları **saniyeler içinde** gelir.
 
 > **Cloudflare Link İpucu:** Oluşan `trycloudflare.com` bağlantısı açılırken geçici bir DNS yayılım gecikmesi (`DNS_PROBE_FINISHED_NXDOMAIN` vb.) görürseniz **15–20 saniye bekleyip** linki **Gizli Sekmede (Incognito)** açın veya cihazınızda **Cloudflare `1.1.1.1` DNS** kullanın.
 
@@ -175,7 +175,7 @@ Bu projenin v4.0 Pro mimari yükseltmesi, çok turlu hafıza ve mod seçicili Fa
 
 ### Kaynakça
 - **TÜBİTAK BİLGEM — Bilge-embedding-1B:** https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
-- **OrkhonAI — Tigin-9B-Instruct (BİLGE-9B Tabanlı):** https://huggingface.co/OrkhonAI/Tigin-9B-Instruct
+- **Qwen — Qwen2.5-7B-Instruct (ChatML, 4-bit NF4):** https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
 - **FastAPI (ASGI & SSE Streaming):** https://fastapi.tiangolo.com/
 - **PyMuPDF (`fitz`) Hızlı PDF Motoru:** https://pymupdf.readthedocs.io/
 - **Sentence-Transformers & Hugging Face Transformers / BitsAndBytes:** https://www.sbert.net/ · https://huggingface.co/docs/transformers/
