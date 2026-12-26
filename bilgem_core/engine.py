@@ -26,6 +26,8 @@ from bilgem_core.modes import (
     build_analysis_summary,
     build_system_prompt,
     enrich_image_prompt,
+    extract_thinking_and_answer,
+    format_thinking_details,
     strip_internal_reasoning,
     validate_python_code_blocks,
 )
@@ -41,15 +43,15 @@ def map_user_friendly_error(exc: Exception) -> str:
     """Teknik hataları kullanıcıya anlaşılır ve yönlendirici Türkçe mesajlara dönüştürür."""
     msg = str(exc)
     low = msg.lower()
-    if "out of memory" in low or "cuda oom" in low:
+    if "out of memory" in low or "cuda oom" in low or "dispatched on the cpu" in low or "cpu or the disk" in low:
         return (
-            "GPU belleği yetersiz kaldı (CUDA OOM). Aktif olmayan eklentiler temizlendi; "
+            "GPU belleği yetersiz kaldı (CUDA OOM / CPU-offload). Aktif olmayan eklentiler temizlendi; "
             "daha kısa bir istemle yeniden deneyin veya düşük bellek profilini kullanın."
         )
     if "401" in low or "403" in low or "token" in low or "gated" in low or "unauthorized" in low:
         return (
-            "Hugging Face kimlik doğrulama hatası: İlgili model için geçerli bir `HF_TOKEN` "
-            "(Colab Secrets) eklediğinizden ve model lisansını onayladığınızdan emin olun."
+            "Hugging Face kimlik doğrulama hatası (401/GatedRepoError): Hugging Face Giriş Hücresini "
+            "çalıştırıp geçerli bir `HF_TOKEN` ile giriş yaptığınızdan ve model lisansını onayladığınızdan emin olun."
         )
     if "connection" in low or "timeout" in low or "network" in low or "dns" in low:
         return "Ağ bağlantısı veya indirme zaman aşımı oluştu. İnternet bağlantınızı kontrol edip yeniden deneyin."
@@ -116,13 +118,44 @@ class BilgemPlatform:
             return torch.float16
         return torch.float32
 
+    @staticmethod
+    def _resolve_hf_token() -> Optional[str]:
+        env_tok = (os.getenv("HF_TOKEN") or "").strip()
+        if env_tok:
+            return env_tok
+        try:
+            from huggingface_hub import get_token
+
+            cached = (get_token() or "").strip()
+            if cached:
+                return cached
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _build_bnb_4bit_config(profile: HardwareProfile) -> Any:
+        from transformers import BitsAndBytesConfig
+
+        return BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=BilgemPlatform._torch_dtype(profile),
+        )
+
+    @staticmethod
+    def _gpu_device_map() -> Any:
+        """4-bit quantization için katmanları asla CPU/diske bölmeyen doğrudan GPU 0 eşlemesi."""
+        return {"": 0} if torch.cuda.is_available() else "cpu"
+
     def _load_bilge_embedder(self, model_id: str, profile: HardwareProfile) -> Any:
         from sentence_transformers import SentenceTransformer
 
         t0 = time.perf_counter()
         dev = profile.embedding_device if torch.cuda.is_available() else "cpu"
         dtype = self._torch_dtype(profile) if dev == "cuda" else torch.float32
-        token = (os.getenv("HF_TOKEN") or "").strip() or None
+        token = self._resolve_hf_token()
         emb = SentenceTransformer(
             model_id,
             trust_remote_code=True,
@@ -134,47 +167,70 @@ class BilgemPlatform:
         return emb
 
     def _load_qwen_llm(self, model_id: str, profile: HardwareProfile) -> Tuple[Any, Any]:
-        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+        from transformers import AutoModelForCausalLM, AutoTokenizer
 
         t0 = time.perf_counter()
-        token = (os.getenv("HF_TOKEN") or "").strip() or None
+        if torch.cuda.is_available():
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+
+        token = self._resolve_hf_token()
+        dtype = self._torch_dtype(profile)
         tok = AutoTokenizer.from_pretrained(model_id, token=token)
+        bnb_cfg = self._build_bnb_4bit_config(profile)
+
         kwargs: Dict[str, Any] = {
-            "device_map": "auto",
+            "device_map": self._gpu_device_map(),
+            "quantization_config": bnb_cfg,
             "low_cpu_mem_usage": True,
             "token": token,
         }
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
-        if "bnb-4bit" not in model_id.lower() and "4bit" not in model_id.lower():
-            kwargs["quantization_config"] = BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_use_double_quant=True,
-                bnb_4bit_compute_dtype=self._torch_dtype(profile),
-            )
-        model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+
+        try:
+            model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+        except ValueError as exc:
+            # Ön-nicemlenmiş bnb-4bit repo config çakışması yaşanırsa device_map={"": 0} korunarak tekrar yükle
+            if "quantization_config" in str(exc).lower():
+                kwargs.pop("quantization_config", None)
+                kwargs["torch_dtype"] = dtype
+                model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+            else:
+                raise
+
+        model.eval()
         self.telemetry.record("load_llm", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return tok, model
 
     def _load_vlm(self, model_id: str, profile: HardwareProfile) -> Tuple[Any, Any]:
-        from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2VLForConditionalGeneration
+        from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
 
         t0 = time.perf_counter()
-        token = (os.getenv("HF_TOKEN") or "").strip() or None
-        bnb = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=self._torch_dtype(profile),
-        )
+        if torch.cuda.is_available():
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+
+        token = self._resolve_hf_token()
+        bnb_cfg = self._build_bnb_4bit_config(profile)
         proc = AutoProcessor.from_pretrained(model_id, token=token)
-        model = Qwen2VLForConditionalGeneration.from_pretrained(
-            model_id,
-            quantization_config=bnb,
-            device_map="auto",
-            token=token,
-        )
+
+        vlm_kwargs: Dict[str, Any] = {
+            "quantization_config": bnb_cfg,
+            "device_map": self._gpu_device_map(),
+            "low_cpu_mem_usage": True,
+            "token": token,
+        }
+        if profile.use_sdpa:
+            vlm_kwargs["attn_implementation"] = "sdpa"
+
+        try:
+            model = Qwen2VLForConditionalGeneration.from_pretrained(model_id, **vlm_kwargs)
+        except (ValueError, TypeError):
+            vlm_kwargs.pop("attn_implementation", None)
+            model = Qwen2VLForConditionalGeneration.from_pretrained(model_id, **vlm_kwargs)
+
+        model.eval()
         self.telemetry.record("load_vlm", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return proc, model
 
@@ -182,7 +238,7 @@ class BilgemPlatform:
         from diffusers import StableDiffusionXLPipeline
 
         t0 = time.perf_counter()
-        token = (os.getenv("HF_TOKEN") or "").strip() or None
+        token = self._resolve_hf_token()
         if model_id.endswith("base-1.0"):
             pipe = StableDiffusionXLPipeline.from_pretrained(
                 model_id, torch_dtype=self._torch_dtype(profile), use_safetensors=True, token=token
@@ -239,7 +295,11 @@ class BilgemPlatform:
             yield fallback_msg
             return {"ttft_ms": round(ttft_ms, 2), "tokens_per_sec": 0.0, "duration_ms": round(ttft_ms, 2), "cancelled": False}
 
-        from transformers import TextIteratorStreamer
+        from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
+
+        class _CancelCriteria(StoppingCriteria):
+            def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kw: Any) -> bool:
+                return cancel_event.is_set()
 
         fallback_llm = (
             "unsloth/Qwen3-8B-bnb-4bit"
@@ -264,6 +324,7 @@ class BilgemPlatform:
                 if not enable_think:
                     prompt = f"{prompt}<think>\n\n</think>\n"
 
+            prefilled_think = enable_think and prompt.rstrip().endswith("<think>")
             dev = getattr(model, "device", "cuda")
             inputs = tok(
                 prompt,
@@ -274,8 +335,18 @@ class BilgemPlatform:
 
             streamer = TextIteratorStreamer(tok, skip_prompt=True, skip_special_tokens=True)
             gen_errors: List[Exception] = []
-            max_new = min(int(gen_cfg.get("max_new_tokens", 512)), int(self.models.profile.max_new_tokens_cap))
+            max_new = min(int(gen_cfg.get("max_new_tokens", 256)), int(self.models.profile.max_new_tokens_cap))
             pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
+
+            eos_ids: List[int] = []
+            if isinstance(tok.eos_token_id, list):
+                eos_ids.extend(int(i) for i in tok.eos_token_id if i is not None)
+            elif tok.eos_token_id is not None:
+                eos_ids.append(int(tok.eos_token_id))
+            for special_tok in ("<|im_end|>", "<|endoftext|>"):
+                tid = tok.convert_tokens_to_ids(special_tok)
+                if isinstance(tid, int) and tid >= 0 and tid not in eos_ids:
+                    eos_ids.append(tid)
 
             gen_kwargs: Dict[str, Any] = {
                 **inputs,
@@ -285,8 +356,10 @@ class BilgemPlatform:
                 "top_p": float(gen_cfg.get("top_p", 0.9)),
                 "repetition_penalty": 1.08,
                 "do_sample": True,
+                "use_cache": True,
+                "stopping_criteria": StoppingCriteriaList([_CancelCriteria()]),
                 "pad_token_id": pad_id,
-                "eos_token_id": tok.eos_token_id,
+                "eos_token_id": eos_ids if len(eos_ids) > 1 else (eos_ids[0] if eos_ids else tok.eos_token_id),
             }
 
             def _worker() -> None:
@@ -304,6 +377,7 @@ class BilgemPlatform:
             th = threading.Thread(target=_worker, daemon=True)
             th.start()
 
+            first_piece = True
             for piece in streamer:
                 if cancel_event.is_set():
                     break
@@ -311,7 +385,12 @@ class BilgemPlatform:
                     if ttft_ms is None:
                         ttft_ms = (time.perf_counter() - t_start) * 1000.0
                     token_count += max(1, len(piece.split()))
-                    yield piece
+                    if first_piece and prefilled_think and not piece.lstrip().startswith("<think>"):
+                        first_piece = False
+                        yield "<think>\n" + piece
+                    else:
+                        first_piece = False
+                        yield piece
 
             th.join(timeout=2.0)
             if gen_errors:
@@ -369,6 +448,7 @@ class BilgemPlatform:
                 "max_new_tokens": int(self.models.profile.vlm_max_new_tokens),
                 "repetition_penalty": 1.2,
                 "no_repeat_ngram_size": 4,
+                "use_cache": True,
             }
             with torch.inference_mode():
                 out = model.generate(**gen_kwargs)
@@ -606,11 +686,19 @@ class BilgemPlatform:
 
             all_sources = (rag_sources + web_sources)[:eff_top_k]
 
-            # 6) LLM Mesaj Hazırlığı & Gerçek Token Streaming
+            # 6) LLM Mesaj Hazırlığı & Gerçek Token Streaming (Fast-Path vs Medium/High Düşünme Süreci)
+            is_fast_path = (
+                manual_mode in ("Hızlı Sohbet", "Sohbet")
+                or decision.reasoning_level == "low"
+            )
+            enable_thinking = False if is_fast_path else bool(r_prof["enable_thinking"])
+            effective_max_tokens = 256 if is_fast_path else int(decision.max_new_tokens)
+
             sys_prompt = build_system_prompt(
                 intent=decision.intent,
                 mode_name=manual_mode,
                 model_label=self.models.profile.llm_model_id,
+                reasoning_level=decision.reasoning_level,
             )
             if all_sources:
                 ctx_block = "\n\n".join(
@@ -630,8 +718,8 @@ class BilgemPlatform:
             llm_messages.append({"role": "user", "content": user_content})
 
             gen_cfg = {
-                "enable_thinking": False if manual_mode in ("Hızlı Sohbet", "Sohbet") else r_prof["enable_thinking"],
-                "max_new_tokens": decision.max_new_tokens,
+                "enable_thinking": enable_thinking,
+                "max_new_tokens": effective_max_tokens,
                 "temperature": r_prof["temperature"],
                 "top_p": r_prof["top_p"],
             }
@@ -643,14 +731,32 @@ class BilgemPlatform:
                 while True:
                     piece = next(gen)
                     raw_acc += piece
-                    # Ham dahili <think> metnini kullanıcıya açmadan temiz akış yayınla
-                    safe_live = strip_internal_reasoning(raw_acc)
-                    if safe_live:
-                        yield {"text": safe_live, "image_path": None, "decision": dec_dict, "done": False, "metrics": {}}
+                    if enable_thinking:
+                        live_think, live_ans, think_open = extract_thinking_and_answer(raw_acc)
+                        if think_open and live_think:
+                            live_out = format_thinking_details(live_think, in_progress=True)
+                        elif live_think and live_ans:
+                            live_out = f"{format_thinking_details(live_think, in_progress=False)}\n\n{live_ans}"
+                        elif live_think:
+                            live_out = format_thinking_details(live_think, in_progress=False)
+                        else:
+                            live_out = live_ans
+                    else:
+                        live_out = strip_internal_reasoning(raw_acc)
+                    if live_out:
+                        yield {"text": live_out, "image_path": None, "decision": dec_dict, "done": False, "metrics": {}}
             except StopIteration as stop:
                 stream_metrics = stop.value or {}
 
-            clean_answer = strip_internal_reasoning(raw_acc).strip()
+            thinking_block = ""
+            if enable_thinking:
+                think_txt, clean_answer, _ = extract_thinking_and_answer(raw_acc)
+                clean_answer = clean_answer.strip()
+                if think_txt:
+                    thinking_block = format_thinking_details(think_txt, in_progress=False)
+            else:
+                clean_answer = strip_internal_reasoning(raw_acc).strip()
+
             if not clean_answer:
                 clean_answer = (
                     "*Üretim kullanıcı tarafından durduruldu.*"
@@ -675,20 +781,28 @@ class BilgemPlatform:
                 ground_pct = report.support_ratio_pct
                 ground_block = "\n\n" + self.ground_checker.format_report_block(report)
 
-            summary_block = build_analysis_summary(
-                decision,
-                rag_count=len(rag_sources),
-                web_count=len(web_sources),
-                code_ast_ok=code_ast_ok,
-                ground_pct=ground_pct,
-            )
             sources_block = (
                 "\n\n" + self._format_sources_markdown(all_sources, max_display=session.settings.max_sources_display)
                 if all_sources
                 else ""
             )
 
-            final_text = f"{summary_block}\n\n{clean_answer}{ast_note}{web_note}{ground_block}{sources_block}"
+            # Medium/High'da <think> varsa katlanabilir 🧠 Düşünme Süreci göster;
+            # araç/RAG/AST kullanıldıysa 🧠 Analiz Özeti ekle; Fast-Path sade sohbeti temiz bırak.
+            header_block = ""
+            if thinking_block:
+                header_block = thinking_block
+            elif all_sources or code_ast_ok is not None or not is_fast_path:
+                header_block = build_analysis_summary(
+                    decision,
+                    rag_count=len(rag_sources),
+                    web_count=len(web_sources),
+                    code_ast_ok=code_ast_ok,
+                    ground_pct=ground_pct,
+                )
+
+            prefix = f"{header_block}\n\n" if header_block else ""
+            final_text = f"{prefix}{clean_answer}{ast_note}{web_note}{ground_block}{sources_block}"
             session.history.append({"role": "user", "content": msg})
             session.history.append({"role": "assistant", "content": final_text})
 

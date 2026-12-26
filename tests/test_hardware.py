@@ -109,3 +109,19 @@ def test_17_cuda_oom_recovery_and_fallback():
     rt = mm.get_runtime_status()
     assert rt["oom_events"] == 1
     assert rt["loaded_models"]["llm"] == "unsloth/Qwen3-8B-bnb-4bit"
+
+    # Quantization CPU-offload ValueError yakalanıp temizlenerek fallback'e düşmeli
+    def _offload_loader(model_id: str, profile):
+        if "14B" in model_id:
+            raise ValueError("Some modules are dispatched on the CPU or the disk.")
+        return f"gpu_only_loaded:{model_id}"
+
+    mm.unload_model("llm")
+    art2 = mm.load_model(
+        slot="llm",
+        model_id="unsloth/Qwen3-14B-bnb-4bit",
+        loader_fn=_offload_loader,
+        fallback_model_id="unsloth/Qwen3-8B-bnb-4bit",
+    )
+    assert art2 == "gpu_only_loaded:unsloth/Qwen3-8B-bnb-4bit"
+    assert mm.get_runtime_status()["oom_events"] == 2

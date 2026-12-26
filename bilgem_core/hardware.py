@@ -121,11 +121,10 @@ class HardwareManager:
                 bf16_ok = bool(torch.cuda.is_bf16_supported())
             except Exception:
                 bf16_ok = False
-            # Ampere (SM >= 8.0: L4=8.9, A100=8.0, H100=9.0) üzerinde TF32 hızlandırmayı aç
-            if cc is not None and cc[0] >= 8:
-                torch.backends.cuda.matmul.allow_tf32 = True
-                torch.backends.cudnn.allow_tf32 = True
-                tf32_on = True
+            # CUDA TF32 matmul ve cuDNN hızlandırmalarını aç
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+            tf32_on = True
 
         return HardwareInfo(
             gpu_name=gpu_name,
@@ -332,8 +331,17 @@ class ModelManager:
         with self._lock:
             self._in_use.discard(slot)
 
+    @staticmethod
+    def _release_cuda_memory() -> None:
+        """Python GC + CUDA önbellek + IPC bellek bloklarını eksiksiz serbest bırakır."""
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            if hasattr(torch.cuda, "ipc_collect"):
+                torch.cuda.ipc_collect()
+
     def unload_model(self, slot: str) -> bool:
-        """Kullanımda olmayan belirli bir slotu güvenle bellekten kaldırır."""
+        """Kullanımda olmayan belirli bir slotu `del` + GC + CUDA IPC temizliğiyle bellekten kaldırır."""
         with self._lock:
             if slot not in self._loaded:
                 return False
@@ -343,19 +351,24 @@ class ModelManager:
             entry = self._loaded.pop(slot)
             est = float(entry.get("estimated_gb", 0.0))
             self._sim_used_vram_gb = round(max(0.0, self._sim_used_vram_gb - est), 2)
+            artifact = entry.pop("artifact", None)
+            if isinstance(artifact, (tuple, list)):
+                for item in artifact:
+                    del item
+            del artifact
             entry.clear()
+            del entry
             if self._active_slot == slot:
                 self._active_slot = None
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            self._release_cuda_memory()
             return True
 
     def clear_vram(self, keep: Optional[Tuple[str, ...]] = ("embedding",), force: bool = False) -> Dict[str, Any]:
         """
-        Aktif olmayan eklenti referanslarını temizler, `gc.collect()` ve `torch.cuda.empty_cache()` çağırır.
+        Aktif olmayan eklenti referanslarını `del` + `gc.collect()` + `torch.cuda.empty_cache()`
+        + `torch.cuda.ipc_collect()` ile temizler.
         - Aktif üretimdeki (`_in_use`) slotlara ASLA dokunmaz.
-        - `allow_concurrent_models=True` ve `force=False` iken yeterli boş VRAM varsa modelleri korur.
+        - `allow_concurrent_models=True` ve `force=False` iken yüksek VRAM profilinde modelleri korur.
         """
         keep_set = set(keep or ())
         unloaded: list[str] = []
@@ -376,9 +389,7 @@ class ModelManager:
                     continue
                 if self.unload_model(slot):
                     unloaded.append(slot)
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            self._release_cuda_memory()
             return {
                 "unloaded": unloaded,
                 "skipped_in_use": skipped_in_use,
@@ -393,11 +404,11 @@ class ModelManager:
         fallback_model_id: Optional[str] = None,
     ) -> Any:
         """
-        Model yükleme ön kontrolü + güvenli yükleme + CUDA OOM kurtarma/fallback:
+        Model yükleme ön kontrolü + L4/T4 öncesi kesin VRAM boşaltma + CUDA OOM / CPU-offload kurtarma:
           1) Model ID doğrula
-          2) VRAM kontrol et; yetersizse kullanımda olmayan diğer ağır slotları boşalt
+          2) L4/T4 gibi tek-ağır-eklenti profillerinde yeni ağır model öncesi diğer ağır eklentileri temizle
           3) Yükle ve gerçek yükleme süresini ölç
-          4) CUDA OOM oluşursa belleği temizleyip varsa daha küçük fallback modele düş
+          4) CUDA OOM veya CPU/disk offload hatası oluşursa belleği temizleyip fallback modele düş
         """
         self.validate_model_id(model_id)
         if fallback_model_id is not None:
@@ -413,7 +424,12 @@ class ModelManager:
             if existing is not None:
                 self.unload_model(slot)
 
-            # Boş VRAM kontrolü; yetersizse (embedding ve hedef slot hariç) diğerlerini boşalt
+            # L4 (22.5 GB) ve T4 (15 GB) üzerinde yeni ağır model (LLM/VLM/SDXL) yüklemeden önce
+            # mevcut diğer ağır eklentiyi mutlaka del + gc + empty_cache + ipc_collect ile temizle
+            if slot != "embedding" and not self.profile.allow_concurrent_models:
+                self.clear_vram(keep=("embedding", slot), force=True)
+
+            # Boş VRAM kontrolü; hâlâ yetersizse ek temizlik yap
             ok, reason = self.can_load_model(model_id)
             if not ok and (self.info.cuda_available or self._sim_total_vram_gb is not None):
                 logger.info("VRAM açılıyor (%s): %s", model_id, reason)
@@ -430,19 +446,26 @@ class ModelManager:
             t0 = time.perf_counter()
             try:
                 artifact = loader_fn(target_id, self.profile)
-            except RuntimeError as exc:
-                if "out of memory" in str(exc).lower() or "cuda oom" in str(exc).lower():
+            except (RuntimeError, ValueError) as exc:
+                low_err = str(exc).lower()
+                is_oom_or_offload = (
+                    "out of memory" in low_err
+                    or "cuda oom" in low_err
+                    or "dispatched on the cpu" in low_err
+                    or "cpu or the disk" in low_err
+                )
+                if is_oom_or_offload:
                     self._oom_events += 1
-                    self._last_error = f"CUDA OOM ({target_id}): {exc}"
+                    self._last_error = f"CUDA OOM/Offload ({target_id}): {exc}"
                     logger.error(self._last_error)
                     self.clear_vram(keep=("embedding",), force=True)
                     if fallback_model_id and fallback_model_id != target_id:
-                        logger.warning("CUDA OOM sonrası fallback model deneniyor: %s", fallback_model_id)
+                        logger.warning("VRAM kurtarma sonrası fallback model deneniyor: %s", fallback_model_id)
                         artifact = loader_fn(fallback_model_id, self.profile)
                         target_id = fallback_model_id
                     else:
                         raise RuntimeError(
-                            f"GPU belleği yetersiz (CUDA OOM: {target_id}). "
+                            f"GPU belleği yetersiz (CUDA OOM / CPU-offload: {target_id}). "
                             "Daha küçük bir model veya T4 uyumlu profil kullanın."
                         ) from exc
                 else:

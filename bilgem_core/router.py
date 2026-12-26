@@ -194,6 +194,7 @@ INTENT_PROTOTYPES: Dict[IntentLabel, List[str]] = {
 MANUAL_MODE_TO_INTENT: Dict[str, IntentLabel] = {
     "Hızlı Sohbet": "casual_conversation",
     "Sohbet": "casual_conversation",
+    "Araştırma & Analiz": "research_analysis",
     "Araştırma ve Analiz": "research_analysis",
     "Araştırma": "research_analysis",
     "Kodlama": "coding_debugging",
@@ -319,12 +320,12 @@ class BilgeIntentRouter:
             else:
                 reasoning_level = "low"
 
-        # Hızlı Sohbet modunda düşük gecikme ayarı
+        # Fast-Path: Hızlı Sohbet veya Low modunda düşük gecikme (enable_thinking=False, max_new_tokens=256)
         if overridden_by_mode in ("Hızlı Sohbet", "Sohbet"):
             reasoning_level = "low"
             max_tokens = 256
         else:
-            max_tokens = {"low": 512, "medium": 1024, "high": 2048}[reasoning_level]
+            max_tokens = {"low": 256, "medium": 1024, "high": 2048}[reasoning_level]
 
         selected_model = "qwen3"
         if intent == "image_understanding":

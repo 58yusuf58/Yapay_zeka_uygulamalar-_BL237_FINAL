@@ -9,8 +9,23 @@ from pathlib import Path
 from typing import Dict, List
 
 from bilgem_core.engine import BilgemPlatform
-from bilgem_core.modes import OPERATING_MODES, REASONING_PROFILES, strip_internal_reasoning, validate_python_code_blocks
-from bilgem_core.ui import CUSTOM_CSS, MODE_CHOICES, STARTER_CARDS, format_status_bar
+from bilgem_core.modes import (
+    OPERATING_MODES,
+    REASONING_PROFILES,
+    extract_thinking_and_answer,
+    format_thinking_details,
+    strip_internal_reasoning,
+    validate_python_code_blocks,
+)
+from bilgem_core.ui import (
+    CUSTOM_CSS,
+    MODE_CHOICES,
+    REASONING_CHOICES,
+    STARTER_CARDS,
+    build_dark_theme,
+    format_status_bar,
+    launch_gradio_app,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -58,17 +73,22 @@ def test_02_to_08_all_seven_modes_and_reasoning_levels(tmp_path: Path):
     platform = _make_platform(tmp_path, captured_cfgs=cfgs)
     sid = platform.sessions.create_session_id()
 
-    # Scenario 2: Hızlı Sohbet (enable_thinking=False, max_new_tokens=256)
+    # Scenario 2: Fast-Path — Hızlı Sohbet ve Low modu (enable_thinking=False, max_new_tokens=256)
     ev_chat = list(platform.stream_turn(sid, "Merhaba nasılsın?", manual_mode="Hızlı Sohbet", use_web=False))[-1]
     assert ev_chat["done"] is True
     assert cfgs[-1]["enable_thinking"] is False and cfgs[-1]["max_new_tokens"] == 256
-    assert "🧠 Analiz Özeti" in ev_chat["text"]
+    assert "<think>" not in ev_chat["text"]
 
-    # Scenario 4: Kodlama + AST sözdizimi doğrulaması + ham <think> gizleme
+    ev_low = list(platform.stream_turn(sid, "Kısaca yapay zekâ nedir?", manual_mode="Otomatik", reasoning_choice="Low", use_web=False))[-1]
+    assert ev_low["done"] is True
+    assert cfgs[-1]["enable_thinking"] is False and cfgs[-1]["max_new_tokens"] == 256
+
+    # Scenario 4: Kodlama (High=2048) + AST doğrulaması + katlanabilir <details><summary>🧠 Düşünme Süreci</summary>
     ev_code = list(platform.stream_turn(sid, "Python'da listedeki tekrarları silen kod yaz", manual_mode="Kodlama", use_web=False))[-1]
-    assert "<think>" not in ev_code["text"] and "gizli iç düşünce" not in ev_code["text"]
+    assert "<think>" not in ev_code["text"]
+    assert "<details>" in ev_code["text"] and "<summary>🧠 Düşünme Süreci</summary>" in ev_code["text"]
     assert "```python" in ev_code["text"]
-    assert "ast.parse" in ev_code["text"]
+    assert validate_python_code_blocks(ev_code["text"])["all_valid"] is True
 
     # Scenario 5: Belge İnceleme — belge yokken uydurma yapmamalı; belge varken kaynak + Ground Check vermeli
     ev_empty_doc = list(platform.stream_turn(sid, "Yıllık izin kaç gündür?", manual_mode="Belge İnceleme", use_web=False))[-1]
@@ -80,9 +100,10 @@ def test_02_to_08_all_seven_modes_and_reasoning_levels(tmp_path: Path):
     ev_doc = list(platform.stream_turn(sid, "Yıllık izin süresi kaç gündür?", manual_mode="Belge İnceleme", use_web=False))[-1]
     assert "BİLGE-GROUND CHECK" in ev_doc["text"]
     assert "izin.pdf" in ev_doc["text"] and "s.3" in ev_doc["text"]
+    assert "<summary>🧠 Düşünme Süreci</summary>" in ev_doc["text"]
 
-    # Scenario 3: Araştırma ve Analiz
-    ev_res = list(platform.stream_turn(sid, "Yıllık izin kuralını analiz et", manual_mode="Araştırma ve Analiz", reasoning_choice="High", use_web=False))[-1]
+    # Scenario 3: Araştırma & Analiz (High=2048)
+    ev_res = list(platform.stream_turn(sid, "Yıllık izin kuralını analiz et", manual_mode="Araştırma & Analiz", reasoning_choice="High", use_web=False))[-1]
     assert ev_res["decision"]["reasoning_level"] == "high"
     assert ev_res["decision"]["max_new_tokens"] == 2048
 
@@ -96,8 +117,8 @@ def test_02_to_08_all_seven_modes_and_reasoning_levels(tmp_path: Path):
     ev_vi = list(platform.stream_turn(sid, "Bu görselde ne var?", manual_mode="Görsel İnceleme", image_path=str(sample_img), use_web=False))[-1]
     assert "Görsel incelendi" in ev_vi["text"]
 
-    # Scenario 8: Low / Medium / High profil farkı
-    assert REASONING_PROFILES["low"]["enable_thinking"] is False and REASONING_PROFILES["low"]["max_new_tokens"] == 512
+    # Scenario 8: Low (256) / Medium (1024) / High (2048) profil farkı
+    assert REASONING_PROFILES["low"]["enable_thinking"] is False and REASONING_PROFILES["low"]["max_new_tokens"] == 256
     assert REASONING_PROFILES["medium"]["enable_thinking"] is True and REASONING_PROFILES["medium"]["max_new_tokens"] == 1024
     assert REASONING_PROFILES["high"]["enable_thinking"] is True and REASONING_PROFILES["high"]["max_new_tokens"] == 2048
 
@@ -122,31 +143,66 @@ def test_20_real_token_streaming_cancellation_and_code_safe_think_stripping(tmp_
     rest = list(stream_gen)
     assert rest[-1]["done"] is True and rest[-1]["metrics"].get("cancelled") is True
 
-    # Kod bloğu içindeki `<think>` korunmalı, dışındaki ham düşünce temizlenmeli
+    # Kod bloğu içindeki `<think>` korunmalı, dışındaki düşünce ayrıştırılabilmeli
     mixed = "<think>dahili düşünce</think>\n```python\nx = '<think>kod_ici'\n```"
     clean = strip_internal_reasoning(mixed)
     assert "dahili düşünce" not in clean and "<think>kod_ici" in clean
     assert validate_python_code_blocks(clean)["all_valid"] is True
 
+    think_part, ans_part, is_open = extract_thinking_and_answer(mixed)
+    assert "dahili düşünce" in think_part and "<think>kod_ici" in ans_part and is_open is False
+    details_html = format_thinking_details(think_part)
+    assert "<details>" in details_html and "<summary>🧠 Düşünme Süreci</summary>" in details_html
+
 
 def test_ui_palette_controls_and_notebook_json_ast_validation(tmp_path: Path):
-    """Gradio CSS paleti, 7 mod, 4 başlangıç kartı, durum şeridi ve bilgem_v1.ipynb JSON/AST/clean-outputs doğrulaması."""
+    """Modern koyu antrasit CSS paleti, 7 mod, 4 düşünme seviyesi, 4 başlangıç kartı, HF login + bilgem_v1.ipynb doğrulaması."""
     assert len(OPERATING_MODES) == 7 and len(MODE_CHOICES) == 7
+    assert MODE_CHOICES == [
+        "Otomatik",
+        "Hızlı Sohbet",
+        "Araştırma & Analiz",
+        "Kodlama",
+        "Belge İnceleme",
+        "Görsel Üretme",
+        "Görsel İnceleme",
+    ]
+    assert REASONING_CHOICES == ["Otomatik", "Low", "Medium", "High"]
     assert len(STARTER_CARDS) == 4
-    for color in ("#0f1117", "#161922", "#1d2230", "#262b38", "#6366f1", "#4f8cff", "#f3f4f6", "#9ca3af"):
-        assert color in CUSTOM_CSS
+    assert callable(build_dark_theme) and callable(launch_gradio_app)
+
+    for token in ("#0b0e14", "#131722", "#23293a", "#6366f1", "#4f8cff", "Inter", "border-radius: 14px"):
+        assert token in CUSTOM_CSS
 
     platform = _make_platform(tmp_path)
     bar = format_status_bar(platform, "Kodlama", "Hazır")
     assert "Kodlama" in bar and "Hazır" in bar
 
-    # bilgem_v1.ipynb JSON + AST + clean outputs + metadata kontrolü
+    # engine.py içinde device_map="auto" kullanılmadığını, {"": 0} + use_cache=True + sdpa olduğunu doğrula
+    engine_src = (PROJECT_ROOT / "bilgem_core" / "engine.py").read_text(encoding="utf-8")
+    assert '"device_map": "auto"' not in engine_src and 'device_map="auto"' not in engine_src
+    assert '{"": 0}' in engine_src
+    assert '"use_cache": True' in engine_src
+    assert '"sdpa"' in engine_src
+    assert 'bnb_4bit_quant_type="nf4"' in engine_src
+    assert "bnb_4bit_use_double_quant=True" in engine_src
+
+    # bilgem_v1.ipynb JSON + AST + clean outputs + metadata + HF login cell sırası kontrolü
     nb_path = PROJECT_ROOT / "bilgem_v1.ipynb"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb.get("nbformat") == 4
     assert "kernelspec" in nb.get("metadata", {})
     code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
     assert len(code_cells) >= 6
+
+    # Kurulum hücresinden hemen sonra HF Giriş Hücresi gelmeli
+    cell_ids = [c.get("id") for c in code_cells]
+    assert "bl237_pip" in cell_ids and "bl237_auth" in cell_ids
+    assert cell_ids.index("bl237_auth") == cell_ids.index("bl237_pip") + 1
+    auth_src = "".join(code_cells[cell_ids.index("bl237_auth")]["source"])
+    assert "userdata.get(\"HF_TOKEN\")" in auth_src
+    assert "login(token=" in auth_src and "login()" in auth_src and "whoami(" in auth_src
+
     for idx, c in enumerate(code_cells):
         assert c.get("outputs") == [] and c.get("execution_count") is None
         src = "".join(c["source"])
