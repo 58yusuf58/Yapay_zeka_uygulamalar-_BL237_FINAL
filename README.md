@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white)
 ![Cloudflare Tunnel](https://img.shields.io/badge/Canl%C4%B1%20T%C3%BCnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
-![Testler](https://img.shields.io/badge/Testler-22%2F22%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
+![Testler](https://img.shields.io/badge/Testler-23%2F23%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
 
 # BİLGEM AI v4.0 Pro — %100 BİLGE Profesyonel Yapay Zekâ Asistanı
 
@@ -11,10 +11,11 @@
 
 ### v4.0 Pro ile Gelen Yenilikler ve Öne Çıkan Özellikler
 - **Özgür Sohbet & Sıfır RAG Kilidi:** *"Yeterli veritabanı yok / bilgi havuzunda bulunamadı"* kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; `unsloth/Qwen3-8B-bnb-4bit` (`enable_thinking=False` + `<think>` güvenlik filtresi) gündelik sohbette ve genel kültür sorularında (*"LoL oyununu biliyor musun?"*, *"satranç açılışları neler?"*, *"naber?"*) hızlı, doğal ve samimi Türkçe yanıt verir; kesin bilmediği konularda uydurmadan dürüstçe belirtir.
-- **Akıllı Web Sentezi & `>= 0.35` Kesin Kalite Filtresi:** *"Web'de ara"* açıkken `ddgs` (`region="tr-tr"`) + Türkçe Wikipedia giriş paragrafları temiz anahtar kelimelerle taranır ve `Bilge-embedding-1B` ile skorlanır; benzerliği **`0.35` (%35) altındaki hiçbir çöp sonuç** ne LLM'e verilir ne de kaynak olarak gösterilir.
+- **Gerçek Web Sayfası Okuma & `>= 0.35` Sıfır Halüsinasyon Kalkanı:** *"Web'de ara"* açıkken araştırma, rehber, hikâye, yetenek veya *"nasıl yapılır"* soruları doğrudan `web` rotasına gider; `ddgs` (`region="tr-tr"`) + Türkçe Wikipedia sonuçlarından ilk 2 sayfanın gerçek HTML içeriği `httpx` + `BeautifulSoup` (4 sn timeout) ile temizlenip ~2000 karakterlik metin `Bilge-embedding-1B` ile seçilir (`< 0.35` çöp sonuçlar elenir) ve modele yalnızca bu gerçek metne dayanma talimatı verilir.
 - **Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory):** Her oturumda son 6–8 mesaj bağlam olarak korunur; *"az önce yazdığın kodu güncelle"* veya *"bunu biraz daha kısa anlat"* gibi takip komutları önceki mesajları hatırlayarak işlenir.
 - **4 Tek Tıkla Asistan Modu (Persona Selector):** `💬 Genel`, `📄 Analist`, `💻 Kodlama` ve `⚡ Özetleyici` modları kendi optimize edilmiş `system_prompt` ve `temperature` değerleriyle çalışır.
 - **Çoklu Sohbet Geçmişi (Multi-Chat · `LocalStorage`):** Sol panelde `+ Yeni Sohbet` butonu ve kayıtlı sohbetler arasında geçiş/silme desteği.
+- **Dinamik 5 Temalı Ayarlar Paneli (⚙️) & Editöryal Arayüz:** `Bakır Grafit` (varsayılan), `Orman Adaçayı`, `Gece İndigo`, `Bordo Antrasit` ve `Kağıt (Açık Tema)` olmak üzere 5 hazır palet, özel vurgu renk seçicisi (`<input type="color">` + 6 hızlı nokta), yazı boyutu, mesaj aralığı, noktalı grid dokusu, `Plus Jakarta Sans` + `JetBrains Mono` tipografi ve parlamasız (`no-flash`) `LocalStorage` kalıcılığı.
 - **Profesyonel UX Dokunuşları:** Hoş geldin ekranında 4 hızlı başlangıç kartı, her AI yanıtı altında **Kopyala** (*"Kopyalandı ✓"*), **Yeniden Üret (Regenerate)** ve **Sohbeti İndir (`.md`)** butonları, varsayılan kapalı açılır-kapanır **Kaynak Çekmecesi (Accordion)**, klavye kısayolları (`Enter`, `Shift+Enter`, `Esc` ile durdurma) ve akıllı scroll kilidi.
 - **BİLGE-1B (CUDA FP16) + Qwen3-8B (4-bit) & Ultra Hızlı Kurulum:** Hazır 4-bit sıkıştırılmış `unsloth/Qwen3-8B-bnb-4bit` (~5.5 GB) ve `hf_transfer` ile T4 GPU'da ~6.5 GB boş VRAM kalır; `BILGEM-AI/Bilge-embedding-1B` tam hızda **CUDA (FP16)** üzerinde çalışır, `PyMuPDF (fitz)` ile PDF/DOCX/TXT/MD/CSV tarama milisaniyeler sürer.
 
@@ -54,17 +55,17 @@ flowchart LR
 │   ├── config.py                  # .env yapılandırması (v4.0 Pro, EMBEDDING=cuda, HF_TRANSFER=1, WEB_MIN=0.35)
 │   ├── schemas.py                 # Pydantic v2 istek/yanıt (mode, session_id, history, ms ölçümleri)
 │   ├── document_store.py          # PyMuPDF (fitz) + DOCX/TXT/MD/CSV hızlı okuma & parçalama
-│   ├── tools.py                   # Güvenli AST matematik, TR tarih/saat, ddgs (tr-tr) + TR Wikipedia giriş API
+│   ├── tools.py                   # AST matematik, TR tarih/saat, ddgs + TR Wikipedia + BeautifulSoup HTML sayfa okuma
 │   ├── bilge_engine.py            # Pre-loaded Bilge-1B (CUDA FP16) + unsloth/Qwen3-8B-bnb-4bit, <think> filtresi & SSE
 │   └── main.py                    # Asenkron FastAPI (/api/chat, /api/chat/stream, /api/modes, /api/documents)
 ├── frontend/
-│   ├── index.html                 # v4.0 Pro UI: Multi-Chat sidebar, Hoş Geldin kartları, 4 Mod, '+' belge butonu
-│   ├── styles.css                 # Dark Glassmorphism, 100dvh scroll kilidi, Accordion, Aksiyon çubuğu
-│   └── app.js                     # LocalStorage Multi-Chat, SSE, Kopyala/Regenerate/.md İndir, Esc, Smart Scroll
+│   ├── index.html                 # v4.0 Pro UI: 5 Temalı Ayarlar (⚙️) çekmecesi, Multi-Chat, 4 Mod, '+' belge butonu
+│   ├── styles.css                 # Dinamik CSS değişkenleri (:root & [data-theme]), editöryal akış, 100dvh scroll
+│   └── app.js                     # LocalStorage Tema/Multi-Chat, SSE, Kopyala/Regenerate/.md İndir, Esc, Smart Scroll
 ├── notebooks/
 │   └── bilgem_colab_server.ipynb  # Colab T4 Pre-Load + /tmp/uvicorn.log + Token gerektirmeyen Cloudflare Tunnel
 ├── tests/
-│   ├── test_suite.py              # 22 senaryolu pytest otomatik test paketi
+│   ├── test_suite.py              # 23 senaryolu pytest otomatik test paketi
 │   └── run_and_report.py          # Otomatik docs/test_raporu.md rapor üreticisi
 ├── docs/
 │   ├── PROJE_RAPORU.md            # v4.0 Pro final proje raporu
@@ -111,7 +112,7 @@ Tarayıcıdan **`http://localhost:8000`** adresini açarak v4.0 Pro arayüzünü
 
 ## 3. Test ve Değerlendirme
 
-Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **22 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
+Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **23 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
 
 ```bash
 pytest -v tests/test_suite.py
@@ -134,6 +135,7 @@ python tests/run_and_report.py
 | Web Zaman Aşımı Dayanıklılığı (Graceful Fallback) & Router Kesin Ayrımı | `T20` | **BAŞARILI** |
 | Stop Token Listesi, `StoppingCriteria`, Akıllı Token Limitleri & Meta-Yorum Koruması | `T21` | **BAŞARILI** |
 | Kesin Web Kalite Filtresi (`>= 0.35` Benzerlik Eşiği ile Çöp Sonuç Eleme) | `T22` | **BAŞARILI** |
+| Gerçek Web Sayfası Okuma (BeautifulSoup), Router & 5 Temalı Ayarlar Paneli UI | `T23` | **BAŞARILI** |
 
 - Otomatik üretilen detaylı test raporu: **[docs/test_raporu.md](docs/test_raporu.md)**
 - Final proje raporu: **[docs/PROJE_RAPORU.md](docs/PROJE_RAPORU.md)**
@@ -150,17 +152,17 @@ python tests/run_and_report.py
 
 ### Uygulama Ekran Görüntüleri
 
-#### 1. Gündelik Türkçe Sohbet ve Canlı Arayüz (`chat` Rotası)
-![Gündelik Türkçe Sohbet ve Canlı Arayüz](docs/screenshots/01_sohbet_ve_arayuz.png)
+#### 1. Bakır Grafit (Varsayılan) Editöryal Sohbet Arayüzü (`chat` Rotası)
+![Bakır Grafit Editöryal Sohbet ve Canlı Arayüz](docs/screenshots/01_sohbet_ve_arayuz.png)
 
-#### 2. `+` Butonu ile Hızlı PDF Okuma ve BİLGE-1B Kaynaklı RAG (`rag` Rotası)
-![Hızlı PDF Okuma ve BİLGE-1B Kaynaklı RAG](docs/screenshots/02_pdf_okuma_rag.png)
+#### 2. Orman Adaçayı Teması, Analist Modu ve Açılır-Kapanır Kaynak Çekmecesi (`rag` Rotası)
+![Orman Adaçayı Teması ve BİLGE-1B Kaynak Çekmecesi](docs/screenshots/02_pdf_okuma_rag.png)
 
-#### 3. Temel Kodlama, Highlight.js Sözdizimi Renklendirme ve Kopyalama (`code` Rotası)
-![Temel Kodlama ve Highlight.js Kod Bloğu](docs/screenshots/03_kod_yazma.png)
+#### 3. Kağıt (Açık Tema), Kodlama Modu ve Yüksek Kontrastlı Kod Bloğu (`code` Rotası)
+![Kağıt Açık Tema ve Highlight.js Kod Bloğu](docs/screenshots/03_kod_yazma.png)
 
-#### 4. Belge Havuzu, Arama Ayarları ve Durum Çubukları
-![Belge Havuzu ve Arama Ayarları](docs/screenshots/04_belge_havuzu_ve_ayarlar.png)
+#### 4. Dinamik 5 Temalı Ayarlar Paneli (⚙️), Özel Vurgu Rengi ve Hoş Geldin Ekranı
+![5 Temalı Ayarlar Paneli ve Hoş Geldin Ekranı](docs/screenshots/04_belge_havuzu_ve_ayarlar.png)
 
 ---
 

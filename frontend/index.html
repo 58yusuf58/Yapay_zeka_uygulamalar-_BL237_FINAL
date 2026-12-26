@@ -1,30 +1,53 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-theme="copper-graphite" data-font-size="md" data-density="relaxed" data-grid="on">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BİLGEM AI v4.0 Pro (%100 BİLGE) — Profesyonel Yapay Zekâ Asistanı</title>
+  <title>BİLGEM AI v4.0 Pro — Profesyonel Yapay Zekâ Asistanı</title>
+
+  <!-- Açılışta renk parlamasını (FOUC) önleyen anlık tema yükleyici -->
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem("bilgem_ai_v4_appearance");
+        if (!raw) return;
+        var cfg = JSON.parse(raw);
+        var root = document.documentElement;
+        if (cfg.theme) root.setAttribute("data-theme", cfg.theme);
+        if (cfg.fontSize) root.setAttribute("data-font-size", cfg.fontSize);
+        if (cfg.density) root.setAttribute("data-density", cfg.density);
+        if (typeof cfg.grid === "boolean") root.setAttribute("data-grid", cfg.grid ? "on" : "off");
+        if (cfg.customAccent && /^#[0-9a-fA-F]{6}$/.test(cfg.customAccent)) {
+          var hex = cfg.customAccent;
+          var r = parseInt(hex.slice(1, 3), 16);
+          var g = parseInt(hex.slice(3, 5), 16);
+          var b = parseInt(hex.slice(5, 7), 16);
+          var hr = Math.min(255, r + 18), hg = Math.min(255, g + 18), hb = Math.min(255, b + 18);
+          root.style.setProperty("--accent", hex);
+          root.style.setProperty("--accent-hover", "rgb(" + hr + "," + hg + "," + hb + ")");
+          root.style.setProperty("--accent-soft", "rgba(" + r + "," + g + "," + b + ",0.16)");
+          root.style.setProperty("--ai-line", hex);
+        }
+      } catch (_) {}
+    })();
+  </script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <!-- Highlight.js sözdizimi renklendirme (çevrimdışında dahili fallback devreye girer) -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/tokyo-night-dark.min.css" />
-  <link rel="stylesheet" href="/static/styles.css?v=4.0.0" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=4.0.1" />
 </head>
 <body>
-  <!-- Arka plan yumuşak ışık katmanları -->
-  <div class="bg-orb orb-1" aria-hidden="true"></div>
-  <div class="bg-orb orb-2" aria-hidden="true"></div>
-  <div class="bg-orb orb-3" aria-hidden="true"></div>
-
   <div class="app-shell">
-    <!-- SOL PANEL: Çoklu Sohbet Geçmişi, Bilgi Havuzu ve Ayarlar -->
-    <aside class="sidebar glass-panel" id="sidebar">
+    <!-- SOL PANEL: Çoklu Sohbet Geçmişi, Bilgi Havuzu ve Arama Ayarları -->
+    <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
+          <!-- Minimalist geometrik BİLGE monogramı -->
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z" stroke="currentColor" stroke-width="1.8"/>
-            <circle cx="12" cy="12" r="3.2" fill="currentColor"/>
+            <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <path d="M9 7.5H13.2C14.7 7.5 15.8 8.3 15.8 9.6C15.8 10.6 15.1 11.4 14.1 11.7C15.3 12 16.2 12.9 16.2 14.2C16.2 15.7 15 16.5 13.3 16.5H9V7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <line x1="9" y1="11.9" x2="14" y2="11.9" stroke="currentColor" stroke-width="1.5"/>
           </svg>
         </div>
         <div>
@@ -36,7 +59,7 @@
       <!-- 1. ÇOKLU SOHBET GEÇMİŞİ (LocalStorage) -->
       <section class="panel-section chat-history-section">
         <button type="button" class="btn-new-chat" id="newChatBtn">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
             <line x1="12" y1="5" x2="12" y2="19"/>
             <line x1="5" y1="12" x2="19" y2="12"/>
           </svg>
@@ -119,14 +142,14 @@
     <!-- ANA ÇALIŞMA ALANI -->
     <main class="workspace">
       <!-- ÜST CANLI DURUM ÇUBUĞU -->
-      <header class="status-bar glass-panel">
+      <header class="status-bar">
         <div class="status-left">
           <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Menüyü aç/kapat">☰</button>
           <div class="health-chip" id="healthChip">
             <span class="pulse-dot" id="healthDot"></span>
             <span id="healthText">Bağlanıyor...</span>
           </div>
-          <span class="version-chip" title="Uygulama Sürümü">v4.0 Pro (%100 BİLGE)</span>
+          <span class="version-chip" title="Uygulama Sürümü">v4.0 Pro</span>
           <span class="engine-chip" id="engineChip" title="Aktif yapay zekâ motoru">Bilge-1B (CUDA) + Qwen3-8B (4-bit)</span>
         </div>
 
@@ -153,6 +176,10 @@
             <span>⚡</span>
             <span id="latencyVal">— ms</span>
           </div>
+          <button type="button" class="settings-trigger-btn" id="settingsBtn" title="Görünüm ve Tema Ayarları" aria-label="Ayarlar">
+            <span class="settings-gear" aria-hidden="true">⚙️</span>
+            <span>Ayarlar</span>
+          </button>
         </div>
       </header>
 
@@ -160,18 +187,18 @@
       <div class="chat-stage">
         <section class="chat-scroll" id="chatScroll">
           <!-- Hoş Geldin Ekranı (Boş/Yeni Sohbet) -->
-          <div class="welcome-card glass-panel" id="welcomeCard">
+          <div class="welcome-card" id="welcomeCard">
             <div class="welcome-logo" aria-hidden="true">
               <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-                <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z" stroke="currentColor" stroke-width="1.6"/>
-                <path d="M12 6.5L16.5 9.1V14.9L12 17.5L7.5 14.9V9.1L12 6.5Z" stroke="currentColor" stroke-width="1.2" opacity="0.65"/>
-                <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
+                <polygon points="12,1.8 21.2,7 21.2,17 12,22.2 2.8,17 2.8,7" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                <path d="M9 7.5H13.2C14.7 7.5 15.8 8.3 15.8 9.6C15.8 10.6 15.1 11.4 14.1 11.7C15.3 12 16.2 12.9 16.2 14.2C16.2 15.7 15 16.5 13.3 16.5H9V7.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                <line x1="9" y1="11.9" x2="14" y2="11.9" stroke="currentColor" stroke-width="1.4"/>
               </svg>
             </div>
             <div class="welcome-badge">BİLGEM AI v4.0 Pro · Bilge-1B (CUDA) + Qwen3-8B (4-bit)</div>
             <h2>Merhaba, ben BİLGEM AI</h2>
             <p>
-              Çok turlu sohbet hafızası, tek tıkla 4 uzman mod, akıllı web sentezi ve
+              Çok turlu sohbet hafızası, tek tıkla 4 uzman mod, gerçek web sayfası okuma ve
               <strong>PyMuPDF + Bilge-1B</strong> ile milisaniyeler içinde belge analizi.
               Başlamak için bir kart seçin veya aşağıdan yazın.
             </p>
@@ -230,7 +257,7 @@
         <!-- Seçilen Belgenin Adı + Okuma/İndeksleme Süresi (ms) Kapatılabilir Çipi -->
         <div class="attachment-strip hidden" id="attachmentStrip" role="status" aria-live="polite"></div>
 
-        <form class="composer glass-panel" id="chatForm">
+        <form class="composer" id="chatForm">
           <!-- Modern Yuvarlak '+' Belge Ekleme Butonu (Yalnızca PDF/DOCX/TXT/MD/CSV) -->
           <input
             type="file"
@@ -245,7 +272,7 @@
             title="Belge ekle (PDF, DOCX, TXT, MD, CSV)"
             aria-label="Belge ekle"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
               <line x1="12" y1="5" x2="12" y2="19"/>
               <line x1="5" y1="12" x2="19" y2="12"/>
             </svg>
@@ -263,7 +290,7 @@
             <button type="button" class="btn-stop hidden" id="stopBtn" title="Üretimi durdur (Esc)">Durdur</button>
             <button type="submit" class="btn-send" id="sendBtn" aria-label="Gönder">
               <span>Gönder</span>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <line x1="22" y1="2" x2="11" y2="13"/>
                 <polygon points="22 2 15 22 11 13 2 9 22 2"/>
               </svg>
@@ -278,9 +305,140 @@
     </main>
   </div>
 
+  <!-- SAĞDAN AÇILAN AYARLAR ÇEKMECESİ (⚙️ TEMA, RENK PALETİ & GÖRÜNÜM) -->
+  <div class="settings-backdrop hidden" id="settingsBackdrop" aria-hidden="true"></div>
+  <aside class="settings-drawer hidden" id="settingsDrawer" role="dialog" aria-modal="true" aria-label="Görünüm ve Tema Ayarları">
+    <div class="drawer-header">
+      <div class="drawer-title-group">
+        <span class="drawer-icon" aria-hidden="true">⚙️</span>
+        <div>
+          <h3>Görünüm &amp; Tema</h3>
+          <p>Sohbet renk paletini ve okuma deneyimini anında özelleştirin</p>
+        </div>
+      </div>
+      <button type="button" class="drawer-close-btn" id="settingsCloseBtn" aria-label="Ayarları kapat">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- 1. HAZIR SOHBET TEMALARI (5 PALET) -->
+      <section class="drawer-section">
+        <div class="drawer-section-label">Tema &amp; Renk Paleti</div>
+        <div class="theme-grid" id="themeGrid">
+          <button type="button" class="theme-option active" data-theme-id="copper-graphite">
+            <span class="theme-swatches" aria-hidden="true">
+              <span class="sw-dot" style="background:#111214"></span>
+              <span class="sw-dot" style="background:#D98245"></span>
+              <span class="sw-dot" style="background:#2FA89B"></span>
+            </span>
+            <span class="theme-meta">
+              <span class="theme-name">Bakır Grafit</span>
+              <span class="theme-desc">Varsayılan · Sıcak koyu</span>
+            </span>
+          </button>
+
+          <button type="button" class="theme-option" data-theme-id="forest-sage">
+            <span class="theme-swatches" aria-hidden="true">
+              <span class="sw-dot" style="background:#101412"></span>
+              <span class="sw-dot" style="background:#6FAF84"></span>
+              <span class="sw-dot" style="background:#C8B07A"></span>
+            </span>
+            <span class="theme-meta">
+              <span class="theme-name">Orman Adaçayı</span>
+              <span class="theme-desc">Doğal derin yeşil</span>
+            </span>
+          </button>
+
+          <button type="button" class="theme-option" data-theme-id="night-indigo">
+            <span class="theme-swatches" aria-hidden="true">
+              <span class="sw-dot" style="background:#11131A"></span>
+              <span class="sw-dot" style="background:#7C8CFF"></span>
+              <span class="sw-dot" style="background:#4CC9B0"></span>
+            </span>
+            <span class="theme-meta">
+              <span class="theme-name">Gece İndigo</span>
+              <span class="theme-desc">Yumuşak indigo &amp; nane</span>
+            </span>
+          </button>
+
+          <button type="button" class="theme-option" data-theme-id="bordeaux-anthracite">
+            <span class="theme-swatches" aria-hidden="true">
+              <span class="sw-dot" style="background:#141112"></span>
+              <span class="sw-dot" style="background:#C96A7A"></span>
+              <span class="sw-dot" style="background:#D4A373"></span>
+            </span>
+            <span class="theme-meta">
+              <span class="theme-name">Bordo Antrasit</span>
+              <span class="theme-desc">Mat bordo &amp; bronz</span>
+            </span>
+          </button>
+
+          <button type="button" class="theme-option" data-theme-id="paper-light">
+            <span class="theme-swatches" aria-hidden="true">
+              <span class="sw-dot" style="background:#F6F4EF; border-color: rgba(31,32,36,0.28)"></span>
+              <span class="sw-dot" style="background:#C46D34"></span>
+              <span class="sw-dot" style="background:#1F2024"></span>
+            </span>
+            <span class="theme-meta">
+              <span class="theme-name">Kağıt (Açık Tema)</span>
+              <span class="theme-desc">Editöryal kırık beyaz</span>
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. ÖZEL SOHBET VURGU RENGİ -->
+      <section class="drawer-section">
+        <div class="drawer-section-label">Özel Sohbet Vurgu Rengi</div>
+        <div class="custom-accent-row">
+          <label class="color-picker-wrap" for="customAccentInput">
+            <input type="color" id="customAccentInput" value="#D98245" aria-label="Özel vurgu rengi seç" />
+            <span id="customAccentHex">#D98245</span>
+          </label>
+          <button type="button" class="btn-reset-theme" id="resetThemeBtn">Varsayılana Sıfırla</button>
+        </div>
+        <div class="quick-accent-dots" id="quickAccentDots" aria-label="Hızlı vurgu renkleri">
+          <button type="button" class="accent-dot" data-color="#D98245" style="background:#D98245" title="Bakır"></button>
+          <button type="button" class="accent-dot" data-color="#6FAF84" style="background:#6FAF84" title="Adaçayı"></button>
+          <button type="button" class="accent-dot" data-color="#7C8CFF" style="background:#7C8CFF" title="İndigo"></button>
+          <button type="button" class="accent-dot" data-color="#C96A7A" style="background:#C96A7A" title="Bordo"></button>
+          <button type="button" class="accent-dot" data-color="#2FA89B" style="background:#2FA89B" title="Turkuaz"></button>
+          <button type="button" class="accent-dot" data-color="#D4A373" style="background:#D4A373" title="Bronz"></button>
+        </div>
+      </section>
+
+      <!-- 3. EK SOHBET GÖRÜNÜM AYARLARI -->
+      <section class="drawer-section">
+        <div class="drawer-section-label">Okuma &amp; Görünüm</div>
+
+        <div class="appearance-group">
+          <span class="appearance-title">Yazı Boyutu</span>
+          <div class="segmented-control" id="fontSizeControl" role="radiogroup" aria-label="Yazı Boyutu">
+            <button type="button" class="seg-btn" data-size="sm">Küçük</button>
+            <button type="button" class="seg-btn active" data-size="md">Normal</button>
+            <button type="button" class="seg-btn" data-size="lg">Büyük</button>
+          </div>
+        </div>
+
+        <div class="appearance-group">
+          <span class="appearance-title">Mesaj Aralığı</span>
+          <div class="segmented-control" id="densityControl" role="radiogroup" aria-label="Mesaj Aralığı">
+            <button type="button" class="seg-btn active" data-density="relaxed">Rahat</button>
+            <button type="button" class="seg-btn" data-density="compact">Kompakt</button>
+          </div>
+        </div>
+
+        <label class="toggle-row drawer-toggle">
+          <span>Arka Plan Noktalı Doku (Grid)</span>
+          <input type="checkbox" id="bgGridToggle" checked />
+          <span class="toggle-switch"></span>
+        </label>
+      </section>
+    </div>
+  </aside>
+
   <!-- HTML/CSS/JS CANLI KOD ÖNİZLEME PENCERESİ -->
   <div class="preview-modal hidden" id="previewModal" role="dialog" aria-modal="true" aria-label="Canlı Kod Önizleme">
-    <div class="preview-dialog glass-panel">
+    <div class="preview-dialog">
       <div class="preview-header">
         <div class="preview-title-wrap">
           <span class="preview-dot"></span>
@@ -298,6 +456,6 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
-  <script src="/static/app.js?v=4.0.0"></script>
+  <script src="/static/app.js?v=4.0.1"></script>
 </body>
 </html>

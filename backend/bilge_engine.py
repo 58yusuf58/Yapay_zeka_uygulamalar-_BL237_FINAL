@@ -35,6 +35,12 @@ from backend.tools import (
     web_search_candidates,
 )
 
+# Web rotasında sıfır halüsinasyon kuralı (gerçek web metnine kesin bağlılık)
+WEB_ZERO_HALLUCINATION_PROMPT = (
+    "Sadece aşağıda verilen gerçek web metnindeki bilgileri kullan. "
+    "Metinde geçmeyen hiçbir yetenek, tuş veya detay uydurma; bilgi eksikse açıkça belirt."
+)
+
 # Meta-yorum, rol notu, uydurma engelleyici sistem kuralları
 ANTI_META_RULE_TR = (
     "Sadece doğrudan kullanıcıya hitap eden tek bir yanıt ver. "
@@ -230,13 +236,24 @@ _RAG_HINT_PATTERNS = (
     "kaynaklara göre", "bilgi havuzu",
 )
 
-# Temel web/Wikipedia araması gerektiren oyun, kişi, yer, güncel haber ve araştırma ipuçları
+# Açıkça web araştırması / rehber / yetenek / nasıl yapılır gerektiren doğrudan web sinyalleri
+_EXPLICIT_WEB_RESEARCH_PATTERNS = (
+    "araştırma", "araştır", "web'de ara", "internette ara",
+    "yetenekleri", "skilleri", "kombo", "hikayesi", "hikâyesi",
+    "nasıl yapılır", "nasıl atılır", "nasıl oynanır", "rehberi",
+)
+
+# Gerçek web sayfası taraması gerektiren araştırma, rehber, oyun/karakter ve bilgi sorusu ipuçları
 _WEB_HINT_PATTERNS = (
-    "lol", "league of legends", "valorant", "cs2", "minecraft", "gta", "oyununu", "oyunu",
-    "güncel", "haber", "son dakika", "nerededir", "nerede", "kimdir", "ne zaman",
+    "araştırma", "araştır", "nedir", "kimdir", "hikayesi", "hikâyesi",
+    "yetenekleri", "yetenek", "skilleri", "kombo", "nasıl yapılır", "nasıl atılır",
+    "nasıl oynanır", "rehber", "rehberi", "build", "rün", "şampiyon", "karakter",
+    "lol", "league of legends", "valorant", "cs2", "minecraft", "gta", "elden ring",
+    "yasuo", "zed", "ahri", "jinx", "lee sin", "oyununu", "oyunu", "oyun",
+    "güncel", "haber", "son dakika", "nerededir", "nerede", "ne zaman",
     "biliyor musun", "biliyor musunuz", "hakkında bilgi", "tarihçe", "başkenti",
-    "nüfusu", "kaç yaşında", "fiyatı", "puan durumu", "şampiyon", "arkeolojik",
-    "nedir", "2025", "2026", "araştır",
+    "nüfusu", "kaç yaşında", "fiyatı", "puan durumu", "arkeolojik",
+    "özellikleri", "biyografi", "2025", "2026",
 )
 
 
@@ -841,8 +858,10 @@ class BilgeEngine:
 
         for pat in _CASUAL_CHAT_PATTERNS:
             if cleaned == pat or re.search(rf"(^|\s){re.escape(pat)}(\s|$)", cleaned):
-                if not any(h in cleaned for h in _RAG_HINT_PATTERNS) and not any(
-                    c in cleaned for c in _CODE_PATTERNS
+                if (
+                    not any(h in cleaned for h in _RAG_HINT_PATTERNS)
+                    and not any(c in cleaned for c in _CODE_PATTERNS)
+                    and not self._needs_web_search(message)
                 ):
                     return True
         return False
@@ -938,6 +957,10 @@ class BilgeEngine:
 
         if any(k in low for k in _RAG_HINT_PATTERNS):
             return "rag", 0.93
+
+        # Açık web araştırması / yetenek / hikâye / nasıl yapılır soruları doğrudan 'web' rotasına gider
+        if any(p in low for p in _EXPLICIT_WEB_RESEARCH_PATTERNS):
+            return "web", 0.94
 
         # Kesin RAG eşiği: GPU'da >= 0.45 (settings.auto_rag_threshold), yerelde >= 0.30
         auto_rag_threshold = (
@@ -1466,9 +1489,9 @@ class BilgeEngine:
             )
         elif intent == "web" and context_text:
             user_text = (
-                f"Aşağıdaki güncel web/Wikipedia özetlerinden yardımcı kaynak olarak yararlan; "
-                f"kendi genel bilginle harmanlayarak kullanıcıya doğal, akıcı ve sohbet havasında Türkçe bir yanıt ver "
-                f"(asla ham link listesi yazma):\n\n{context_text}\n\nKullanıcı sorusu: {message}"
+                f"{WEB_ZERO_HALLUCINATION_PROMPT}\n\n"
+                f"Gerçek web metni (en alakalı kaynaklardan derlenmiştir):\n"
+                f"{context_text}\n\nKullanıcı sorusu: {message}"
             )
         else:
             # 'chat' ve 'code' rotalarında hiçbir veritabanı/RAG kısıtı uygulanmaz
@@ -1718,10 +1741,24 @@ class BilgeEngine:
             },
         )
 
-        context_text = "\n".join(
-            f"[{i}] ({s.source} | skor={s.score:.2f}): {s.text}"
-            for i, s in enumerate(sources, start=1)
-        )
+        # Web rotasında gerçek sayfa metinlerini ~2200 karakter bütçesiyle bağlam olarak derle
+        if intent == "web" and sources:
+            ctx_parts: List[str] = []
+            budget = 2200
+            used = 0
+            for i, s in enumerate(sources, start=1):
+                if used >= budget:
+                    break
+                take = max(250, budget - used)
+                chunk_txt = s.text[:take].strip()
+                ctx_parts.append(f"[{i}] ({s.source} | skor={s.score:.2f}):\n{chunk_txt}")
+                used += len(chunk_txt)
+            context_text = "\n\n".join(ctx_parts)
+        else:
+            context_text = "\n".join(
+                f"[{i}] ({s.source} | skor={s.score:.2f}): {s.text}"
+                for i, s in enumerate(sources, start=1)
+            )
 
         collected_tokens: List[str] = []
         used_gpu_stream = False

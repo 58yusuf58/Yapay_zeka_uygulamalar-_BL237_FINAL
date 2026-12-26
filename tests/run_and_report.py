@@ -1,7 +1,7 @@
 """
 BİLGEM AI v4.0 Pro (%100 BİLGE) — Otomatik Test Çalıştırıcı ve `docs/test_raporu.md` Üreticisi.
 
-22 farklı senaryoyu gerçek FastAPI uygulaması üzerinde çalıştırır;
+23 farklı senaryoyu gerçek FastAPI uygulaması üzerinde çalıştırır;
 girdi, beklenen çıktı, gerçek çıktı, gecikme süresi (ms) ve karşılaşılan
 durumları otomatik olarak `docs/test_raporu.md` dosyasına kaydeder.
 """
@@ -36,13 +36,14 @@ from backend.bilge_engine import (  # noqa: E402
     StreamStopFilter,
     VALID_MODES,
     VALID_ROUTES,
+    WEB_ZERO_HALLUCINATION_PROMPT,
     collect_stop_token_ids,
     resolve_generation_params,
     sanitize_generated_output,
     strip_thinking_blocks,
 )
-from backend.main import app  # noqa: E402
-from backend.tools import get_tr_date_str, get_tr_time_str, safe_math  # noqa: E402
+from backend.main import app, bilge_engine  # noqa: E402
+from backend.tools import extract_clean_html_text, get_tr_date_str, get_tr_time_str, safe_math  # noqa: E402
 
 
 def _make_pdf_bytes(pages: List[str]) -> bytes:
@@ -775,6 +776,51 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             "Sadece çöp web sonuçları vs. 1 alakalı + 1 alakasız web sonucu ('LoL oyununu biliyor musun?')",
             "0.35 altı tüm çöp sonuçlar elenmeli (sources=[]); karma senaryoda yalnızca >= 0.35 kaynak kalmalı",
             f"junk_kept={len(rj['sources'])} (rota={rj['intent']}) | mix_kept={len(rm['sources'])} (skor={rm['sources'][0]['score'] if rm['sources'] else 0})",
+            ms,
+            ok,
+        )
+
+        # T23 — Gerçek HTML Sayfa Okuma (BeautifulSoup), Web Router & 5 Temalı Ayarlar Paneli
+        t0 = time.perf_counter()
+        sample_html = (
+            "<html><head><script>bad()</script><style>x{}</style></head><body>"
+            "<nav>Menü Giriş</nav><article id='mw-content-text'>"
+            "<p>Q (Çelik Fırtına): İleri doğru kılıç darbesi savurur; iki yükten sonra kasırga gönderir.</p>"
+            "<p>W (Rüzgâr Duvarı): Gelen tüm rakip atışlarını engelleyen bir duvar oluşturur.</p>"
+            "</article><footer>Alt Bilgi</footer></body></html>"
+        )
+        scraped = extract_clean_html_text(sample_html, max_chars=2000)
+        web_qs = [
+            "Yasuo yetenekleri nelerdir?",
+            "Göbeklitepe hikayesi nedir?",
+            "Satrançta rok nasıl yapılır?",
+            "Basketbolda turnike nasıl atılır?",
+            "Yapay zeka tarihi araştırma",
+        ]
+        router_ok = all(bilge_engine.detect_intent(q, None, [], "genel")[0] == "web" for q in web_qs)
+        ui_html = client.get("/").text
+        ui_css = client.get("/static/styles.css").text
+        themes_ok = all(
+            f'[data-theme="{tid}"]' in ui_css
+            for tid in ("copper-graphite", "forest-sage", "night-indigo", "bordeaux-anthracite", "paper-light")
+        )
+        no_cliche_blue = ("#0f172a" not in ui_css.lower()) and ("#38bdf8" not in ui_css.lower())
+        ms = (time.perf_counter() - t0) * 1000
+        ok = (
+            "Çelik Fırtına" in scraped
+            and "bad()" not in scraped
+            and router_ok
+            and "Sadece aşağıda verilen gerçek web metnindeki bilgileri kullan." in WEB_ZERO_HALLUCINATION_PROMPT
+            and 'id="settingsDrawer"' in ui_html
+            and themes_ok
+            and no_cliche_blue
+        )
+        record(
+            "T23",
+            "Gerçek Web Sayfası Okuma (BeautifulSoup), Router & 5 Temalı Ayarlar UI",
+            "HTML temizleme + 5 araştırma/yetenek sorusu + 5 temalı CSS değişken & Ayarlar çekmecesi kontrolü",
+            "Temiz HTML metni, 5/5 web rotası, sıfır halüsinasyon talimatı, 5 tema & klişe mavisiz CSS",
+            f"scraped_len={len(scraped)} | router_5of5={router_ok} | themes_5of5={themes_ok} | no_cliche_blue={no_cliche_blue}",
             ms,
             ok,
         )

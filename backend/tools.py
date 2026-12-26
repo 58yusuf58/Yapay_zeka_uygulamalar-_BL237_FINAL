@@ -202,10 +202,140 @@ def _is_quality_snippet(title: str, body: str) -> bool:
     return True
 
 
-def _ddgs_search_sync(query: str, max_results: int = 3) -> List[Dict[str, str]]:
+# Yüksek kaliteli bilgi/rehber/wiki alan adları (öncelikli tam içerik çekimi)
+_PRIORITY_WEB_DOMAINS = (
+    "wikipedia.org",
+    "fandom.com",
+    "wiki.leagueoflegends.com",
+    "leagueoflegends.com",
+    "liquipedia.net",
+    "u.gg",
+    "op.gg",
+    "mobafire.com",
+    "ign.com",
+    "tr.wikipedia.org",
+    "bilimteknik.tubitak.gov.tr",
+    "evrimagaci.org",
+)
+
+# Temizlenecek gürültülü HTML etiketleri ve sınıf/kimlik parçaları
+_STRIP_HTML_TAGS = (
+    "script", "style", "nav", "header", "footer", "aside", "form",
+    "noscript", "svg", "iframe", "button", "input", "select", "figure",
+)
+_NOISE_CLASS_KEYWORDS = (
+    "nav", "menu", "sidebar", "footer", "header", "cookie", "banner",
+    "advert", "promo", "popup", "modal", "toc", "breadcrumb", "share", "comment",
+)
+
+
+def extract_clean_html_text(html: str, max_chars: int = 2200) -> str:
+    """
+    HTML sayfasındaki script/nav/menu/footer/reklam etiketlerini BeautifulSoup ile
+    temizler ve ana içerikten (~2000 karakterlik) gerçek okunabilir metni döndürür.
+    """
+    if not html or not html.strip():
+        return ""
+    try:
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(html, "html.parser")
+        for tag in soup.find_all(_STRIP_HTML_TAGS):
+            tag.decompose()
+
+        for el in list(soup.find_all(True)):
+            if not getattr(el, "attrs", None):
+                continue
+            cls_str = " ".join(el.get("class") or []).lower()
+            id_str = str(el.get("id") or "").lower()
+            combined = f"{cls_str} {id_str}"
+            if any(bad in combined for bad in _NOISE_CLASS_KEYWORDS):
+                # Ana içerik kapsayıcısını yanlışlıkla silme
+                if el.name not in ("main", "article", "body") and "mw-content" not in combined:
+                    el.decompose()
+
+        root = (
+            soup.find(id="mw-content-text")
+            or soup.find("article")
+            or soup.find("main")
+            or soup.find(attrs={"role": "main"})
+            or soup.body
+            or soup
+        )
+
+        blocks: List[str] = []
+        seen: set[str] = set()
+        for node in root.find_all(["h1", "h2", "h3", "p", "li"]):
+            txt = re.sub(r"\s+", " ", node.get_text(" ", strip=True)).strip()
+            txt = re.sub(r"\[\d+\]", "", txt).strip()
+            if len(txt) < 28 or txt in seen:
+                continue
+            b_low = txt.lower()
+            if any(bad in b_low for bad in _JUNK_SNIPPET_PATTERNS):
+                continue
+            seen.add(txt)
+            blocks.append(txt)
+            if sum(len(b) for b in blocks) >= max_chars + 400:
+                break
+
+        joined = "\n".join(blocks).strip()
+        if not joined:
+            joined = re.sub(r"\s+", " ", root.get_text(" ", strip=True)).strip()
+        return joined[:max_chars].strip()
+    except Exception:
+        # BeautifulSoup yoksa veya HTML bozuksa basit etiket temizleme yedeği
+        plain = re.sub(r"<(script|style|nav|header|footer)[\s\S]*?</\1>", " ", html, flags=re.IGNORECASE)
+        plain = re.sub(r"<[^>]+>", " ", plain)
+        plain = re.sub(r"\s+", " ", plain).strip()
+        return plain[:max_chars].strip()
+
+
+async def fetch_webpage_text(url: str, timeout: float = 4.0, max_chars: int = 2200) -> str:
+    """
+    Verilen URL'nin HTML içeriğini 4 saniye zaman aşımıyla indirir,
+    gereksiz menü/script etiketlerinden arındırıp gerçek sayfa metnini döndürür.
+    """
+    if not url or not url.startswith(("http://", "https://")):
+        return ""
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 "
+                    "BilgemAI/4.0"
+                ),
+                "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+            },
+        ) as client:
+            resp = await client.get(url)
+            if resp.status_code != 200:
+                return ""
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if "html" not in ctype and "text" not in ctype:
+                return ""
+            return extract_clean_html_text(resp.text[:250_000], max_chars=max_chars)
+    except Exception:
+        return ""
+
+
+def _url_priority_score(url: str) -> int:
+    """Wiki, Fandom, Wikipedia ve rehber sayfalarına öncelik puanı verir."""
+    u = (url or "").lower()
+    for idx, dom in enumerate(_PRIORITY_WEB_DOMAINS):
+        if dom in u:
+            return 100 - idx
+    if "wiki" in u or "rehber" in u or "guide" in u:
+        return 50
+    return 10
+
+
+def _ddgs_search_sync(query: str, max_results: int = 4) -> List[Dict[str, str]]:
     """
     DuckDuckGo aramasını (`ddgs` öncelikli, yoksa `duckduckgo_search` yedeği)
-    `region="tr-tr"` ile thread içinde çalıştırıp temiz Türkçe/ilgili özetler döndürür.
+    `region="tr-tr"` ile thread içinde çalıştırıp başlık, URL ve özet döndürür.
     """
     results: List[Dict[str, str]] = []
     try:
@@ -219,28 +349,30 @@ def _ddgs_search_sync(query: str, max_results: int = 3) -> List[Dict[str, str]]:
                 query,
                 region="tr-tr",
                 safesearch="moderate",
-                max_results=max_results + 3,
+                max_results=max_results + 4,
             )
             for item in raw_items or []:
                 body = re.sub(r"\s+", " ", (item.get("body") or "")).strip()
                 title = re.sub(r"\s+", " ", (item.get("title") or "Web")).strip()
+                href = (item.get("href") or item.get("url") or "").strip()
                 if _is_quality_snippet(title, body):
-                    results.append({"source": f"Web: {title}", "text": body[:450]})
-                    if len(results) >= max_results:
+                    results.append({"source": f"Web: {title}", "text": body[:600], "url": href})
+                    if len(results) >= max_results + 2:
                         break
     except Exception:
         pass
-    return results
+    results.sort(key=lambda r: _url_priority_score(r.get("url", "")), reverse=True)
+    return results[:max_results]
 
 
 async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str, str]]:
     """
-    Türkçe Wikipedia API üzerinden temiz giriş paragraflarını (`exintro` + `explaintext`)
-    çeker; parça eksikse arama snippet yedeğine düşer.
+    Türkçe Wikipedia API üzerinden tam giriş metinlerini (`exintro` + `explaintext`, ~2000 krk)
+    ve sayfa bağlantılarını çeker.
     """
     results: List[Dict[str, str]] = []
     try:
-        async with httpx.AsyncClient(timeout=4.5) as client:
+        async with httpx.AsyncClient(timeout=4.0) as client:
             resp = await client.get(
                 "https://tr.wikipedia.org/w/api.php",
                 params={
@@ -248,10 +380,11 @@ async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str,
                     "generator": "search",
                     "gsrsearch": query,
                     "gsrlimit": max_results,
-                    "prop": "extracts",
+                    "prop": "extracts|info",
+                    "inprop": "url",
                     "exintro": 1,
                     "explaintext": 1,
-                    "exchars": 440,
+                    "exchars": 2000,
                     "format": "json",
                     "utf8": 1,
                 },
@@ -263,8 +396,9 @@ async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str,
                 for page in ordered:
                     title = (page.get("title") or "Wikipedia").strip()
                     extract = re.sub(r"\s+", " ", (page.get("extract") or "")).strip()
+                    url = (page.get("fullurl") or "").strip()
                     if _is_quality_snippet(title, extract) and "anlam ayrımı" not in extract.lower():
-                        results.append({"source": f"Wikipedia: {title}", "text": extract[:450]})
+                        results.append({"source": f"Wikipedia: {title}", "text": extract[:2000], "url": url})
                         if len(results) >= max_results:
                             break
     except Exception:
@@ -275,23 +409,36 @@ async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str,
 async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[str, str]]:
     """
     Temizlenmiş anahtar kelimelerle DuckDuckGo (`ddgs`, `region="tr-tr"`) ve
-    Türkçe Wikipedia API aramalarını paralel çalıştırarak temiz adaylar toplar.
-    Zaman aşımı veya ağ hatasında sistemi çökertmeden boş liste döner.
+    Türkçe Wikipedia API aramalarını paralel çalıştırır; en alakalı ilk 2 web
+    sayfasının (özellikle Wiki/Fandom/rehber sayfaları) gerçek HTML içeriğini
+    4 saniye zaman aşımıyla çekip temiz ~2000 karakterlik gerçek metne dönüştürür.
     """
     if not query or not query.strip():
         return []
 
     search_q = build_web_search_query(query)
     ddg_task = asyncio.wait_for(
-        asyncio.to_thread(_ddgs_search_sync, search_q, max_results),
+        asyncio.to_thread(_ddgs_search_sync, search_q, max(3, max_results)),
         timeout=4.5,
     )
     wiki_task = _wiki_search_async(search_q, max_results=max_results)
 
     ddg_res, wiki_res = await asyncio.gather(ddg_task, wiki_task, return_exceptions=True)
+    ddg_list = ddg_res if isinstance(ddg_res, list) else []
+    wiki_list = wiki_res if isinstance(wiki_res, list) else []
+
+    # En alakalı ilk 2 web sayfasının tam içeriğini paralel çek (4 sn timeout)
+    scrape_targets = [c for c in ddg_list if c.get("url")][:2]
+    if scrape_targets:
+        scraped_texts = await asyncio.gather(
+            *(fetch_webpage_text(c["url"], timeout=4.0, max_chars=2100) for c in scrape_targets),
+            return_exceptions=True,
+        )
+        for cand, full_txt in zip(scrape_targets, scraped_texts):
+            if isinstance(full_txt, str) and len(full_txt) > len(cand["text"]) and _is_quality_snippet(cand["source"], full_txt):
+                cand["text"] = full_txt[:2000]
+
     candidates: List[Dict[str, str]] = []
-    if isinstance(wiki_res, list):
-        candidates.extend(wiki_res)
-    if isinstance(ddg_res, list):
-        candidates.extend(ddg_res)
+    for item in wiki_list + ddg_list:
+        candidates.append({"source": item["source"], "text": item["text"][:2000]})
     return candidates

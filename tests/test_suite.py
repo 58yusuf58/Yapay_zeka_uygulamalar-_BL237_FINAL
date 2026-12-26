@@ -1,5 +1,5 @@
 """
-BİLGEM AI v4.0 Pro (%100 BİLGE) — 22 Senaryolu Otomatik Test Paketi.
+BİLGEM AI v4.0 Pro (%100 BİLGE) — 23 Senaryolu Otomatik Test Paketi.
 
 Çalıştırma:
     pytest -v tests/test_suite.py
@@ -32,13 +32,14 @@ from backend.bilge_engine import (  # noqa: E402
     StreamStopFilter,
     VALID_MODES,
     VALID_ROUTES,
+    WEB_ZERO_HALLUCINATION_PROMPT,
     collect_stop_token_ids,
     resolve_generation_params,
     sanitize_generated_output,
     strip_thinking_blocks,
 )
-from backend.main import app  # noqa: E402
-from backend.tools import safe_math  # noqa: E402
+from backend.main import app, bilge_engine  # noqa: E402
+from backend.tools import extract_clean_html_text, safe_math  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -772,5 +773,59 @@ def test_22_strict_web_similarity_filter_drops_junk_under_035(client: TestClient
     assert d_mix["sources"][0]["score"] >= 0.35
     assert "League of Legends" in d_mix["sources"][0]["source"]
     assert all("lastiği" not in s["text"].lower() for s in d_mix["sources"])
+
+
+def test_23_webpage_scraping_web_router_and_dynamic_theme_settings_ui(client: TestClient):
+    """T23: Gerçek HTML sayfa temizleme (BeautifulSoup), araştırma sorularında web rotası, sıfır halüsinasyon ve 5 temalı Ayarlar paneli."""
+    # 1) HTML sayfa temizleme: script, style, nav, footer temizlenip gerçek <article> içeriği çıkarılmalı
+    sample_html = """
+    <html>
+      <head><style>.menu { color: red; }</style><script>console.log('reklam');</script></head>
+      <body>
+        <nav class="navbar">Ana Sayfa | Giriş Yap | Kayıt Ol</nav>
+        <article id="mw-content-text">
+          <h1>Yasuo Yetenekleri</h1>
+          <p>Pasif (Avare Yolu): Yasuo hareket ettikçe akış biriktirir ve kritik vuruş ihtimali artar.</p>
+          <p>Q (Çelik Fırtına): İleri doğru kılıç darbesi savurur; iki yükten sonra kasırga gönderir.</p>
+          <p>W (Rüzgâr Duvarı): Gelen tüm rakip atışlarını engelleyen hareketli bir duvar oluşturur.</p>
+        </article>
+        <footer>Tüm hakları saklıdır 2026</footer>
+      </body>
+    </html>
+    """
+    cleaned = extract_clean_html_text(sample_html, max_chars=2000)
+    assert "Çelik Fırtına" in cleaned and "Rüzgâr Duvarı" in cleaned
+    assert "console.log" not in cleaned and "Giriş Yap" not in cleaned and "Tüm hakları" not in cleaned
+
+    # 2) Router kontrolü: araştırma, yetenek, hikâye, nasıl yapılır/atılır soruları 'web' rotasına düşmeli
+    for q in (
+        "Yasuo yetenekleri nelerdir?",
+        "Göbeklitepe hikayesi nedir?",
+        "Satrançta rok nasıl yapılır?",
+        "Basketbolda turnike nasıl atılır?",
+        "Yapay zeka tarihi araştırma",
+    ):
+        intent, _ = bilge_engine.detect_intent(q, attached_doc_source=None, history=[], mode="genel")
+        assert intent == "web", f"{q!r} -> beklenen 'web', gelen {intent!r}"
+
+    # 3) Web rotası sıfır halüsinasyon kuralı
+    assert "Sadece aşağıda verilen gerçek web metnindeki bilgileri kullan." in WEB_ZERO_HALLUCINATION_PROMPT
+    assert "hiçbir yetenek, tuş veya detay uydurma" in WEB_ZERO_HALLUCINATION_PROMPT
+
+    # 4) Dinamik 5 Temalı Ayarlar (⚙️) Paneli ve klişe mavisiz CSS değişken mimarisi
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+    assert 'id="settingsBtn"' in html and 'id="settingsDrawer"' in html
+    assert 'type="color"' in html and 'id="resetThemeBtn"' in html
+    assert 'id="fontSizeControl"' in html and 'id="densityControl"' in html and 'id="bgGridToggle"' in html
+    assert "Plus+Jakarta+Sans" in html and "Plus Jakarta Sans" in css and "bilgem_ai_v4_appearance" in html
+    for theme_id in ("copper-graphite", "forest-sage", "night-indigo", "bordeaux-anthracite", "paper-light"):
+        assert f'data-theme-id="{theme_id}"' in html
+        assert f'[data-theme="{theme_id}"]' in css
+    assert "#0f172a" not in css.lower() and "#38bdf8" not in css.lower()
+    assert "--bg-main" in css and "--ai-line" in css and "--user-bubble" in css
+    assert "STORAGE_APPEARANCE_KEY" in js and "applyAppearance" in js
+
 
 

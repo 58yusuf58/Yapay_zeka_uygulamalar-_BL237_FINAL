@@ -42,12 +42,12 @@ flowchart LR
 | `backend/config.py` | `.env` tabanlı merkezi yapılandırma (`v4.0 Pro`, `BILGE_EMBEDDING_DEVICE=cuda`, `HF_HUB_ENABLE_HF_TRANSFER=1`, `WEB_MIN_SCORE=0.35`) |
 | `backend/schemas.py` | Pydantic v2 istek/yanıt (`mode`, `session_id`, `history`, `history_used` ve `ms` ölçümleri) |
 | `backend/document_store.py` | `PyMuPDF` (`fitz`) öncelikli hızlı PDF/DOCX/TXT/MD/CSV okuma ve parçalama |
-| `backend/tools.py` | Güvenli AST matematik değerlendirici, TR tarih/saat, `ddgs` (`region="tr-tr"`) + TR Wikipedia giriş API |
-| `backend/bilge_engine.py` | Pre-loaded `Bilge-1B` (CUDA FP16) + `unsloth/Qwen3-8B-bnb-4bit`, `enable_thinking=False`, `<think>` filtresi & SSE |
+| `backend/tools.py` | Güvenli AST matematik değerlendirici, TR tarih/saat, `ddgs` + TR Wikipedia + `BeautifulSoup` gerçek HTML sayfa okuyucu |
+| `backend/bilge_engine.py` | Pre-loaded `Bilge-1B` (CUDA FP16) + `unsloth/Qwen3-8B-bnb-4bit`, `enable_thinking=False`, `<think>` filtresi, sıfır halüsinasyon web kalkanı & SSE |
 | `backend/main.py` | Asenkron FastAPI REST + SSE uç noktaları (`/api/chat`, `/api/chat/stream`, `/api/modes`, `/api/documents`) |
-| `frontend/index.html`, `styles.css`, `app.js` | Dark Glassmorphism UI: Multi-Chat (`LocalStorage`), 4 Hızlı Kart, 4 Mod, Mesaj Aksiyonları, Kaynak Accordion, Akıllı Scroll Kilidi |
-| `notebooks/bilgem_colab_server.ipynb` | Colab T4 GPU pre-load + `/tmp/uvicorn.log` canlı log + token gerektirmeyen Cloudflare Quick Tunnel |
-| `tests/test_suite.py` & `tests/run_and_report.py` | 22 senaryolu otomatik test paketi ve `docs/test_raporu.md` üreticisi |
+| `frontend/index.html`, `styles.css`, `app.js` | Dinamik 5 Temalı (`Bakır Grafit`, `Orman Adaçayı`, `Gece İndigo`, `Bordo Antrasit`, `Kağıt`) Ayarlar (⚙️) Çekmecesi, Özel Vurgu Rengi, Multi-Chat, 4 Mod, Editöryal Akış |
+| `notebooks/bilgem_colab_server.ipynb` | Colab T4 GPU pre-load + `hf_transfer` + `/tmp/uvicorn.log` canlı log + token gerektirmeyen Cloudflare Quick Tunnel |
+| `tests/test_suite.py` & `tests/run_and_report.py` | 23 senaryolu otomatik test paketi ve `docs/test_raporu.md` üreticisi |
 | `docs/` | Final proje raporu, 20/20 otomatik test raporu ve canlı sunum rehberi |
 
 ---
@@ -63,11 +63,12 @@ flowchart LR
    - **Hızlı & Temiz Çıktı (`enable_thinking=False`):** `apply_chat_template(..., enable_thinking=False)` ile uzun `<think>...</think>` blokları devre dışı bırakılır; ek güvenlik ağı olarak `StreamStopFilter` ve `strip_thinking_blocks()` olası `<think>` etiketlerini anında temizler.
    - **Çok Turlu Kayan Pencere Hafızası:** Oturum başına son 8 mesaj (`user`/`assistant`) bağlam olarak sohbet şablonuna aktarılır.
    - **4 Tek Tıkla Asistan Modu & Kararlı Üretim:** `Genel` ($T=0.5$, `max_new_tokens=512`), `Analist` ($T=0.25$, `768`), `Kodlama` ($T=0.20$, `768`) ve `Özetleyici` ($T=0.30$, `512`) modları; `repetition_penalty=1.08`, `top_p=0.9`, çoklu `eos_token_id` listesi (`<|im_end|>`, `<|endoftext|>`, `</s>`) ve `StopOnPatternsCriteria` + halüsinasyon kalkanıyla çalışır.
-3. **Akıllı Web Taraması & `>= 0.35` Kesin Çöp Filtresi:**
-   - Temizlenmiş anahtar kelimelerle `ddgs` (`region="tr-tr"`) ve Türkçe Wikipedia giriş paragrafı API'si paralel çağrılır; gelen her aday `Bilge-embedding-1B` ile skorlanır ve **`0.35` altındaki tüm ilgisiz sonuçlar** hem LLM bağlamından hem arayüzden tamamen elenir.
-   - Ağ kesintisi, zaman aşımı veya güvenilir kaynak bulunamadığında sistem uydurma yapmadan dürüstçe kendi bilgisiyle yanıt verir.
-4. **Profesyonel Web Arayüzü (UX):**
-   - Sol panelde `LocalStorage` destekli **Çoklu Sohbet Geçmişi (`+ Yeni Sohbet`, geçiş, silme)**, boş sohbette **4 Hızlı Başlangıç Kartı**, yazma kutusu üstünde **4 Tek Tıkla Mod**, her yanıt altında **Kopyala / Yeniden Üret / Sohbeti İndir (`.md`)** çubuğu, varsayılan kapalı **Kaynak Accordion**, `Enter` / `Shift+Enter` / `Esc` kısayolları ve kullanıcı yukarı kaydırdığında zorla aşağı çekmeyen **Akıllı Scroll Kilidi** yer alır.
+3. **Gerçek Web Sayfası Okuma (HTML Scraping) & `>= 0.35` Sıfır Halüsinasyon Kalkanı:**
+   - Araştırma, hikâye, yetenek, rehber veya *"nasıl yapılır / nasıl atılır"* soruları doğrudan `web` rotasına yönlendirilir; `ddgs` (`region="tr-tr"`) + Türkçe Wikipedia API sonuçlarından en alakalı ilk 2 sayfanın gerçek HTML içeriği `httpx` + `BeautifulSoup` (4 sn timeout) ile temizlenip ~2000 karakterlik metin çıkarılır.
+   - `Bilge-embedding-1B` benzerlik skoru **`0.35` altındaki tüm çöp sonuçlar** elenir; modele yalnızca verilen gerçek web metnindeki bilgileri kullanması ve geçmeyen detayları uydurmaması talimatı verilir.
+4. **Dinamik 5 Temalı Ayarlar Paneli (⚙️) & Editöryal Web Arayüzü:**
+   - Tüm arayüz renkleri CSS değişkenlerine (`:root` & `[data-theme]`) bağlıdır; `Bakır Grafit`, `Orman Adaçayı`, `Gece İndigo`, `Bordo Antrasit` ve `Kağıt (Açık Tema)` hazır paletleri, özel vurgu renk seçici (`<input type="color">` + 6 hızlı nokta), yazı boyutu, mesaj aralığı ve noktalı grid dokusu `LocalStorage` ile kalıcı olarak saklanır.
+   - Sol panelde Çoklu Sohbet Geçmişi (`+ Yeni Sohbet`), boş sohbette 4 Hızlı Başlangıç Kartı, 4 Tek Tıkla Mod, her yanıt altında Kopyala / Yeniden Üret / `.md` İndir çubuğu, varsayılan kapalı Kaynak Accordion ve Akıllı Scroll Kilidi yer alır.
 
 ---
 
@@ -99,7 +100,7 @@ Aşağıdaki ekran görüntüleri canlı çalışan **BİLGEM AI (%100 BİLGE)**
 
 ## 6. Test ve Değerlendirme
 
-Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **22 farklı senaryoda** uçtan uca test edilmiştir. Tüm girdi, beklenen çıktı, gerçek çıktı ve ms ölçümleri [`docs/test_raporu.md`](test_raporu.md) dosyasında kayıtlıdır.
+Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **23 farklı senaryoda** uçtan uca test edilmiştir. Tüm girdi, beklenen çıktı, gerçek çıktı ve ms ölçümleri [`docs/test_raporu.md`](test_raporu.md) dosyasında kayıtlıdır.
 
 | Test Grubu | Senaryo ID'leri | Sonuç |
 | :--- | :--- | :---: |
@@ -117,6 +118,7 @@ Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **22 fa
 | **Web Zaman Aşımı Dayanıklılığı (Graceful Fallback) & Router Kesin Ayrımı** | `T20` | **BAŞARILI** |
 | **Stop Token Listesi, `StoppingCriteria`, Token Limitleri & Meta-Yorum Koruması** | `T21` | **BAŞARILI** |
 | **Kesin Web Kalite Filtresi (`>= 0.35` Benzerlik Eşiği ile Çöp Sonuç Eleme)** | `T22` | **BAŞARILI** |
+| **Gerçek Web Sayfası Okuma (BeautifulSoup), Router & 5 Temalı Ayarlar Paneli UI** | `T23` | **BAŞARILI** |
 
 ---
 

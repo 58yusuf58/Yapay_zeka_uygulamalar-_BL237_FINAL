@@ -13,6 +13,23 @@
 
 const STORAGE_CHATS_KEY = "bilgem_ai_v4_chats";
 const STORAGE_ACTIVE_KEY = "bilgem_ai_v4_active_chat";
+const STORAGE_APPEARANCE_KEY = "bilgem_ai_v4_appearance";
+
+const THEME_DEFAULT_ACCENTS = {
+  "copper-graphite": "#D98245",
+  "forest-sage": "#6FAF84",
+  "night-indigo": "#7C8CFF",
+  "bordeaux-anthracite": "#C96A7A",
+  "paper-light": "#C46D34",
+};
+
+const DEFAULT_APPEARANCE = {
+  theme: "copper-graphite",
+  customAccent: null,
+  fontSize: "md",
+  density: "relaxed",
+  grid: true,
+};
 
 const MODE_META = {
   genel: {
@@ -92,7 +109,118 @@ const el = {
   previewTitle: document.getElementById("previewTitle"),
   previewFrame: document.getElementById("previewFrame"),
   previewCloseBtn: document.getElementById("previewCloseBtn"),
+  settingsBtn: document.getElementById("settingsBtn"),
+  settingsBackdrop: document.getElementById("settingsBackdrop"),
+  settingsDrawer: document.getElementById("settingsDrawer"),
+  settingsCloseBtn: document.getElementById("settingsCloseBtn"),
+  themeOptions: Array.from(document.querySelectorAll(".theme-option")),
+  customAccentInput: document.getElementById("customAccentInput"),
+  customAccentHex: document.getElementById("customAccentHex"),
+  quickAccentDots: Array.from(document.querySelectorAll(".accent-dot")),
+  resetThemeBtn: document.getElementById("resetThemeBtn"),
+  fontSizeBtns: Array.from(document.querySelectorAll("#fontSizeControl .seg-btn")),
+  densityBtns: Array.from(document.querySelectorAll("#densityControl .seg-btn")),
+  bgGridToggle: document.getElementById("bgGridToggle"),
 };
+
+let appearance = { ...DEFAULT_APPEARANCE };
+
+function applyCustomAccentVars(hex) {
+  const root = document.documentElement;
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
+    root.style.removeProperty("--accent");
+    root.style.removeProperty("--accent-hover");
+    root.style.removeProperty("--accent-soft");
+    root.style.removeProperty("--ai-line");
+    return;
+  }
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const isLight = appearance.theme === "paper-light";
+  const shift = isLight ? -18 : 18;
+  const hr = Math.max(0, Math.min(255, r + shift));
+  const hg = Math.max(0, Math.min(255, g + shift));
+  const hb = Math.max(0, Math.min(255, b + shift));
+  root.style.setProperty("--accent", hex);
+  root.style.setProperty("--accent-hover", `rgb(${hr}, ${hg}, ${hb})`);
+  root.style.setProperty("--accent-soft", `rgba(${r}, ${g}, ${b}, ${isLight ? 0.13 : 0.16})`);
+  root.style.setProperty("--ai-line", hex);
+}
+
+function applyAppearance(persist = true) {
+  const root = document.documentElement;
+  root.setAttribute("data-theme", appearance.theme);
+  root.setAttribute("data-font-size", appearance.fontSize);
+  root.setAttribute("data-density", appearance.density);
+  root.setAttribute("data-grid", appearance.grid ? "on" : "off");
+  applyCustomAccentVars(appearance.customAccent);
+
+  const effectiveHex = (
+    appearance.customAccent ||
+    THEME_DEFAULT_ACCENTS[appearance.theme] ||
+    "#D98245"
+  ).toUpperCase();
+
+  if (el.customAccentInput) el.customAccentInput.value = effectiveHex;
+  if (el.customAccentHex) el.customAccentHex.textContent = effectiveHex;
+  if (el.bgGridToggle) el.bgGridToggle.checked = Boolean(appearance.grid);
+
+  el.themeOptions.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.themeId === appearance.theme);
+  });
+  el.quickAccentDots.forEach((dot) => {
+    dot.classList.toggle("active", (dot.dataset.color || "").toUpperCase() === effectiveHex);
+  });
+  el.fontSizeBtns.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.size === appearance.fontSize);
+  });
+  el.densityBtns.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.density === appearance.density);
+  });
+
+  if (persist) {
+    try {
+      localStorage.setItem(STORAGE_APPEARANCE_KEY, JSON.stringify(appearance));
+    } catch {
+      // Depolama erişilemezse sessiz geç
+    }
+  }
+}
+
+function loadAppearanceFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_APPEARANCE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      appearance = {
+        theme: THEME_DEFAULT_ACCENTS[parsed.theme] ? parsed.theme : DEFAULT_APPEARANCE.theme,
+        customAccent:
+          typeof parsed.customAccent === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.customAccent)
+            ? parsed.customAccent
+            : null,
+        fontSize: ["sm", "md", "lg"].includes(parsed.fontSize) ? parsed.fontSize : "md",
+        density: ["relaxed", "compact"].includes(parsed.density) ? parsed.density : "relaxed",
+        grid: typeof parsed.grid === "boolean" ? parsed.grid : true,
+      };
+    }
+  } catch {
+    appearance = { ...DEFAULT_APPEARANCE };
+  }
+  applyAppearance(false);
+}
+
+function openSettingsDrawer() {
+  if (!el.settingsDrawer || !el.settingsBackdrop) return;
+  el.settingsBackdrop.classList.remove("hidden");
+  el.settingsDrawer.classList.remove("hidden");
+}
+
+function closeSettingsDrawer() {
+  if (!el.settingsDrawer || !el.settingsBackdrop) return;
+  el.settingsBackdrop.classList.add("hidden");
+  el.settingsDrawer.classList.add("hidden");
+}
 
 // =========================== YARDIMCI FONKSİYONLAR ===========================
 
@@ -1068,14 +1196,71 @@ el.newChatBtn.addEventListener("click", () => {
   el.sidebar.classList.remove("open");
 });
 
-// Kod önizleme modalı & Klavye kısayolu: Esc = üretimi durdur veya önizlemeyi kapat
+// Ayarlar Çekmecesi (⚙️) Olay Dinleyicileri
+if (el.settingsBtn) el.settingsBtn.addEventListener("click", openSettingsDrawer);
+if (el.settingsCloseBtn) el.settingsCloseBtn.addEventListener("click", closeSettingsDrawer);
+if (el.settingsBackdrop) el.settingsBackdrop.addEventListener("click", closeSettingsDrawer);
+
+el.themeOptions.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    appearance.theme = btn.dataset.themeId || "copper-graphite";
+    appearance.customAccent = null;
+    applyAppearance(true);
+  });
+});
+
+if (el.customAccentInput) {
+  el.customAccentInput.addEventListener("input", () => {
+    appearance.customAccent = el.customAccentInput.value;
+    applyAppearance(true);
+  });
+}
+
+el.quickAccentDots.forEach((dot) => {
+  dot.addEventListener("click", () => {
+    appearance.customAccent = dot.dataset.color || null;
+    applyAppearance(true);
+  });
+});
+
+if (el.resetThemeBtn) {
+  el.resetThemeBtn.addEventListener("click", () => {
+    appearance = { ...DEFAULT_APPEARANCE };
+    applyAppearance(true);
+  });
+}
+
+el.fontSizeBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    appearance.fontSize = btn.dataset.size || "md";
+    applyAppearance(true);
+  });
+});
+
+el.densityBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    appearance.density = btn.dataset.density || "relaxed";
+    applyAppearance(true);
+  });
+});
+
+if (el.bgGridToggle) {
+  el.bgGridToggle.addEventListener("change", () => {
+    appearance.grid = Boolean(el.bgGridToggle.checked);
+    applyAppearance(true);
+  });
+}
+
+// Kod önizleme modalı & Klavye kısayolu: Esc = ayarları kapat / önizlemeyi kapat / üretimi durdur
 el.previewCloseBtn.addEventListener("click", closeCodePreview);
 el.previewModal.addEventListener("click", (ev) => {
   if (ev.target === el.previewModal) closeCodePreview();
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
-    if (!el.previewModal.classList.contains("hidden")) {
+    if (el.settingsDrawer && !el.settingsDrawer.classList.contains("hidden")) {
+      closeSettingsDrawer();
+    } else if (!el.previewModal.classList.contains("hidden")) {
       closeCodePreview();
     } else if (state.isStreaming && state.abortController) {
       state.abortController.abort();
@@ -1194,6 +1379,7 @@ el.mobileMenuBtn.addEventListener("click", () => el.sidebar.classList.toggle("op
 
 // =========================== BAŞLATMA ===========================
 
+loadAppearanceFromStorage();
 loadChatsFromStorage();
 const initialChat = getActiveChat();
 setActiveMode(initialChat?.mode || "genel", false);
