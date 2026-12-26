@@ -472,6 +472,10 @@ def test_colab_notebook_hf_token_flow_and_json_integrity():
     assert "SecretNotFoundError" in nb_text
     assert "NotebookAccessError" in nb_text
     assert "401" in nb_text and "403" in nb_text and "429" in nb_text
+    # Colab T4 hazır CUDA PyTorch kurulumunun pip -U tarafından ezilmediğini ve nvidia-smi tanılamanın varlığını doğrula
+    assert "nvidia-smi" in nb_text
+    assert "/tmp/colab_reqs.txt" in nb_text
+    assert "!pip -q install -U -r requirements.txt" not in nb_text
 
 
 def test_32_independent_trap_stress_local_pipeline(client: TestClient, monkeypatch):
