@@ -151,7 +151,8 @@ def _ddgs_search_sync(query: str, max_results: int = 3) -> List[Dict[str, str]]:
             for item in ddgs.text(query, region="tr-tr", max_results=max_results):
                 body = (item.get("body") or "").strip()
                 title = (item.get("title") or "Web").strip()
-                if body:
+                # Anlamsız arama motoru anasayfa/yönlendirme çöplerini (örn. "Bing") filtrele
+                if body and len(body) >= 25 and title.lower() not in {"bing", "duckduckgo", "google"}:
                     results.append({"source": f"Web: {title}", "text": body})
     except Exception:
         pass

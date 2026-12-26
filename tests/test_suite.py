@@ -23,6 +23,7 @@ from PIL import Image
 # Testlerin yerel CPU ortamında deterministik ve hızlı çalışması için hafif mod
 os.environ.setdefault("BILGE_MODE", "local_light")
 
+from backend.bilge_engine import SYSTEM_PROMPT_TR  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.tools import safe_math  # noqa: E402
 
@@ -75,10 +76,24 @@ def test_01_health_frontend_and_no_secret_leak(client: TestClient):
     assert "hf_" not in raw_json
     assert "colab_api_key" not in raw_json
 
-    # Modern karanlık tema arayüzü ve statik dosyalar servis ediliyor mu?
-    assert client.get("/").status_code == 200
+    # Modern karanlık tema arayüzü, v3.1 etiketi, '+' butonu ve önbelleksiz servis kontrolü
+    ui_res = client.get("/")
+    assert ui_res.status_code == 200
+    assert "no-store" in ui_res.headers.get("cache-control", "")
+    html = ui_res.text
+    assert "v3.1" in html
+    assert 'id="attachBtn"' in html
+    assert 'id="attachmentStrip"' in html
+    assert 'id="chatAttachInput"' in html
+    assert "/static/styles.css?v=3.1" in html
+    assert "/static/app.js?v=3.1" in html
     assert client.get("/static/styles.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
+
+    # Doğal Türkçe sistem prompt kontrolü
+    assert "Adın BİLGEM AI." in SYSTEM_PROMPT_TR
+    assert "Ben Sen..." in SYSTEM_PROMPT_TR
+    assert "tasarlanmışım" in SYSTEM_PROMPT_TR
 
 
 def test_02_normal_turkish_rag_query(client: TestClient):
@@ -302,13 +317,24 @@ def test_12_performance_and_latency_benchmark(client: TestClient):
 
 
 def test_13_casual_chat_router_never_triggers_web_or_rag(client: TestClient):
-    """T13: 'naber', 'selam', 'günün nasıl geçti', 'nasılsın' ASLA web/RAG'a düşmemeli."""
-    for msg in ("naber", "selam", "günün nasıl geçti", "nasılsın?"):
+    """T13: Gündelik sohbet ve tanıtım mesajları ASLA web/RAG'a düşmemeli."""
+    casual_inputs = (
+        "naber",
+        "selam",
+        "merhaba",
+        "sen kimsin",
+        "kendini tanıt",
+        "neler yapabilirsin",
+        "nasılsın",
+        "günün nasıl geçti",
+    )
+    for msg in casual_inputs:
         res = client.post("/api/chat", json={"message": msg, "use_web": True})
         assert res.status_code == 200
         data = res.json()
         assert data["intent"] == "chat", f"{msg!r} -> beklenen 'chat', gelen {data['intent']!r}"
         assert data["sources"] == [], f"{msg!r} için alakasız kaynak döndü: {data['sources']}"
+        assert "Bing" not in data["answer"]
         assert "Web" not in data["origin"] or "Kapalı" in data["origin"]
 
 

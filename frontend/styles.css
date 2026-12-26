@@ -110,7 +110,17 @@ html, body {
   border: 1px solid rgba(56, 189, 248, 0.4);
   box-shadow: 0 0 20px rgba(56, 189, 248, 0.25);
 }
-.brand h1 { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.02em; }
+.brand h1 { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.02em; display: inline-flex; align-items: center; gap: 6px; }
+.version-tag, .version-chip {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(129, 140, 248, 0.28));
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
 .brand-sub { font-size: 0.74rem; color: var(--text-secondary); }
 
 .panel-section { display: flex; flex-direction: column; gap: 10px; }
@@ -689,16 +699,17 @@ input[type="range"] { width: 100%; accent-color: var(--accent-cyan); cursor: poi
 
 /* ChatGPT / Gemini tarzı modern yuvarlak '+' butonu */
 .btn-attach {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border-radius: 50%;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(30, 41, 59, 0.72);
-  color: var(--text-primary);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: linear-gradient(135deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.9));
+  color: #7dd3fc;
   display: grid;
   place-items: center;
   cursor: pointer;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.16);
   transition: all 0.2s ease;
 }
 .btn-attach:hover:not(:disabled) {

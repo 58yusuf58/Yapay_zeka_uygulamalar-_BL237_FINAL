@@ -378,22 +378,25 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             ok,
         )
 
-        # T13 — Gündelik Sohbet Router Koruması
+        # T13 — Gündelik Sohbet ve Tanıtım Router Koruması
         t0 = time.perf_counter()
-        casual_msgs = ["naber", "selam", "günün nasıl geçti", "nasılsın?"]
+        casual_msgs = [
+            "naber", "selam", "merhaba", "sen kimsin",
+            "kendini tanıt", "neler yapabilirsin", "nasılsın", "günün nasıl geçti",
+        ]
         casual_ok = True
         casual_summary = []
         for cm in casual_msgs:
             rc = client.post("/api/chat", json={"message": cm, "use_web": True}).json()
-            if rc["intent"] != "chat" or rc["sources"] != []:
+            if rc["intent"] != "chat" or rc["sources"] != [] or "Bing" in rc["answer"]:
                 casual_ok = False
             casual_summary.append(f"{cm!r}->{rc['intent']}(src={len(rc['sources'])})")
         ms = (time.perf_counter() - t0) * 1000
         record(
             "T13",
-            "Akıllı Router — Gündelik Sohbet (Web/RAG Tetiklenmeme Testi)",
+            "Akıllı Router — Gündelik Sohbet & Tanıtım (Web/RAG/Bing Kapalı Testi)",
             ", ".join(repr(x) for x in casual_msgs) + " (use_web=True)",
-            "Tümünde intent='chat' ve sources=[] (asla web veya alakasız RAG yok)",
+            "Tümünde intent='chat', sources=[] ve sıfır Web/Bing sızıntısı",
             " | ".join(casual_summary),
             ms,
             casual_ok,

@@ -44,15 +44,23 @@ _TR_STOPWORDS = {
     "bilgi", "ver", "söyle", "anlat", "lütfen",
 }
 
-# Gündelik Türkçe sohbet ifadeleri — ASLA web aramasına veya alakasız RAG'a düşmez
+# Doğal Türkiye Türkçesi sistem yönergesi ("Ben Sen..." / "tasarlanmışım" bozuk ifadelerini önler)
+SYSTEM_PROMPT_TR = (
+    "Adın BİLGEM AI. Türkçe konuşan, doğal, samimi ve net yanıtlar veren bir yapay zekâ asistanısın. "
+    "Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; her zaman düzgün, akıcı ve doğal Türkiye Türkçesiyle konuş."
+)
+
+# Gündelik Türkçe sohbet ve tanıtım ifadeleri — ASLA web aramasına veya alakasız RAG'a düşmez
 _CASUAL_CHAT_PATTERNS = (
     "naber", "ne haber", "n'aber", "selam", "selamlar", "slm", "merhaba", "mrb",
+    "hey", "sa", "iyi günler", "kolay gelsin", "hoş geldin", "hoşgeldin",
     "günaydın", "tünaydın", "iyi akşamlar", "iyi geceler", "nasılsın", "nasılsınız",
-    "nasıl gidiyor", "günün nasıl geçti", "gunun nasil gecti", "bugün nasıl",
-    "napıyorsun", "ne yapıyorsun", "ne var ne yok", "keyifler nasıl", "iyiyim",
-    "ben de iyiyim", "teşekkür", "teşekkürler", "sağol", "sağ ol", "eyvallah",
-    "rica ederim", "görüşürüz", "hoşça kal", "bay bay", "kimsin", "sen kimsin",
-    "adın ne", "kendini tanıt", "ne yapabilirsin", "neler yapabilirsin",
+    "nasıl gidiyor", "günün nasıl geçti", "günün nasıl geçiyor", "gunun nasil gecti", "bugün nasıl",
+    "napıyorsun", "napıyon", "ne yapıyorsun", "ne yapıyon", "ne var ne yok", "keyifler nasıl",
+    "iyiyim", "ben de iyiyim", "teşekkür", "teşekkürler", "sağol", "sağ ol", "eyvallah",
+    "rica ederim", "görüşürüz", "hoşça kal", "bay bay", "kimsin", "sen kimsin", "sen nesin",
+    "adın ne", "ismin ne", "kendini tanıt", "kendini tanıtır mısın", "kendinden bahset",
+    "ne yapabilirsin", "neler yapabilirsin", "ne işe yararsın", "nasıl yardımcı olabilirsin",
     "sohbet edelim", "canım sıkıldı", "espri yap", "şaka yap", "fıkra anlat",
 )
 
@@ -678,11 +686,7 @@ class BilgeEngine:
         """
         from transformers import TextIteratorStreamer
 
-        sys_msg = (
-            "Sen BİLGEM AI v3.1 adlı hızlı ve yardımcı Türkçe çok modlu yapay zekâ asistanısın. "
-            "Çekirdek anlamsal arama motorun TÜBİTAK BILGEM-AI/Bilge-embedding-1B modelidir. "
-            "Doğal, akıcı ve net Türkçe yanıt ver; kod istendiğinde doğru dil etiketli Markdown kod bloğu kullan."
-        )
+        sys_msg = SYSTEM_PROMPT_TR
 
         if intent == "vision":
             user_text = message.strip() or "Bu görseli ayrıntılı olarak Türkçe açıkla."
@@ -721,9 +725,9 @@ class BilgeEngine:
             **inputs,
             "streamer": streamer,
             "max_new_tokens": 512 if intent == "code" else 320,
-            "temperature": 0.35 if intent in {"rag", "code", "vision"} else 0.65,
+            "temperature": 0.4,
             "top_p": 0.9,
-            "repetition_penalty": 1.15,
+            "repetition_penalty": 1.1,
             "do_sample": True,
         }
         if intent == "vision":

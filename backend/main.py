@@ -73,11 +73,17 @@ if FRONTEND_DIR.exists():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
-    """Ana sayfada modern karanlık tema arayüzünü sunar."""
+    """Ana sayfada modern karanlık tema arayüzünü önbelleksiz sunar (her zaman güncel v3.1)."""
     index_file = FRONTEND_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Frontend dosyası bulunamadı.")
-    return FileResponse(str(index_file))
+    return FileResponse(
+        str(index_file),
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @app.get("/api/health", response_model=HealthResponse)
