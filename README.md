@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white)
 ![Cloudflare Tunnel](https://img.shields.io/badge/Canl%C4%B1%20T%C3%BCnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
-![Testler](https://img.shields.io/badge/Testler-15%2F15%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
+![Testler](https://img.shields.io/badge/Testler-17%2F17%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
 
 # BİLGEM AI v3.2 — %100 BİLGE Tabanlı Hızlı Belge & Sohbet Asistanı
 
@@ -62,7 +62,7 @@ flowchart LR
 ├── notebooks/
 │   └── bilgem_colab_server.ipynb  # Colab T4 Pre-Load + /tmp/uvicorn.log + Cloudflare Quick Tunnel
 ├── tests/
-│   ├── test_suite.py              # 15 senaryolu pytest otomatik test paketi
+│   ├── test_suite.py              # 17 senaryolu pytest otomatik test paketi
 │   └── run_and_report.py          # Otomatik docs/test_raporu.md rapor üreticisi
 ├── docs/
 │   ├── PROJE_RAPORU.md            # Yönergeye %100 uyumlu final proje raporu
@@ -109,7 +109,7 @@ Tarayıcıdan **`http://localhost:8000`** adresini açarak arayüzü anında kul
 
 ## 3. Test ve Değerlendirme
 
-Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **15 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
+Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **17 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
 
 ```bash
 pytest -v tests/test_suite.py
@@ -126,6 +126,7 @@ python tests/run_and_report.py
 | Gündelik Sohbet & Tanıtım Router Koruması (Web/RAG/Bing Kapalı) | `T13` | **BAŞARILI** |
 | PyMuPDF Toplu PDF (9 sayfa) + DOCX + TXT Tarama & İndeksleme Hız Testi | `T14` | **BAŞARILI** |
 | Sohbet İçi `+` PDF Eklentisi (`read_ms` / `index_ms`) & Kodlama (`code`) | `T15` | **BAŞARILI** |
+| Oyun/Genel Bilgi Web Sentezi (`"LoL oyununu biliyor musun?"`) & Özgür Sohbet | `T16`, `T17` | **BAŞARILI** |
 
 - Otomatik üretilen detaylı test raporu: **[docs/test_raporu.md](docs/test_raporu.md)**
 - Final proje raporu: **[docs/PROJE_RAPORU.md](docs/PROJE_RAPORU.md)**

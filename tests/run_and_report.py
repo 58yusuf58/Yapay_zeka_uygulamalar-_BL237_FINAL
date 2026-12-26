@@ -489,6 +489,55 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             ok,
         )
 
+        # T16 — LoL Oyunu Sorusu (Web Sentezi + Sıfır Veritabanı Reddi)
+        t0 = time.perf_counter()
+        r_lol_web = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": True}).json()
+        r_lol_chat = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": False}).json()
+        ms = (time.perf_counter() - t0) * 1000
+        no_refusal = (
+            "veritabanı" not in r_lol_web["answer"].lower()
+            and "bilgi havuzunda" not in r_lol_web["answer"].lower()
+            and "veritabanı" not in r_lol_chat["answer"].lower()
+            and "bulunamadı" not in r_lol_chat["answer"].lower()
+        )
+        ok = (
+            no_refusal
+            and ("league of legends" in r_lol_web["answer"].lower() or "lol" in r_lol_web["answer"].lower())
+            and r_lol_chat["intent"] == "chat"
+            and r_lol_chat["sources"] == []
+        )
+        record(
+            "T16",
+            "Oyun & Genel Bilgi ('LoL oyununu biliyor musun?') — Web Sentezi & Sıfır RAG Reddi",
+            "'LoL oyununu biliyor musun?' (use_web=True ve use_web=False)",
+            "Web açıkken doğal web sentezi, kapalıyken doğrudan chat; asla 'veritabanı yok' reddi yok",
+            f"web_on={r_lol_web['intent']}(src={len(r_lol_web['sources'])}) | web_off={r_lol_chat['intent']} | Yanıt: {_shorten(r_lol_web['answer'], 95)}",
+            ms,
+            ok,
+        )
+
+        # T17 — Özgür Gündelik Sohbet & Genel Sorular
+        t0 = time.perf_counter()
+        free_prompts = ["naber, bugün ne yapalım?", "film öner", "satranç açılışları neler?"]
+        free_ok = True
+        free_summary = []
+        for fp in free_prompts:
+            rf = client.post("/api/chat", json={"message": fp, "use_web": False}).json()
+            low = rf["answer"].lower()
+            if rf["intent"] != "chat" or rf["sources"] != [] or "veritabanı" in low or "bulunamadı" in low:
+                free_ok = False
+            free_summary.append(f"{fp!r}->{rf['intent']}(len={len(rf['answer'])})")
+        ms = (time.perf_counter() - t0) * 1000
+        record(
+            "T17",
+            "Özgür Gündelik Sohbet & Genel Bilgi (Katı RAG Kilidi Kaldırma Testi)",
+            ", ".join(repr(x) for x in free_prompts),
+            "Tümünde intent='chat', sources=[], 'veritabanı yok' reddi olmadan akıcı Türkçe yanıt",
+            " | ".join(free_summary),
+            ms,
+            free_ok,
+        )
+
         client.post("/api/documents/reset")
 
     return results

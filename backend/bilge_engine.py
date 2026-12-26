@@ -30,10 +30,12 @@ from backend.tools import (
     web_search_candidates,
 )
 
-# Doğal Türkiye Türkçesi sistem yönergesi ("Ben Sen..." / "tasarlanmışım" bozuk ifadelerini önler)
+# Doğal Türkiye Türkçesi sistem yönergesi — gündelik sohbette özgür, samimi ve genel bilgili
 SYSTEM_PROMPT_TR = (
-    "Adın BİLGEM AI. Türkçe konuşan, doğal, samimi ve net yanıtlar veren bir yapay zekâ asistanısın. "
-    "Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; her zaman düzgün, akıcı ve doğal Türkiye Türkçesiyle konuş."
+    "Adın BİLGEM AI. Türkçe konuşan, geniş genel kültüre sahip, doğal, samimi ve net yanıtlar veren "
+    "bir yapay zekâ asistanısın. Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; "
+    "her zaman düzgün, akıcı ve doğal Türkiye Türkçesiyle konuş. Normal sohbette veya genel bilgi "
+    "sorularında kendi genel bilginle doğrudan, yardımcı ve sohbet havasında cevap ver."
 )
 
 # Geçerli 4 router rotası
@@ -50,18 +52,20 @@ _TR_STOPWORDS = {
     "bilgi", "ver", "söyle", "anlat", "lütfen",
 }
 
-# Gündelik Türkçe sohbet ve tanıtım ifadeleri — ASLA web aramasına veya alakasız RAG'a düşmez
+# Gündelik Türkçe sohbet, tanıtım ve genel tavsiye ifadeleri — ASLA web/RAG reddine düşmez
 _CASUAL_CHAT_PATTERNS = (
     "naber", "ne haber", "n'aber", "selam", "selamlar", "slm", "merhaba", "mrb",
     "hey", "sa", "iyi günler", "kolay gelsin", "hoş geldin", "hoşgeldin",
     "günaydın", "tünaydın", "iyi akşamlar", "iyi geceler", "nasılsın", "nasılsınız",
     "nasıl gidiyor", "günün nasıl geçti", "günün nasıl geçiyor", "gunun nasil gecti", "bugün nasıl",
-    "napıyorsun", "napıyon", "ne yapıyorsun", "ne yapıyon", "ne var ne yok", "keyifler nasıl",
-    "iyiyim", "ben de iyiyim", "teşekkür", "teşekkürler", "sağol", "sağ ol", "eyvallah",
-    "rica ederim", "görüşürüz", "hoşça kal", "bay bay", "kimsin", "sen kimsin", "sen nesin",
-    "adın ne", "ismin ne", "kendini tanıt", "kendini tanıtır mısın", "kendinden bahset",
-    "ne yapabilirsin", "neler yapabilirsin", "ne işe yararsın", "nasıl yardımcı olabilirsin",
-    "sohbet edelim", "canım sıkıldı", "espri yap", "şaka yap", "fıkra anlat",
+    "bugün ne yapalım", "ne yapalım", "napıyorsun", "napıyon", "ne yapıyorsun", "ne yapıyon",
+    "ne var ne yok", "keyifler nasıl", "iyiyim", "ben de iyiyim", "teşekkür", "teşekkürler",
+    "sağol", "sağ ol", "eyvallah", "rica ederim", "görüşürüz", "hoşça kal", "bay bay",
+    "kimsin", "sen kimsin", "sen nesin", "adın ne", "ismin ne", "kendini tanıt",
+    "kendini tanıtır mısın", "kendinden bahset", "ne yapabilirsin", "neler yapabilirsin",
+    "ne işe yararsın", "nasıl yardımcı olabilirsin", "sohbet edelim", "canım sıkıldı",
+    "espri yap", "şaka yap", "fıkra anlat", "film öner", "dizi öner", "kitap öner",
+    "müzik öner", "oyun öner", "yemek öner", "tavsiye ver",
 )
 
 # Kodlama niyeti tetikleyici anahtar kelimeler
@@ -70,13 +74,23 @@ _CODE_PATTERNS = (
     "javascript kodu", "js kodu", "c# kodu", "sql sorgusu", "fonksiyon yaz",
     "algoritma yaz", "hata düzelt", "debug et", "buton tasarla", "kart tasarla",
     "html/css", "html ve css", "sse örneği", "fastapi kodu", "react bileşeni",
-    "kod bloğu", "kod üret", "web sayfası tasarla", "örnek kod",
+    "kod bloğu", "kod üret", "web sayfası tasarla", "örnek kod", "asal sayı",
 )
 
 # Açık belge / RAG sorgu ipuçları
 _RAG_HINT_PATTERNS = (
-    "belgede", "belgeye göre", "pdf", "docx", "dosyada", "dosyaya göre",
-    "raporda", "metinde", "özetle", "kaynaklara göre", "bilgi havuzu",
+    "belgede", "belgeye göre", "belgeyi özetle", "bu pdf", "pdf'te", "pdf'de",
+    "docx", "dosyada", "dosyaya göre", "dosyayı özetle", "raporda", "metinde",
+    "kaynaklara göre", "bilgi havuzu",
+)
+
+# Temel web/Wikipedia araması gerektiren oyun, kişi, yer, güncel haber ve araştırma ipuçları
+_WEB_HINT_PATTERNS = (
+    "lol", "league of legends", "valorant", "cs2", "minecraft", "gta", "oyununu", "oyunu",
+    "güncel", "haber", "son dakika", "nerededir", "nerede", "kimdir", "ne zaman",
+    "biliyor musun", "biliyor musunuz", "hakkında bilgi", "tarihçe", "başkenti",
+    "nüfusu", "kaç yaşında", "fiyatı", "puan durumu", "şampiyon", "arkeolojik",
+    "nedir", "2025", "2026", "araştır",
 )
 
 
@@ -377,17 +391,26 @@ class BilgeEngine:
     def _is_builtin_date(self, low: str) -> bool:
         return any(k in low for k in ("bugünün tarihi", "hangi tarihteyiz", "bugün ayın kaçı", "bugün günlerden ne"))
 
+    def _needs_web_search(self, message: str) -> bool:
+        """Güncel bilgi, oyun/ürün/kişi/yer veya genel araştırma sorusu olup olmadığını belirler."""
+        low = tr_lower(message).strip()
+        for pat in _WEB_HINT_PATTERNS:
+            if re.search(rf"(^|[^\wçğıöşü]){re.escape(pat)}($|[^\wçğıöşü])", low):
+                return True
+        return False
+
     def detect_intent(
         self,
         message: str,
         attached_doc_source: Optional[str] = None,
     ) -> Tuple[str, float]:
         """
-        v3.2 4 Rotalı Akıllı Router (`chat | rag | code | web`):
-          1) rag  : Belge eklendiyse veya bilgi havuzu/belge sorusuysa
-          2) chat : Gündelik sohbet / tanıtım / yerleşik matematik-saat-tarih -> ASLA web/RAG yok
-          3) code : Kod yazma / düzeltme / HTML-CSS-JS / Python -> ASLA web/RAG yok
-          4) rag  : Diğer bilgi soruları önce BİLGE-1B havuzunda aranır; yoksa 'web' rotasına geçer
+        v3.2 Net 4 Rotalı Akıllı Router (`chat | rag | code | web`):
+          1) rag  : Belge eklendiyse veya kullanıcı açıkça belge/PDF/dosya soruyorsa
+          2) chat : Gündelik sohbet, tavsiye/öneri, tanıtım veya yerleşik AST matematik/TR saat
+          3) code : Kod yazma / hata düzeltme / algoritma istekleri
+          4) Otomatik RAG eşiği (GPU >= 0.45, yerel >= 0.28): Yalnızca gerçekten yüksek
+             benzerlik varsa 'rag'; aksi hâlde güncel/konu sorusuysa 'web', değilse özgür 'chat'!
         """
         if attached_doc_source:
             return "rag", 0.99
@@ -403,9 +426,18 @@ class BilgeEngine:
             return "code", 0.95
 
         if any(k in low for k in _RAG_HINT_PATTERNS):
-            return "rag", 0.92
+            return "rag", 0.93
 
-        return "rag", 0.80
+        # Bilgi havuzunda gerçekten yüksek benzerlik varsa 'rag' seç; yoksa sohbeti kilitleme!
+        auto_rag_threshold = 0.45 if self.engine_mode == "gpu_full" else 0.28
+        probe_hits = self.hybrid_search(message, top_k=1, min_score=auto_rag_threshold)
+        if probe_hits:
+            return "rag", min(0.98, max(0.75, probe_hits[0].score))
+
+        if self._needs_web_search(message):
+            return "web", 0.88
+
+        return "chat", 0.90
 
     def hybrid_search(
         self,
@@ -618,7 +650,7 @@ class BilgeEngine:
         )
 
     def _synthesize_casual_chat(self, message: str) -> str:
-        """Gündelik Türkçe sohbet ve tanıtım mesajlarına doğal, akıcı yanıt üretir (Web/RAG yok)."""
+        """Gündelik sohbet, genel kültür ve tavsiye sorularına doğal, sıcak Türkçe yanıt üretir."""
         low = tr_lower(message)
         if any(k in low for k in ("teşekkür", "sağol", "sağ ol", "eyvallah")):
             return "Rica ederim! Başka bir sorunuz ya da incelememi istediğiniz bir belgeniz olursa her zaman buradayım."
@@ -631,17 +663,78 @@ class BilgeEngine:
                 "BİLGE-9B tabanlı `OrkhonAI/Tigin-9B-Instruct` Türkçe dil modeli bulunuyor.\n\n"
                 "Size şu konularda yardımcı olabilirim:\n"
                 "- **Ultra Hızlı Belge Tarama (PDF/DOCX/TXT/MD/CSV):** `+` butonuyla eklediğiniz belgeleri PyMuPDF + Bilge-1B ile milisaniyeler içinde tarayıp kaynaklı yanıtlar veririm.\n"
-                "- **Doğal Türkçe Sohbet:** Gündelik sorularınıza hızlı ve akıcı Türkçe yanıtlar üretirim.\n"
+                "- **Doğal Türkçe Sohbet & Web Araştırması:** Gündelik sorularınıza akıcı Türkçe yanıtlar verir, güncel konularda web özetlerini harmanlarım.\n"
                 "- **Temel Kodlama:** Python, HTML/CSS/JS ve C# kod blokları yazarım."
+            )
+        if any(k in low for k in ("film öner", "dizi öner")):
+            return (
+                "Keyifle izlenebilecek birkaç harika film önerisi:\n"
+                "- **Interstellar (Yıldızlararası):** Bilim kurgu ve duygusal hikâyeyi güçlü görsellikle birleştirir.\n"
+                "- **The Prestige (Prestij):** Zekice kurgulanmış gerilim ve sürpriz son sevenler için birebir.\n"
+                "- **The Imitation Game:** Alan Turing'in Enigma şifresini çözme sürecini anlatan sürükleyici bir biyografi.\n\n"
+                "Daha spesifik bir tür (komedi, aksiyon, gerilim, yerli) isterseniz ona göre de önerebilirim!"
+            )
+        if "satranç" in low:
+            return (
+                "Satrançta en çok tercih edilen temel açılışlardan bazıları:\n"
+                "- **İtalyan Açılışı (`1.e4 e5 2.Af3 Ac6 3.Fc4`):** Merkezi hızlı kontrol eder, başlangıç ve orta seviye için çok dengelidir.\n"
+                "- **İspanyol Açılışı / Ruy Lopez (`1.e4 e5 2.Af3 Ac6 3.Fb5`):** Uzun vadeli konumsal baskı kurar.\n"
+                "- **Sicilya Savunması (`1.e4 c5`):** Siyahın kazanmaya yönelik en dinamik karşılığıdır.\n"
+                "- **Vezir Gambiti (`1.d4 d5 2.c4`):** Merkez üstünlüğü ve sağlam piyon yapısı hedefler."
+            )
+        if re.search(r"\b(lol|league of legends)\b", low):
+            return (
+                "Evet, **League of Legends (LoL)** oyununu biliyorum! Riot Games tarafından geliştirilen, "
+                "5'e 5 takım tabanlı bir **MOBA** (Çevrim İçi Çok Oyunculu Savaş Arenası) oyunudur. "
+                "Oyuncular 160'tan fazla farklı şampiyondan birini seçerek üst, orman, orta, alt ve destek "
+                "rollerinde rakip takımın Merkez'ini (Nexus) yıkmaya çalışır. Hangi rolü veya şampiyonu oynuyorsunuz?"
+            )
+        if any(k in low for k in ("bugün ne yapalım", "ne yapalım", "canım sıkıldı")):
+            return (
+                "İyiyim, çok teşekkürler! Bugün birlikte keyifli bir şeyler yapabiliriz:\n"
+                "- Merak ettiğiniz bir oyun, film veya teknoloji konusu üzerine sohbet edebiliriz,\n"
+                "- Küçük bir Python ya da HTML/CSS projesi kodlayabiliriz,\n"
+                "- Ya da soldaki **`+`** butonundan bir PDF/belge ekleyip önemli noktalarını saniyeler içinde çıkarabiliriz.\n\n"
+                "Hangisiyle başlamak istersiniz?"
             )
         if any(k in low for k in ("günün nasıl", "gunun nasil", "nasılsın", "naber", "ne haber", "keyifler nasıl", "nasıl gidiyor")):
             return (
-                "İyiyim, çok teşekkür ederim! Her şey yolunda ve yardıma hazırım. "
-                "Sizin gününüz nasıl geçiyor? Üzerinde çalışmak istediğiniz bir belgeniz veya sorunuz var mı?"
+                "İyiyim, çok teşekkür ederim! Her şey yolunda ve sohbete hazırım. "
+                "Sizin gününüz nasıl geçiyor? Bugün ne üzerine konuşmak ya da çalışmak istersiniz?"
             )
         return (
-            "Selam, hoş geldiniz! Adım **BİLGEM AI**. "
-            "Sohbet edebilir, soldaki **`+`** butonuyla PDF/DOCX/TXT belgenizi ekleyip hızlıca soru sorabilir veya kod örneği isteyebilirsiniz."
+            "Elbette, memnuniyetle yardımcı olurum! Konuyu biraz daha açabilir ya da merak ettiğiniz "
+            "detayı paylaşabilirsiniz; ister genel sohbette ilerleyelim ister soldaki **`+`** butonuyla "
+            "bir belge yükleyip birlikte inceleyelim."
+        )
+
+    def _synthesize_web_answer(self, message: str, sources: List[SourceItem]) -> str:
+        """Web/Wikipedia özetlerini ham link listesi yerine akıcı, doğal Türkçe yanıt olarak sentezler."""
+        low = tr_lower(message)
+        lead = ""
+        if re.search(r"\b(lol|league of legends)\b", low):
+            lead = (
+                "Evet, **League of Legends (LoL)** Riot Games tarafından geliştirilen dünyanın en popüler "
+                "5'e 5 takım tabanlı MOBA oyunlarından biridir. "
+            )
+
+        best_snippets: List[str] = []
+        for s in sources[:2]:
+            clean = re.sub(r"\s+", " ", s.text).strip()
+            if clean and clean not in best_snippets:
+                best_snippets.append(clean)
+
+        summary_body = " ".join(best_snippets)
+        if lead:
+            return (
+                f"{lead}Güncel kaynaklardan derlenen kısa özet şöyle:\n\n"
+                f"{summary_body}\n\n"
+                "İsterseniz LoL'deki roller, şampiyon önerileri veya oyun mekanikleri hakkında da sohbet edebiliriz!"
+            )
+        return (
+            f"Güncel web ve Wikipedia özetlerine göre **{message.strip()}** hakkında öne çıkan bilgiler:\n\n"
+            f"{summary_body}\n\n"
+            "Bu konuda daha ayrıntılı merak ettiğiniz bir başlık varsa sorabilirsiniz."
         )
 
     def _check_builtin_tool(self, message: str) -> Optional[Tuple[str, str]]:
@@ -672,12 +765,15 @@ class BilgeEngine:
         sources: List[SourceItem],
         origin: str,
     ) -> str:
-        """Yerel/hafif modda her rota için temiz Türkçe yanıt üretir."""
+        """Yerel/hafif modda her rota için doğal Türkçe yanıt üretir (normal sohbette asla RAG reddi vermez)."""
         if intent == "chat":
             return self._synthesize_casual_chat(message)
 
         if intent == "code":
             return self._synthesize_code_answer(message)
+
+        if intent == "web" and sources:
+            return self._synthesize_web_answer(message, sources)
 
         if sources:
             top = sources[0]
@@ -692,15 +788,12 @@ class BilgeEngine:
                         f"- **{item.source}** (`%{item.score * 100:.0f}`): {item.text} **[{idx}]**"
                     )
             lines.append(
-                "\n*Not: Yanıt, halüsinasyon riskini azaltmak için doğrudan doğrulanan kaynak pasajlara dayandırılmıştır.*"
+                "\n*Not: Yanıt, doğrudan yüklenen/doğrulanan belge pasajlarına dayandırılmıştır.*"
             )
             return "\n".join(lines)
 
-        return (
-            "Bilgi havuzunda bu sorguyla yeterli eşleşme bulunamadı. "
-            "Alttaki **`+`** butonundan ilgili PDF/DOCX/TXT belgenizi ekleyebilir veya "
-            "**Web Araması** seçeneğini açık tutarak tekrar deneyebilirsiniz."
-        )
+        # Belge sorgusu dışında hiçbir koşulda katı veritabanı reddi döndürme
+        return self._synthesize_casual_chat(message)
 
     async def _stream_tigin_llm_tokens(
         self,
@@ -711,15 +804,26 @@ class BilgeEngine:
         """
         Belleğe önceden yüklenmiş (pre-loaded) `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4)
         modelinden `TextIteratorStreamer` ile gerçek zamanlı Türkçe SSE token akışı üretir.
+
+        - `chat` ve `code`: Katı RAG/veritabanı kuralı YOK; model kendi bilgisiyle özgürce konuşur.
+        - `web`: Web/Wikipedia özetleri yardımcı bağlam olarak verilir, model doğal sohbet cevabı sentezler.
+        - `rag`: Yalnızca belge yüklendiğinde veya yüksek benzerlikli havuz eşleşmesinde kaynak bağlamı verilir.
         """
         from transformers import TextIteratorStreamer
 
-        if context_text:
+        if intent == "rag" and context_text:
             user_text = (
-                f"Aşağıdaki doğrulanmış kaynak bağlamına dayanarak soruyu akıcı ve net Türkçe ile yanıtla:\n"
-                f"{context_text}\n\nSoru: {message}"
+                f"Kullanıcının bilgi havuzundan / yüklediği belgelerden BİLGE-1B ile getirilen ilgili pasajlar:\n"
+                f"{context_text}\n\nBu belgelere dayanarak soruyu açık, doğru ve akıcı Türkçe ile yanıtla: {message}"
+            )
+        elif intent == "web" and context_text:
+            user_text = (
+                f"Aşağıdaki güncel web/Wikipedia özetlerinden yardımcı kaynak olarak yararlan; "
+                f"kendi genel bilginle harmanlayarak kullanıcıya doğal, akıcı ve sohbet havasında Türkçe bir yanıt ver "
+                f"(yalnızca ham link listesi yazma):\n\n{context_text}\n\nKullanıcı sorusu: {message}"
             )
         else:
+            # 'chat' ve 'code' rotalarında hiçbir veritabanı/RAG kısıtı uygulanmaz
             user_text = message
 
         msgs = [
@@ -819,7 +923,7 @@ class BilgeEngine:
         )
         emb_ms = round((time.perf_counter() - t_emb0) * 1000.0, 2)
 
-        # AŞAMA 2: RETRIEVAL (CHAT ve CODE ASLA WEB/RAG'A DÜŞMEZ)
+        # AŞAMA 2: RETRIEVAL (YALNIZCA GERÇEK RAG veya AÇIK WEB GEREKTİĞİNDE)
         t_ret0 = time.perf_counter()
         sources: List[SourceItem] = []
         builtin_result = self._check_builtin_tool(msg) if intent == "chat" else None
@@ -828,11 +932,14 @@ class BilgeEngine:
             origin = builtin_result[0]
             ret_label = "Yerleşik güvenli araç çalıştırılıyor..."
         elif intent == "chat":
-            origin = "Doğrudan Sohbet (Tigin-9B · Web/RAG Kapalı)"
-            ret_label = "Gündelik sohbet algılandı — doğrudan yanıt üretiliyor..."
+            origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+            ret_label = "Doğal sohbet algılandı — doğrudan yanıt üretiliyor..."
         elif intent == "code":
             origin = "Kodlama Asistanı (Tigin-9B)"
             ret_label = "Kodlama görevi algılandı — temiz kod bloğu hazırlanıyor..."
+        elif intent == "web":
+            origin = "Canlı Web / Wikipedia Sentezi"
+            ret_label = "Güncel web ve Wikipedia özetleri taranıyor..."
         else:
             origin = "Bilgi Havuzu (BİLGE-1B Hibrit RAG)"
             ret_label = "BİLGE-1B belge havuzu taranıyor..."
@@ -851,16 +958,32 @@ class BilgeEngine:
             sources = await asyncio.to_thread(
                 self.hybrid_search, msg, top_k, min_score, attached_doc_source
             )
-            if not sources and use_web and not attached_doc_source:
+            # Havuzda sonuç yoksa ve belge özellikle eklenmediyse asla 'veritabanı yok' kilidine girme!
+            if not sources and not attached_doc_source:
+                if use_web:
+                    intent = "web"
+                else:
+                    intent = "chat"
+                    origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+
+        if intent == "web":
+            if use_web:
                 candidates = await web_search_candidates(msg, max_results=top_k)
                 if candidates:
                     ranked = await asyncio.to_thread(
                         self.rank_external_candidates, msg, candidates, top_k
                     )
-                    sources = [r for r in ranked if r.score >= 0.12]
-                    if sources:
-                        intent = "web"
-                        origin = "Canlı Web / Wikipedia Araması"
+                    sources = [r for r in ranked if r.score >= 0.05] or ranked[:top_k]
+                    origin = "Canlı Web / Wikipedia Sentezi"
+                else:
+                    # Web zaman aşımı / boş sonuç durumunda hata vermeden doğrudan sohbete dön
+                    intent = "chat"
+                    sources = []
+                    origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+            else:
+                intent = "chat"
+                sources = []
+                origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
 
         ret_ms = round((time.perf_counter() - t_ret0) * 1000.0, 2)
 

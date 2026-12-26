@@ -419,3 +419,44 @@ def test_15_chat_plus_pdf_attachment_and_code_route(client: TestClient):
     assert r_py.status_code == 200 and r_py.json()["intent"] == "code" and "```python" in r_py.json()["answer"]
     r_html = client.post("/api/chat", json={"message": "Cam efektli modern bir HTML ve CSS kart kodu yaz", "use_web": True})
     assert r_html.status_code == 200 and r_html.json()["intent"] == "code" and "```html" in r_html.json()["answer"]
+
+
+def test_16_lol_game_question_no_database_refusal_and_web_synthesis(client: TestClient):
+    """T16: 'LoL oyununu biliyor musun?' — 'veritabanı yok' demeden anlamlı Türkçe yanıt ve web sentezi."""
+    # 1) Web açıkken temel web/Wikipedia taraması + doğal Türkçe sentez
+    r_web = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": True})
+    assert r_web.status_code == 200
+    d_web = r_web.json()
+    ans_low = d_web["answer"].lower()
+    assert "veritabanı" not in ans_low and "bilgi havuzunda" not in ans_low and "bulunamadı" not in ans_low
+    assert "league of legends" in ans_low or "lol" in ans_low
+    assert d_web["intent"] in {"web", "chat"}
+    if d_web["intent"] == "web":
+        assert len(d_web["sources"]) >= 1
+
+    # 2) Web kapalıyken bile asla RAG reddi vermeden doğrudan chat yanıtı dönmeli
+    r_off = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": False})
+    assert r_off.status_code == 200
+    d_off = r_off.json()
+    assert d_off["intent"] == "chat"
+    assert d_off["sources"] == []
+    assert "veritabanı" not in d_off["answer"].lower() and "bulunamadı" not in d_off["answer"].lower()
+    assert "league of legends" in d_off["answer"].lower()
+
+
+def test_17_free_casual_chat_and_general_questions_never_blocked(client: TestClient):
+    """T17: 'naber, bugün ne yapalım?', 'film öner', 'satranç açılışları neler?' RAG reddine takılmamalı."""
+    for prompt in (
+        "naber, bugün ne yapalım?",
+        "film öner",
+        "satranç açılışları neler?",
+    ):
+        res = client.post("/api/chat", json={"message": prompt, "use_web": False})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["intent"] == "chat", f"{prompt!r} -> beklenen 'chat', gelen {data['intent']!r}"
+        assert data["sources"] == []
+        low = data["answer"].lower()
+        assert "veritabanı" not in low and "bilgi havuzunda" not in low and "bulunamadı" not in low
+        assert len(data["answer"]) > 30
+

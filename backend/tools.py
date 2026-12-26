@@ -141,6 +141,49 @@ def safe_math(text: str) -> Optional[float]:
         return None
 
 
+# Web arama sonuçlarında anlamsız giriş/captcha metinlerini eleyen filtre
+_JUNK_SNIPPET_PATTERNS = (
+    "protected by hcaptcha",
+    "privacy policy and terms",
+    "sign in",
+    "cookie policy",
+    "enable javascript",
+)
+
+
+def build_web_search_query(raw_query: str) -> str:
+    """
+    Sohbet cümlesini ("LoL oyununu biliyor musun?") temiz, yüksek isabetli
+    Wikipedia/Web arama sorgusuna ("League of Legends") dönüştürür.
+    """
+    q = (raw_query or "").strip()
+    # Yaygın kısaltmaları arama kalitesi için genişlet
+    q = re.sub(r"\blol\b", "League of Legends", q, flags=re.IGNORECASE)
+    q = re.sub(r"\bcs2\b", "Counter-Strike 2", q, flags=re.IGNORECASE)
+    # Sohbet kalıplarını temizle
+    q = re.sub(
+        r"\b(biliyor musun|biliyor musunuz|hakkında bilgi ver|hakkında ne biliyorsun|bana anlat|oyununu|oyunu nedir|nedir|kimdir|nerededir|lütfen)\b",
+        " ",
+        q,
+        flags=re.IGNORECASE,
+    )
+    q = re.sub(r"[?!.,;:]+", " ", q)
+    q = re.sub(r"\s+", " ", q).strip()
+    return q or raw_query.strip()
+
+
+def _is_quality_snippet(title: str, body: str) -> bool:
+    if not body or len(body) < 25:
+        return False
+    t_low = title.lower().strip()
+    b_low = body.lower()
+    if t_low in {"bing", "duckduckgo", "google"} or "sign in" in t_low:
+        return False
+    if any(bad in b_low for bad in _JUNK_SNIPPET_PATTERNS):
+        return False
+    return True
+
+
 def _ddgs_search_sync(query: str, max_results: int = 3) -> List[Dict[str, str]]:
     """DuckDuckGo aramasını bloklamadan thread içinde çalıştırmak için yardımcı."""
     results: List[Dict[str, str]] = []
@@ -148,29 +191,23 @@ def _ddgs_search_sync(query: str, max_results: int = 3) -> List[Dict[str, str]]:
         from duckduckgo_search import DDGS
 
         with DDGS() as ddgs:
-            for item in ddgs.text(query, region="tr-tr", max_results=max_results):
+            for item in ddgs.text(query, region="tr-tr", max_results=max_results + 2):
                 body = (item.get("body") or "").strip()
                 title = (item.get("title") or "Web").strip()
-                # Anlamsız arama motoru anasayfa/yönlendirme çöplerini (örn. "Bing") filtrele
-                if body and len(body) >= 25 and title.lower() not in {"bing", "duckduckgo", "google"}:
+                if _is_quality_snippet(title, body):
                     results.append({"source": f"Web: {title}", "text": body})
+                    if len(results) >= max_results:
+                        break
     except Exception:
         pass
     return results
 
 
-async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[str, str]]:
-    """
-    Türkçe Wikipedia API ve DuckDuckGo üzerinden asenkron kaynak adayları toplar.
-    Ağ hatalarında sistemi çökertmeden boş liste döner.
-    """
-    candidates: List[Dict[str, str]] = []
-    if not query or not query.strip():
-        return candidates
-
-    # 1) Türkçe Wikipedia API (düşük gecikmeli ve kararlı)
+async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str, str]]:
+    """Türkçe Wikipedia API üzerinden hızlı başlık ve özet araması yapar."""
+    results: List[Dict[str, str]] = []
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=4.5) as client:
             resp = await client.get(
                 "https://tr.wikipedia.org/w/api.php",
                 params={
@@ -181,29 +218,40 @@ async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[s
                     "format": "json",
                     "utf8": 1,
                 },
-                headers={"User-Agent": "BilgemAI/3.0 (BL237-Final)"},
+                headers={"User-Agent": "BilgemAI/3.2 (BL237-Final)"},
             )
             if resp.status_code == 200:
                 items = resp.json().get("query", {}).get("search", [])
                 for item in items:
                     snippet = re.sub(r"<[^>]+>", "", item.get("snippet", "")).strip()
                     title = (item.get("title") or "Wikipedia").strip()
-                    if snippet:
-                        candidates.append(
-                            {"source": f"Wikipedia: {title}", "text": snippet}
-                        )
+                    if snippet and len(snippet) >= 20:
+                        results.append({"source": f"Wikipedia: {title}", "text": snippet})
     except Exception:
         pass
+    return results
 
-    # 2) DuckDuckGo yedek web araması (Wikipedia yeterli sonuç vermezse veya ek bağlam için)
-    if len(candidates) < max_results:
-        try:
-            ddg_hits = await asyncio.wait_for(
-                asyncio.to_thread(_ddgs_search_sync, query, max_results),
-                timeout=5.0,
-            )
-            candidates.extend(ddg_hits)
-        except Exception:
-            pass
 
+async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[str, str]]:
+    """
+    Türkçe Wikipedia API ve DuckDuckGo aramalarını paralel çalıştırarak
+    düşük gecikmeyle temiz kaynak adayları toplar. Zaman aşımı veya ağ hatasında
+    sistemi çökertmeden boş liste döner.
+    """
+    if not query or not query.strip():
+        return []
+
+    search_q = build_web_search_query(query)
+    wiki_task = _wiki_search_async(search_q, max_results=max_results)
+    ddg_task = asyncio.wait_for(
+        asyncio.to_thread(_ddgs_search_sync, search_q, max_results),
+        timeout=4.5,
+    )
+
+    wiki_res, ddg_res = await asyncio.gather(wiki_task, ddg_task, return_exceptions=True)
+    candidates: List[Dict[str, str]] = []
+    if isinstance(wiki_res, list):
+        candidates.extend(wiki_res)
+    if isinstance(ddg_res, list):
+        candidates.extend(ddg_res)
     return candidates
