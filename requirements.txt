@@ -1,4 +1,4 @@
-# Web API & Asenkron Sunucu (FastAPI Arayüzü)
+# Web API, SSE Streaming & Tek Sayfa Pro Web Arayüzü (FastAPI + Uvicorn + Cloudflare Tunnel)
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
@@ -16,9 +16,8 @@ accelerate>=0.34.0
 bitsandbytes>=0.45.0
 sentence-transformers>=5.0.0
 
-# Çok Modlu Gradio Arayüzü, Görsel İnceleme (Qwen2-VL-7B) & Görsel Üretme (SDXL)
+# Görsel İnceleme (Qwen2-VL-7B) & Görsel Üretme (SDXL-Turbo / SDXL 1.0)
 diffusers>=0.31.0
-gradio>=5.0.0
 pillow>=10.0.0
 
 # Ultra Hızlı Belge İşleme (PDF/DOCX/TXT/MD/CSV), Matematik & Sistem İzleme

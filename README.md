@@ -24,7 +24,7 @@
 <p>
   <img src="https://img.shields.io/badge/Python-3.11+-2FA89B?style=flat-square&labelColor=17181C&logo=python&logoColor=ECE8E1" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/PyTorch-CUDA%20%7C%20CPU-D98245?style=flat-square&labelColor=17181C&logo=pytorch&logoColor=ECE8E1" alt="PyTorch" />
-  <img src="https://img.shields.io/badge/UI-Gradio%20%2B%20FastAPI-6366F1?style=flat-square&labelColor=17181C" alt="Gradio + FastAPI" />
+  <img src="https://img.shields.io/badge/Arayüz-FastAPI%20%2B%20Pro%20Web%20UI%20%2B%20Cloudflare-C87D55?style=flat-square&labelColor=141211" alt="FastAPI + Cloudflare Tunnel" />
   <img src="https://img.shields.io/badge/Hedef%20GPU-L4%2024GB%20%7C%20A100%20%7C%20T4-2FA89B?style=flat-square&labelColor=17181C" alt="GPU Support" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache%202.0-D98245?style=flat-square&labelColor=17181C" alt="Apache 2.0" />
@@ -45,7 +45,8 @@
                  USER
                   |
                   v
-             GRADIO UI
+    CLOUDFLARE TUNNEL / PRO WEB UI
+          (FastAPI + SSE)
                   |
                   v
           BILGE INTENT ROUTER
@@ -112,8 +113,11 @@ Ayrıntılı modül tasarımı için **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 6. **Görsel Üretme:** Türkçe istemi zenginleştirip oturuma özel çıktı klasörüne PNG üretir; önizleme, indirme ve parametre özetini sunar.
 7. **Görsel İnceleme:** `Qwen2-VL-7B-Instruct` ile OCR, nesne, sahne ve görsel ilişki açıklaması.
 
-**Düşünme Ağırlığı (`Otomatik` / `Low` / `Medium` / `High`) & Düşünme Güvenliği:**
-Modelin ham iç düşünce zinciri (`<think>...</think>`) kullanıcıya doğrudan sızdırılmaz; kod bloklarına dokunmadan temizlenir ve yerine katlanabilir **`🧠 Analiz Özeti`** sunulur.
+**Düşünme Ağırlığı (`Oto` / `Low` / `Medium` / `High`) & Pro Web Arayüzü:**
+- **Fast-Path (`Hızlı Sohbet` / `Low`):** `enable_thinking=False`, kısa Türkçe sistem talimatı ve `max_new_tokens=256` ile anında canlı SSE token akışı.
+- **Derin Düşünme (`Medium` 1024 / `High` 2048):** `<think>...</think>` blokları canlı süre sayacıyla (`🧠 3.4 sn düşünüldü`) katlanabilir şık bir akordeonda gösterilir.
+- **Gerçek Durdurma:** Frontend `AbortController` + backend `/api/stop` (`threading.Event` + `StoppingCriteria`) ile GPU üretimi anında kesilir.
+- **Kişiselleştirme (`⚙️ Ayarlar`, `localStorage`):** 4 renk paleti (**Pro Bakır & Obsidyen** varsayılan, **Gece Safiri**, **Zümrüt Koyu**, **Minimal Açık**), MP3 gerektirmeyen **Web Audio API** bildirim sesi, arka plan sekmesi masaüstü bildirimi (`Notification API`), yazı boyutu, RAG eşiği ve tek tıkla **VRAM Temizle**.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
@@ -144,11 +148,11 @@ Modelin ham iç düşünce zinciri (`<think>...</think>`) kullanıcıya doğruda
 
 ## Kurulum & Kullanım
 
-### Google Colab (Önerilen)
+### Google Colab (Önerilen — Cloudflare Quick Tunnel)
 1. Üstteki **Open in Colab** butonuna tıklayarak [`bilgem_v1.ipynb`](bilgem_v1.ipynb) defterini açın.
 2. **Çalışma zamanı → L4 GPU** (veya A100 / ücretsiz T4 GPU) seçin.
-3. İsteğe bağlı olarak Colab **Secrets** menüsüne `HF_TOKEN` ekleyin.
-4. **Tümünü çalıştır** komutunu verin ve açılan Gradio bağlantısını kullanın.
+3. Colab **Secrets** menüsüne `HF_TOKEN` ekleyin (ekli değilse Hugging Face Giriş Hücresi etkileşimli `login()` kutusu açar).
+4. **Tümünü çalıştır** komutunu verin; FastAPI + Uvicorn başlar, `cloudflared` sessizce indirilir ve tıklanabilir `https://....trycloudflare.com` Pro Web Arayüzü açılır.
 
 ### Yerel Kurulum & Testler
 
@@ -158,7 +162,8 @@ cd Yapay_zeka_uygulamalar-_BL237_FINAL
 python -m venv .venv
 # Windows: .\.venv\Scripts\Activate.ps1 | Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py
+# Yerel sunucu: uvicorn bilgem_core.server:app --host 127.0.0.1 --port 8000
+pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py tests/test_server.py
 ```
 
 Ayrıntılı kurulum için **[docs/INSTALLATION.md](docs/INSTALLATION.md)**, donanım yönetimi için **[docs/HARDWARE.md](docs/HARDWARE.md)** ve sorun giderme için **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** dosyalarına bakın.
@@ -168,7 +173,7 @@ Ayrıntılı kurulum için **[docs/INSTALLATION.md](docs/INSTALLATION.md)**, don
 
 ```text
 Yapay_zeka_uygulamalar-_BL237_FINAL/
-├── bilgem_v1.ipynb                          # Ana Google Colab Gradio defteri (bilgem_core tabanlı)
+├── bilgem_v1.ipynb                          # Ana Google Colab FastAPI + Cloudflare Tunnel defteri
 ├── README.md
 ├── requirements.txt
 ├── .gitignore
@@ -180,10 +185,11 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 │   ├── rag.py                               # DocumentProcessor + BM25Index + HybridRAGPipeline
 │   ├── ground_check.py                      # İddia bazlı BİLGE-Ground Check doğrulayıcı
 │   ├── tools.py                             # AST+SymPy MathEngine, Europe/Istanbul DateTime, WebResearch
-│   ├── modes.py                             # 7 çalışma modu, 4 düşünme seviyesi, Analiz Özeti, AST kontrolü
+│   ├── modes.py                             # 7 çalışma modu, 4 düşünme seviyesi, <think> ayrıştırıcı, AST kontrolü
 │   ├── session.py                           # Oturum izolasyonu (LRU) & TelemetryTracker
 │   ├── engine.py                            # BilgemPlatform (gerçek streaming, iptal, hata eşleme)
-│   └── ui.py                                # Koyu temalı responsive 7 modlu Gradio arayüzü
+│   ├── server.py                            # FastAPI + Uvicorn + SSE + Cloudflare Tunnel başlatıcı
+│   └── web/                                 # Tek Sayfa Pro Web Arayüzü (index.html, styles.css, app.js)
 ├── assets/
 │   ├── architecture.png                     # Sistem mimarisi diyagramı
 │   ├── uretilen_gorsel.png                  # Örnek görsel üretme çıktısı
@@ -201,7 +207,8 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 │   ├── test_memory.py                       # Oturum izolasyonu, LRU temizlik & telemetri
 │   ├── test_hardware.py                     # H100/A100/L4/T4/CPU profilleri, swap & OOM simülasyonu
 │   ├── test_math.py                         # AST+SymPy, enjeksiyon reddi, TR zaman & web araçları
-│   └── test_ui.py                           # 7 mod, streaming, iptal, CSS & notebook JSON/AST
+│   ├── test_ui.py                           # 7 mod, streaming, iptal, notebook JSON/AST doğrulaması
+│   └── test_server.py                       # FastAPI SSE, /api/health, /api/upload, /api/stop, SPA kontrolleri
 └── .github/workflows/
     ├── notebook-validation.yml              # Notebook JSON/AST + bilgem_core pytest + gizlilik CI
     └── ci.yml                               # Depo genel bütünlük ve güvenlik kontrolleri

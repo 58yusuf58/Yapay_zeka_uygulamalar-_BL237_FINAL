@@ -23,7 +23,7 @@ jobs:
       - name: Install lightweight CPU test dependencies
         run: |
           pip install -q pytest pydantic torch --index-url https://download.pytorch.org/whl/cpu || pip install -q pytest pydantic torch
-          pip install -q pymupdf pypdf python-docx httpx beautifulsoup4 sympy psutil pillow fpdf2
+          pip install -q fastapi uvicorn python-multipart pymupdf pypdf python-docx httpx beautifulsoup4 sympy psutil pillow fpdf2
 
       - name: Compile Python modules
         run: |
@@ -55,7 +55,7 @@ jobs:
 
       - name: Run modular bilgem_core test suite (CPU-safe)
         run: |
-          pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py
+          pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py tests/test_server.py
 
       - name: Scan for secrets, tokens, and local paths
         run: |

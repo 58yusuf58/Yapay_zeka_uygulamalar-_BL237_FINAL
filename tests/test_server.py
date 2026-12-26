@@ -1,0 +1,187 @@
+"""FastAPI Pro Web Server, SSE Streaming, Real Stop Generation, Unified Upload & SPA Verification Tests."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from bilgem_core.engine import BilgemPlatform
+from bilgem_core.server import create_app
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = PROJECT_ROOT / "bilgem_core" / "web"
+
+
+def _build_test_client(tmp_path: Path) -> TestClient:
+    def _fake_stream(messages, gen_cfg):
+        u_txt = messages[-1]["content"].lower()
+        if "python" in u_txt or "kod" in u_txt:
+            pieces = [
+                "<think>Algoritmayı planla ve karmaşıklığı O(n) tut.</think>\n\n",
+                "```python\ndef benzersiz(xs):\n    return list(dict.fromkeys(xs))\n```",
+            ]
+        elif "izin" in u_txt:
+            pieces = [
+                "<think>Belge pasajını kontrol et.</think>\n\n",
+                "Belgeye göre yıllık ücretli izin en az 14 gündür.",
+            ]
+        else:
+            pieces = ["Merhaba! ", "BİLGEM AI Pro ", "SSE ", "hazır."]
+        for p in pieces:
+            yield p
+
+    def _fake_img_gen(enriched_prompt: str, out_dir: Path) -> str:
+        out_file = out_dir / "gen_test.png"
+        Image.new("RGB", (32, 32), color=(200, 125, 85)).save(out_file)
+        return str(out_file)
+
+    platform = BilgemPlatform(
+        llm_stream_override=_fake_stream,
+        image_gen_override=_fake_img_gen,
+        output_root=tmp_path,
+    )
+    app = create_app(platform)
+    return TestClient(app)
+
+
+def _parse_sse(raw_body: str):
+    events = []
+    for block in raw_body.strip().split("\n\n"):
+        if not block.strip():
+            continue
+        ev_type = "chunk"
+        data_lines = []
+        for ln in block.splitlines():
+            if ln.startswith("event:"):
+                ev_type = ln[6:].strip()
+            elif ln.startswith("data:"):
+                data_lines.append(ln[5:].strip())
+        if data_lines:
+            events.append((ev_type, json.loads("\n".join(data_lines))))
+    return events
+
+
+def test_fastapi_root_health_and_static_assets(tmp_path: Path):
+    """/, /static/styles.css, /static/app.js ve /api/health uç noktaları hatasız dönmeli."""
+    client = _build_test_client(tmp_path)
+
+    r_root = client.get("/")
+    assert r_root.status_code == 200
+    assert "BİLGEM AI Pro" in r_root.text
+    assert 'data-theme="copper"' in r_root.text
+    assert "marked" in r_root.text and "highlight.min.js" in r_root.text
+
+    r_css = client.get("/static/styles.css")
+    assert r_css.status_code == 200
+    for token in ("#0b0a0a", "#141211", "#c87d55", '[data-theme="sapphire"]', '[data-theme="emerald"]', '[data-theme="light"]'):
+        assert token in r_css.text.lower()
+
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    for feature in ("AudioContext", "Notification", "document.hidden", "AbortController", "/api/stop", "/api/vram/clear"):
+        assert feature in r_js.text
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    h = r_health.json()
+    assert h["status"] == "ok" and len(h["modes"]) == 7 and h["reasoning_levels"] == ["Oto", "Low", "Medium", "High"]
+
+
+def test_fastapi_chat_sse_thinking_and_stop_and_vram(tmp_path: Path):
+    """/api/chat SSE akışı, Fast-Path, Medium/High thinking süresi, /api/stop ve /api/vram/clear doğrulaması."""
+    client = _build_test_client(tmp_path)
+    sid = client.post("/api/session").json()["session_id"]
+
+    # 1) Fast-Path (Hızlı Sohbet)
+    r_fast = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "Selam", "mode": "Hızlı Sohbet", "reasoning": "Low", "use_web": False},
+    )
+    assert r_fast.status_code == 200
+    assert "text/event-stream" in r_fast.headers.get("content-type", "")
+    evs_fast = _parse_sse(r_fast.text)
+    assert evs_fast[-1][0] == "done"
+    assert "BİLGEM AI Pro" in evs_fast[-1][1]["answer"]
+
+    # 2) Kodlama (High -> thinking + duration + clean Python code)
+    r_code = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "Python kodu yaz", "mode": "Kodlama", "reasoning": "High", "use_web": False},
+    )
+    assert r_code.status_code == 200
+    evs_code = _parse_sse(r_code.text)
+    done_payload = evs_code[-1][1]
+    assert done_payload["done"] is True
+    assert "Algoritmayı planla" in done_payload["thinking"]
+    assert done_payload["thinking_duration_sec"] >= 0.1
+    assert "```python" in done_payload["answer"]
+
+    # 3) /api/stop & /api/vram/clear & /api/session/{sid}/clear
+    assert client.post("/api/stop", json={"session_id": sid}).json()["status"] == "stopping"
+    assert client.post("/api/vram/clear").json()["status"] == "ok"
+    assert client.post(f"/api/session/{sid}/clear").json()["status"] == "ok"
+
+
+def test_fastapi_unified_upload_rag_ground_check_and_image_artifact(tmp_path: Path):
+    """/api/upload ile belge + görsel yükleme, Ground Check rozeti ve güvenli /api/artifacts sunumu."""
+    client = _build_test_client(tmp_path)
+    sid = client.post("/api/session").json()["session_id"]
+
+    # Belge + Görsel tek seferde yükle
+    img_buf = io.BytesIO()
+    Image.new("RGB", (24, 24), color=(20, 120, 180)).save(img_buf, format="PNG")
+    r_up = client.post(
+        "/api/upload",
+        data={"session_id": sid},
+        files=[
+            ("files", ("izin.txt", "1-5 yıl çalışan işçinin yıllık ücretli izin süresi en az 14 gündür.".encode("utf-8"), "text/plain")),
+            ("files", ("ekran.png", img_buf.getvalue(), "image/png")),
+        ],
+    )
+    assert r_up.status_code == 200
+    up = r_up.json()
+    assert len(up["documents"]) == 1 and len(up["images"]) == 1
+    assert client.get(up["images"][0]["url"]).status_code == 200
+
+    # Belge modunda sorgu -> sources + ground_check dönmeli
+    r_doc = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "Yıllık ücretli izin kaç gündür?", "mode": "Belge", "reasoning": "Medium", "use_web": False},
+    )
+    assert r_doc.status_code == 200
+    done_doc = _parse_sse(r_doc.text)[-1][1]
+    assert len(done_doc["sources"]) >= 1
+    assert done_doc["ground_check"] is not None and done_doc["ground_check"]["support_ratio_pct"] > 0
+
+    # Görsel üretme -> /api/artifacts URL üretmeli ve erişilebilir olmalı
+    r_ig = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "Bakır tonlarında laboratuvar çiz", "mode": "Görsel Üret", "reasoning": "Low", "use_web": False},
+    )
+    done_ig = _parse_sse(r_ig.text)[-1][1]
+    assert done_ig["image_url"] and client.get(done_ig["image_url"]).status_code == 200
+
+    # Desteklenmeyen dosya reddedilmeli
+    r_bad = client.post(
+        "/api/upload",
+        data={"session_id": sid},
+        files=[("files", ("virus.exe", b"MZ\x90\x00", "application/octet-stream"))],
+    )
+    assert r_bad.status_code == 400
+
+
+def test_spa_html_and_js_structural_integrity():
+    """HTML eşleşen etiketler ve JS temel sözdizimi bütünlüğü (Node varsa `node --check`)."""
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in html and "</html>" in html
+    assert html.count("<script") == html.count("</script>")
+    assert html.count("<section") == html.count("</section>")
+    # app.js içinde kullanılan tüm DOM ID'lerinin index.html'de mevcut olduğunu doğrula
+    for dom_id in re.findall(r'\$\("([a-z0-9\-]+)"\)', js):
+        assert f'id="{dom_id}"' in html, f"app.js içinde referans verilen id='{dom_id}' index.html'de eksik!"

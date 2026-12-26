@@ -583,58 +583,147 @@ class BilgemPlatform:
                     val = solved["result"]
                     val_str = f"{val:g}" if isinstance(val, (int, float)) else str(val)
                     summary = build_analysis_summary(decision)
-                    final_txt = (
-                        f"{summary}\n\n"
+                    clean_body = (
                         f"Hesaplama (`{solved['expression']}`): **{val_str}**\n\n"
                         f"*Doğrulama motoru: {solved['engine']}*"
                     )
+                    final_txt = f"{summary}\n\n{clean_body}"
+                    dur_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
                     session.history.append({"role": "user", "content": msg})
                     session.history.append({"role": "assistant", "content": final_txt})
-                    yield {"text": final_txt, "image_path": None, "decision": dec_dict, "done": True, "metrics": {"duration_ms": round((time.perf_counter() - t_turn) * 1000.0, 2)}}
+                    yield {
+                        "text": final_txt,
+                        "answer": clean_body,
+                        "thinking": "",
+                        "thinking_open": False,
+                        "thinking_duration_sec": 0.0,
+                        "sources": [],
+                        "ground_check": None,
+                        "image_path": None,
+                        "decision": dec_dict,
+                        "done": True,
+                        "metrics": {"duration_ms": dur_ms, "total_turn_ms": dur_ms},
+                    }
                     return
 
             # 2) Deterministik Türkiye Tarih & Saat
             if decision.requires_datetime:
                 dt_res = self.datetime_tool.answer_query(msg)
                 summary = build_analysis_summary(decision)
-                final_txt = f"{summary}\n\n{dt_res['answer']}"
+                clean_body = dt_res["answer"]
+                final_txt = f"{summary}\n\n{clean_body}"
+                dur_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
                 session.history.append({"role": "user", "content": msg})
                 session.history.append({"role": "assistant", "content": final_txt})
-                yield {"text": final_txt, "image_path": None, "decision": dec_dict, "done": True, "metrics": {"duration_ms": round((time.perf_counter() - t_turn) * 1000.0, 2)}}
+                yield {
+                    "text": final_txt,
+                    "answer": clean_body,
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": True,
+                    "metrics": {"duration_ms": dur_ms, "total_turn_ms": dur_ms},
+                }
                 return
 
             # 3) Görsel İnceleme (Qwen2-VL-7B)
             if decision.requires_vision:
                 if not image_path:
-                    final_txt = "Görsel İnceleme modu için sol panelden bir görsel (PNG/JPG/WEBP) yükleyin."
-                    yield {"text": final_txt, "image_path": None, "decision": dec_dict, "done": True, "metrics": {}}
+                    final_txt = "Görsel İnceleme modu için mesaj kutusundaki **📎 Ataş** butonundan bir görsel (PNG/JPG/WEBP) ekleyin."
+                    yield {
+                        "text": final_txt,
+                        "answer": final_txt,
+                        "thinking": "",
+                        "thinking_open": False,
+                        "thinking_duration_sec": 0.0,
+                        "sources": [],
+                        "ground_check": None,
+                        "image_path": None,
+                        "decision": dec_dict,
+                        "done": True,
+                        "metrics": {},
+                    }
                     return
                 session.uploaded_images.append(image_path)
-                yield {"text": "*Görsel inceleniyor (Qwen2-VL-7B)...*", "image_path": None, "decision": dec_dict, "done": False, "metrics": {}}
+                yield {
+                    "text": "*Görsel inceleniyor (Qwen2-VL-7B)...*",
+                    "answer": "*Görsel inceleniyor (Qwen2-VL-7B)...*",
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": False,
+                    "metrics": {},
+                }
                 ans = self.analyze_image(image_path, msg)
                 summary = build_analysis_summary(decision)
                 final_txt = f"{summary}\n\n{ans}"
+                dur_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
                 session.history.append({"role": "user", "content": msg or "Görseli incele"})
                 session.history.append({"role": "assistant", "content": final_txt})
-                yield {"text": final_txt, "image_path": None, "decision": dec_dict, "done": True, "metrics": {"duration_ms": round((time.perf_counter() - t_turn) * 1000.0, 2)}}
+                yield {
+                    "text": final_txt,
+                    "answer": ans,
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": True,
+                    "metrics": {"duration_ms": dur_ms, "total_turn_ms": dur_ms},
+                }
                 return
 
             # 4) Görsel Üretme (SDXL-Turbo / SDXL 1.0)
             if decision.requires_image_generation:
-                yield {"text": "*İstem zenginleştiriliyor ve görsel üretiliyor...*", "image_path": None, "decision": dec_dict, "done": False, "metrics": {}}
+                yield {
+                    "text": "*İstem zenginleştiriliyor ve görsel üretiliyor...*",
+                    "answer": "*İstem zenginleştiriliyor ve görsel üretiliyor...*",
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": False,
+                    "metrics": {},
+                }
                 meta = self.generate_image(msg, session)
                 summary = build_analysis_summary(decision)
-                final_txt = (
-                    f"{summary}\n\n"
+                clean_body = (
                     f"Görsel üretildi ve oturum klasörüne kaydedildi.\n\n"
                     f"- **Model:** `{meta['model']}`\n"
                     f"- **Çözünürlük / Adım:** `{meta['resolution']}` · `{meta['steps']} adım` (CFG `{meta['guidance']}`)\n"
                     f"- **Zenginleştirilen İstem:** `{meta['enriched_prompt']}`\n"
                     f"- **Süre:** `{meta['duration_ms']} ms`"
                 )
+                final_txt = f"{summary}\n\n{clean_body}"
+                meta["total_turn_ms"] = round((time.perf_counter() - t_turn) * 1000.0, 2)
                 session.history.append({"role": "user", "content": msg})
                 session.history.append({"role": "assistant", "content": final_txt})
-                yield {"text": final_txt, "image_path": meta["path"], "decision": dec_dict, "done": True, "metrics": meta}
+                yield {
+                    "text": final_txt,
+                    "answer": clean_body,
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": meta["path"],
+                    "decision": dec_dict,
+                    "done": True,
+                    "metrics": meta,
+                }
                 return
 
             # 5) Hibrit RAG + İsteğe Bağlı Web Araştırması
@@ -649,17 +738,31 @@ class BilgemPlatform:
                 self.telemetry.record("rag_search", rag_ms, extra={"hits": len(rag_sources)})
 
             # Belge İnceleme modunda kaynak yoksa kesinlikle belge dışı üretim yapma!
-            if (manual_mode == "Belge İnceleme" or decision.intent == "document_analysis") and not rag_sources:
+            if (manual_mode in ("Belge İnceleme", "Belge") or decision.intent == "document_analysis") and not rag_sources:
                 summary = build_analysis_summary(decision, rag_count=0)
-                final_txt = (
-                    f"{summary}\n\n"
+                clean_body = (
                     "Yüklenen belgeler arasında bu soruyla eşleşen yeterli kaynak pasajı bulunamadı "
                     "(Belge İnceleme modunda belge dışı bilgi üretilmez). "
-                    "Lütfen sol panelden ilgili PDF/DOCX/TXT belgesini yükleyin veya benzerlik eşiğini düşürün."
+                    "Lütfen mesaj kutusundaki **📎 Ataş** butonundan ilgili PDF/DOCX/TXT belgesini ekleyin "
+                    "veya Ayarlar'dan benzerlik eşiğini düşürün."
                 )
+                final_txt = f"{summary}\n\n{clean_body}"
+                dur_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
                 session.history.append({"role": "user", "content": msg})
                 session.history.append({"role": "assistant", "content": final_txt})
-                yield {"text": final_txt, "image_path": None, "decision": dec_dict, "done": True, "metrics": {}}
+                yield {
+                    "text": final_txt,
+                    "answer": clean_body,
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": True,
+                    "metrics": {"duration_ms": dur_ms, "total_turn_ms": dur_ms},
+                }
                 return
 
             if decision.requires_web and manual_mode != "Belge İnceleme":
@@ -727,12 +830,21 @@ class BilgemPlatform:
             raw_acc = ""
             gen = self._stream_llm_tokens(llm_messages, gen_cfg, session.cancel_event)
             stream_metrics: Dict[str, Any] = {}
+            think_started_at: Optional[float] = None
+            think_ended_at: Optional[float] = None
             try:
                 while True:
                     piece = next(gen)
                     raw_acc += piece
+                    live_think = ""
+                    live_ans = ""
+                    think_open = False
                     if enable_thinking:
                         live_think, live_ans, think_open = extract_thinking_and_answer(raw_acc)
+                        if (live_think or think_open) and think_started_at is None:
+                            think_started_at = time.perf_counter()
+                        if think_started_at is not None and not think_open and think_ended_at is None and live_think:
+                            think_ended_at = time.perf_counter()
                         if think_open and live_think:
                             live_out = format_thinking_details(live_think, in_progress=True)
                         elif live_think and live_ans:
@@ -742,20 +854,49 @@ class BilgemPlatform:
                         else:
                             live_out = live_ans
                     else:
-                        live_out = strip_internal_reasoning(raw_acc)
-                    if live_out:
-                        yield {"text": live_out, "image_path": None, "decision": dec_dict, "done": False, "metrics": {}}
+                        live_ans = strip_internal_reasoning(raw_acc)
+                        live_out = live_ans
+
+                    live_think_sec = (
+                        round(((think_ended_at or time.perf_counter()) - think_started_at), 1)
+                        if think_started_at is not None
+                        else 0.0
+                    )
+                    if live_out or live_think:
+                        yield {
+                            "text": live_out,
+                            "answer": live_ans,
+                            "thinking": live_think,
+                            "thinking_open": think_open,
+                            "thinking_duration_sec": live_think_sec,
+                            "sources": [],
+                            "ground_check": None,
+                            "image_path": None,
+                            "decision": dec_dict,
+                            "done": False,
+                            "metrics": {},
+                        }
             except StopIteration as stop:
                 stream_metrics = stop.value or {}
 
             thinking_block = ""
+            final_think_txt = ""
             if enable_thinking:
                 think_txt, clean_answer, _ = extract_thinking_and_answer(raw_acc)
                 clean_answer = clean_answer.strip()
-                if think_txt:
-                    thinking_block = format_thinking_details(think_txt, in_progress=False)
+                final_think_txt = think_txt.strip()
+                if final_think_txt:
+                    if think_started_at is not None and think_ended_at is None:
+                        think_ended_at = time.perf_counter()
+                    thinking_block = format_thinking_details(final_think_txt, in_progress=False)
             else:
                 clean_answer = strip_internal_reasoning(raw_acc).strip()
+
+            final_think_sec = (
+                round(max(0.1, (think_ended_at or time.perf_counter()) - think_started_at), 1)
+                if (final_think_txt and think_started_at is not None)
+                else 0.0
+            )
 
             if not clean_answer:
                 clean_answer = (
@@ -776,9 +917,11 @@ class BilgemPlatform:
             # 8) BİLGE-Ground Check (RAG/Web kaynakları varsa)
             ground_block = ""
             ground_pct: Optional[float] = None
+            ground_dict: Optional[Dict[str, Any]] = None
             if all_sources and not session.cancel_event.is_set():
                 report = self.ground_checker.verify(clean_answer, all_sources)
                 ground_pct = report.support_ratio_pct
+                ground_dict = report.model_dump()
                 ground_block = "\n\n" + self.ground_checker.format_report_block(report)
 
             sources_block = (
@@ -808,8 +951,21 @@ class BilgemPlatform:
 
             total_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
             stream_metrics["total_turn_ms"] = total_ms
+            stream_metrics["thinking_duration_sec"] = final_think_sec
             self.telemetry.record("chat_turn", total_ms, ttft_ms=stream_metrics.get("ttft_ms"), tokens_per_sec=stream_metrics.get("tokens_per_sec"))
-            yield {"text": final_text, "image_path": None, "decision": dec_dict, "done": True, "metrics": stream_metrics}
+            yield {
+                "text": final_text,
+                "answer": f"{clean_answer}{ast_note}{web_note}",
+                "thinking": final_think_txt,
+                "thinking_open": False,
+                "thinking_duration_sec": final_think_sec,
+                "sources": [s.model_dump() for s in all_sources[: session.settings.max_sources_display]],
+                "ground_check": ground_dict,
+                "image_path": None,
+                "decision": dec_dict,
+                "done": True,
+                "metrics": stream_metrics,
+            }
 
         except Exception as exc:
             logger.exception("stream_turn hatası: %s", exc)

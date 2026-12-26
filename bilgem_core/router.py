@@ -201,7 +201,9 @@ MANUAL_MODE_TO_INTENT: Dict[str, IntentLabel] = {
     "Belge İnceleme": "document_analysis",
     "Belge": "document_analysis",
     "Görsel Üretme": "image_generation",
+    "Görsel Üret": "image_generation",
     "Görsel İnceleme": "image_understanding",
+    "Görsel İncele": "image_understanding",
 }
 
 

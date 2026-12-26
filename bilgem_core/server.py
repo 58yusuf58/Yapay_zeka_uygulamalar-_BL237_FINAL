@@ -1,0 +1,576 @@
+"""
+BİLGEM AI Pro — FastAPI + Uvicorn + SSE Streaming + Cloudflare Quick Tunnel Sunucusu (`bilgem_core.server`).
+
+Özellikler:
+  - Gradio bağımlılığı olmadan saf, hızlı Tek Sayfa Web Arayüzü (`bilgem_core/web/`)
+  - Server-Sent Events (`StreamingResponse`) canlı akış + gerçek GPU durdurma (`/api/stop` + `AbortController` + `StoppingCriteria`)
+  - Birleşik belge (PDF/DOCX/TXT/MD/CSV) & görsel (PNG/JPG/WEBP) yükleme (`/api/upload`)
+  - Oturum izolasyonu, canlı GPU/VRAM sağlık kontrolü (`/api/health`), manuel VRAM temizliği (`/api/vram/clear`)
+  - Colab için sıfır port çakışmalı sunucu + Cloudflare Quick Tunnel başlatıcısı (`start_colab_web_server`)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from bilgem_core.engine import BilgemPlatform, map_user_friendly_error
+from bilgem_core.rag import ALLOWED_DOC_EXTENSIONS, MAX_FILE_SIZE_BYTES, sanitize_filename
+
+logger = logging.getLogger("bilgem.server")
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+COMPACT_MODES: List[Dict[str, str]] = [
+    {"id": "Otomatik", "label": "Otomatik", "desc": "BİLGE-1B niyet yönlendirici"},
+    {"id": "Hızlı Sohbet", "label": "Hızlı Sohbet", "desc": "1–3 sn Fast-Path (256 token)"},
+    {"id": "Araştırma", "label": "Araştırma", "desc": "Hibrit RAG + Web + Ground Check"},
+    {"id": "Kodlama", "label": "Kodlama", "desc": "Kod üretimi + AST doğrulama"},
+    {"id": "Belge", "label": "Belge", "desc": "Yalnızca yüklenen belgelere dayalı"},
+    {"id": "Görsel Üret", "label": "Görsel Üret", "desc": "SDXL-Turbo / SDXL 1.0"},
+    {"id": "Görsel İncele", "label": "Görsel İncele", "desc": "Qwen2-VL-7B görsel/OCR analizi"},
+]
+COMPACT_REASONING: List[str] = ["Oto", "Low", "Medium", "High"]
+
+# Canlı Colab oturumunda yeniden başlatmalarda temiz kapanış için sunucu/tünel tutamaçları
+_RUNTIME_HANDLES: Dict[str, Any] = {"server": None, "thread": None, "tunnel": None}
+
+
+class ChatStreamRequest(BaseModel):
+    session_id: str = Field(default="default", min_length=1, max_length=120)
+    message: str = Field(default="", max_length=32000)
+    mode: str = Field(default="Otomatik", max_length=64)
+    reasoning: str = Field(default="Oto", max_length=32)
+    use_web: bool = Field(default=True)
+    similarity_threshold: float = Field(default=0.25, ge=0.05, le=0.90)
+    image_name: Optional[str] = Field(default=None, max_length=200)
+
+
+class StopRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=120)
+
+
+def _sse_frame(event: str, payload: Dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _safe_session_id(raw: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_\-]", "", (raw or "").strip())
+    return cleaned[:96] or "default"
+
+
+def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
+    """`BilgemPlatform` örneğini FastAPI + SSE + Pro Web Arayüzüne bağlar."""
+    state: Dict[str, Optional[BilgemPlatform]] = {"platform": platform}
+
+    def get_platform() -> BilgemPlatform:
+        if state["platform"] is None:
+            import torch
+
+            state["platform"] = BilgemPlatform(load_real_embedder=torch.cuda.is_available())
+        return state["platform"]
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        get_platform()
+        yield
+
+    app = FastAPI(
+        title="BİLGEM AI Pro",
+        version="5.2.0",
+        description="TÜBİTAK Bilge-1B Merkez Router + Hibrit RAG + BİLGE-Ground Check + Qwen3 + FastAPI SSE",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    if WEB_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_index():
+        index_file = WEB_DIR / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(status_code=404, detail="Web arayüzü dosyası bulunamadı.")
+        return FileResponse(
+            str(index_file),
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+            },
+        )
+
+    @app.get("/api/health")
+    async def api_health() -> Dict[str, Any]:
+        plat = get_platform()
+        rt = plat.models.get_runtime_status()
+        hw = plat.models.info
+        tel = plat.telemetry.summary()
+        active_llm = rt["loaded_models"].get("llm") or plat.models.profile.llm_model_id
+        short_llm = active_llm.split("/")[-1]
+        return {
+            "status": "ok",
+            "version": "5.2.0",
+            "gpu_name": rt["gpu_name"],
+            "cuda_available": rt["cuda_available"],
+            "tier": rt["tier"],
+            "display_name": rt["display_name"],
+            "vram_used_gb": rt["vram_used_gb"],
+            "vram_total_gb": rt["vram_total_gb"],
+            "vram_free_gb": rt["vram_free_gb"],
+            "ram_total_gb": rt["ram_total_gb"],
+            "process_ram_gb": tel["process_ram_gb"],
+            "tf32_enabled": hw.tf32_enabled,
+            "compute_dtype": rt["compute_dtype"],
+            "active_model": short_llm,
+            "loaded_models": rt["loaded_models"],
+            "active_sessions": plat.sessions.active_count(),
+            "oom_events": rt["oom_events"],
+            "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""),
+            "modes": COMPACT_MODES,
+            "reasoning_levels": COMPACT_REASONING,
+        }
+
+    @app.post("/api/session")
+    async def api_create_session() -> Dict[str, str]:
+        plat = get_platform()
+        sid = plat.sessions.create_session_id()
+        plat.sessions.get_or_create(sid)
+        return {"session_id": sid}
+
+    @app.post("/api/session/{session_id}/clear")
+    async def api_clear_session(session_id: str) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        session = plat.sessions.get_or_create(sid)
+        session.cancel_event.set()
+        session.reset_chat()
+        return {"status": "ok", "session_id": sid}
+
+    @app.post("/api/stop")
+    async def api_stop_generation(req: StopRequest) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(req.session_id)
+        session = plat.sessions.get_or_create(sid)
+        session.cancel_event.set()
+        return {"status": "stopping", "session_id": sid}
+
+    @app.post("/api/vram/clear")
+    async def api_clear_vram() -> Dict[str, Any]:
+        plat = get_platform()
+        res = plat.models.clear_vram(keep=("embedding",), force=True)
+        rt = plat.models.get_runtime_status()
+        return {
+            "status": "ok",
+            "unloaded": res.get("unloaded", []),
+            "skipped_in_use": res.get("skipped_in_use", []),
+            "vram_used_gb": rt["vram_used_gb"],
+            "vram_free_gb": rt["vram_free_gb"],
+            "vram_total_gb": rt["vram_total_gb"],
+        }
+
+    @app.post("/api/upload")
+    async def api_upload(
+        files: List[UploadFile] = File(...),
+        session_id: str = Form(default="default"),
+    ) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        session = plat.sessions.get_or_create(sid)
+
+        if not files:
+            raise HTTPException(status_code=400, detail="Yüklenecek dosya seçilmedi.")
+
+        docs_ok: List[Dict[str, Any]] = []
+        imgs_ok: List[Dict[str, Any]] = []
+        errors: List[str] = []
+
+        for up in files:
+            raw_name = up.filename or "dosya"
+            ext = Path(raw_name).suffix.lower()
+            try:
+                data = await up.read()
+                if ext in ALLOWED_IMAGE_EXTENSIONS:
+                    if not data:
+                        raise ValueError("Boş görsel dosyası.")
+                    if len(data) > MAX_IMAGE_BYTES:
+                        raise ValueError("Görsel boyutu 15 MB sınırını aşıyor.")
+                    safe_name = sanitize_filename(raw_name)
+                    with Image.open(io.BytesIO(data)) as im:
+                        im.verify()
+                    stamp = int(time.time() * 1000)
+                    stored_name = f"img_{stamp}_{safe_name}"
+                    out_path = session.artifact_dir / stored_name
+                    out_path.write_bytes(data)
+                    session.uploaded_images.append(str(out_path))
+                    imgs_ok.append(
+                        {
+                            "kind": "image",
+                            "name": safe_name,
+                            "stored_name": stored_name,
+                            "url": f"/api/artifacts/{sid}/{stored_name}",
+                            "size_bytes": len(data),
+                        }
+                    )
+                elif ext in ALLOWED_DOC_EXTENSIONS:
+                    if len(data) > MAX_FILE_SIZE_BYTES:
+                        raise ValueError("Belge boyutu 20 MB sınırını aşıyor.")
+                    res = session.rag.add_file_bytes(raw_name, data)
+                    plat.telemetry.record("doc_index", res["total_ms"], extra={"source": res["source"]})
+                    docs_ok.append(
+                        {
+                            "kind": "document",
+                            "name": res["source"],
+                            "pages": res["pages"],
+                            "chunks": res["chunks_added"],
+                            "total_ms": res["total_ms"],
+                            "injection_warnings": res["injection_warnings"],
+                        }
+                    )
+                else:
+                    allowed_all = sorted(ALLOWED_DOC_EXTENSIONS | ALLOWED_IMAGE_EXTENSIONS)
+                    raise ValueError(f"Desteklenmeyen dosya türü ({ext}). İzin verilenler: {', '.join(allowed_all)}")
+            except Exception as exc:
+                errors.append(f"{raw_name}: {map_user_friendly_error(exc)}")
+
+        if not docs_ok and not imgs_ok and errors:
+            raise HTTPException(status_code=400, detail=" ; ".join(errors))
+
+        return {
+            "status": "ok",
+            "session_id": sid,
+            "documents": docs_ok,
+            "images": imgs_ok,
+            "errors": errors,
+            "active_sources": session.rag.list_sources(),
+        }
+
+    @app.delete("/api/session/{session_id}/document/{source_name}")
+    async def api_remove_document(session_id: str, source_name: str) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        session = plat.sessions.get_or_create(sid)
+        clean_src = sanitize_filename(source_name)
+        before = len(session.rag.chunks)
+        session.rag.chunks = [c for c in session.rag.chunks if c.source != clean_src]
+        session.rag.rebuild_index()
+        return {
+            "status": "ok",
+            "removed_chunks": max(0, before - len(session.rag.chunks)),
+            "active_sources": session.rag.list_sources(),
+        }
+
+    @app.get("/api/artifacts/{session_id}/{filename}")
+    async def api_get_artifact(session_id: str, filename: str):
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        session = plat.sessions.get_or_create(sid)
+        safe_fn = sanitize_filename(filename)
+        target = (session.artifact_dir / safe_fn).resolve()
+        base = session.artifact_dir.resolve()
+        if base not in target.parents or not target.is_file():
+            raise HTTPException(status_code=404, detail="Dosya bulunamadı.")
+        return FileResponse(str(target))
+
+    @app.post("/api/chat")
+    async def api_chat_stream(req: ChatStreamRequest, request: Request):
+        plat = get_platform()
+        sid = _safe_session_id(req.session_id)
+        session = plat.sessions.get_or_create(sid)
+        session.settings.similarity_threshold = float(req.similarity_threshold)
+
+        image_path: Optional[str] = None
+        if req.image_name:
+            safe_img = sanitize_filename(req.image_name)
+            cand = (session.artifact_dir / safe_img).resolve()
+            if session.artifact_dir.resolve() in cand.parents and cand.is_file():
+                image_path = str(cand)
+
+        if not (req.message or "").strip() and not image_path:
+            raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
+
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[Optional[Tuple[str, Dict[str, Any]]]] = asyncio.Queue()
+
+        def _producer() -> None:
+            try:
+                for ev in plat.stream_turn(
+                    session_id=sid,
+                    message=req.message,
+                    manual_mode=req.mode,
+                    reasoning_choice=req.reasoning,
+                    image_path=image_path,
+                    use_web=bool(req.use_web),
+                ):
+                    img_url: Optional[str] = None
+                    if ev.get("image_path"):
+                        img_name = Path(ev["image_path"]).name
+                        img_url = f"/api/artifacts/{sid}/{img_name}"
+
+                    payload: Dict[str, Any] = {
+                        "text": ev.get("text", ""),
+                        "answer": ev.get("answer", ev.get("text", "")),
+                        "thinking": ev.get("thinking", ""),
+                        "thinking_open": bool(ev.get("thinking_open", False)),
+                        "thinking_duration_sec": float(ev.get("thinking_duration_sec", 0.0)),
+                        "sources": ev.get("sources", []),
+                        "ground_check": ev.get("ground_check"),
+                        "image_url": img_url,
+                        "decision": ev.get("decision"),
+                        "done": bool(ev.get("done", False)),
+                        "metrics": ev.get("metrics", {}),
+                        "cancelled": bool(session.cancel_event.is_set()),
+                    }
+                    ev_type = "done" if payload["done"] else "chunk"
+                    loop.call_soon_threadsafe(queue.put_nowait, (ev_type, payload))
+            except Exception as exc:
+                logger.exception("SSE akış hatası: %s", exc)
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    ("error", {"detail": map_user_friendly_error(exc), "done": True}),
+                )
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        worker = threading.Thread(target=_producer, daemon=True)
+        worker.start()
+
+        async def _event_generator():
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        session.cancel_event.set()
+                        break
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=0.4)
+                    except asyncio.TimeoutError:
+                        continue
+                    if item is None:
+                        break
+                    ev_type, payload = item
+                    yield _sse_frame(ev_type, payload)
+            except (asyncio.CancelledError, GeneratorExit):
+                session.cancel_event.set()
+                raise
+            finally:
+                if worker.is_alive() and session.cancel_event.is_set():
+                    worker.join(timeout=1.5)
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    return app
+
+
+def _is_port_open(port: int, host: str = "127.0.0.1") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.35)
+        return s.connect_ex((host, port)) == 0
+
+
+def stop_web_server(port: int = 8000) -> None:
+    """Önceki Uvicorn sunucusunu, Cloudflare tünelini ve varsa harici port çakışmasını temizler."""
+    tunnel = _RUNTIME_HANDLES.get("tunnel")
+    if tunnel is not None:
+        try:
+            tunnel.terminate()
+            tunnel.wait(timeout=3)
+        except Exception:
+            try:
+                tunnel.kill()
+            except Exception:
+                pass
+        _RUNTIME_HANDLES["tunnel"] = None
+
+    srv = _RUNTIME_HANDLES.get("server")
+    th = _RUNTIME_HANDLES.get("thread")
+    if srv is not None:
+        srv.should_exit = True
+        if th is not None and th.is_alive():
+            th.join(timeout=4)
+        _RUNTIME_HANDLES["server"] = None
+        _RUNTIME_HANDLES["thread"] = None
+
+    # Linux/Colab ortamında eski cloudflared süreçlerini temizle
+    if os.name != "nt":
+        subprocess.run(["pkill", "-f", "cloudflared"], stderr=subprocess.DEVNULL, check=False)
+        # Port hâlâ başka bir süreç tarafından tutuluyorsa (kendi PID'imizi öldürmeden) boşalt
+        if _is_port_open(port):
+            my_pid = str(os.getpid())
+            probe = subprocess.run(
+                ["fuser", f"{port}/tcp"], capture_output=True, text=True, check=False
+            )
+            pids = [p.strip() for p in (probe.stdout or "").split() if p.strip().isdigit() and p.strip() != my_pid]
+            if pids:
+                subprocess.run(["fuser", "-k", f"{port}/tcp"], stderr=subprocess.DEVNULL, check=False)
+                time.sleep(0.8)
+
+
+def _ensure_cloudflared() -> str:
+    """`cloudflared` kurulu değilse sessizce indirir ve çalıştırılabilir yolunu döndürür."""
+    existing = shutil.which("cloudflared")
+    if existing:
+        return existing
+    target = Path("/usr/local/bin/cloudflared")
+    if target.is_file():
+        return str(target)
+    url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    urllib.request.urlretrieve(url, str(target))
+    target.chmod(0o755)
+    return str(target)
+
+
+def start_colab_web_server(
+    platform: BilgemPlatform,
+    port: int = 8000,
+    open_tunnel: bool = True,
+) -> Dict[str, Any]:
+    """
+    FastAPI + Uvicorn sunucusunu mevcut `BilgemPlatform` örneğiyle başlatır (çift VRAM kullanmaz)
+    ve Cloudflare Quick Tunnel (`https://....trycloudflare.com`) bağlantısını ekranda gösterir.
+    """
+    import uvicorn
+
+    stop_web_server(port=port)
+    app = create_app(platform)
+
+    config = uvicorn.Config(
+        app,
+        host="0.0.0.0",
+        port=port,
+        log_level="warning",
+        access_log=False,
+    )
+    server = uvicorn.Server(config)
+    server.install_signal_handlers = lambda: None  # type: ignore[assignment]
+
+    th = threading.Thread(target=server.run, daemon=True, name="bilgem-uvicorn")
+    th.start()
+    _RUNTIME_HANDLES["server"] = server
+    _RUNTIME_HANDLES["thread"] = th
+
+    # Sağlık kontrolü bekle
+    ready = False
+    deadline = time.time() + 25.0
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
+                if resp.status == 200:
+                    ready = True
+                    break
+        except Exception:
+            time.sleep(0.3)
+
+    if not ready:
+        raise RuntimeError(f"FastAPI sunucusu 127.0.0.1:{port} üzerinde başlatılamadı.")
+
+    public_url: Optional[str] = None
+    if open_tunnel:
+        cf_bin = _ensure_cloudflared()
+        tunnel_proc = subprocess.Popen(
+            [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        _RUNTIME_HANDLES["tunnel"] = tunnel_proc
+
+        url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+        t_end = time.time() + 35.0
+        while time.time() < t_end and tunnel_proc.stdout is not None:
+            line = tunnel_proc.stdout.readline()
+            if not line:
+                break
+            m = url_re.search(line)
+            if m:
+                public_url = m.group(0)
+                break
+
+        if not public_url:
+            raise RuntimeError("Cloudflare Quick Tunnel (trycloudflare.com) bağlantısı alınamadı.")
+
+        # Tünel stdout akışını arka planda tüketerek pipe dolmasını önle
+        def _drain(proc: subprocess.Popen) -> None:
+            if proc.stdout is None:
+                return
+            for _ in proc.stdout:
+                pass
+
+        threading.Thread(target=_drain, args=(tunnel_proc,), daemon=True).start()
+
+        print(f"\nBİLGEM AI Pro Canlı Web Arayüzü: {public_url}\n", flush=True)
+        try:
+            from IPython.display import HTML, display
+
+            rt = platform.models.get_runtime_status()
+            display(
+                HTML(
+                    '<div style="padding:18px 22px;border-radius:14px;background:#0B0A0A;'
+                    'border:1.5px solid #C87D55;color:#ECE8E3;font-family:Inter,system-ui,sans-serif;margin:10px 0;">'
+                    '<div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#C87D55;font-weight:700;">'
+                    f'BİLGEM AI Pro · {rt["display_name"]}</div>'
+                    '<div style="margin-top:8px;font-size:15px;">Canlı Web Arayüzü Hazır: '
+                    f'<a href="{public_url}" target="_blank" style="color:#DF9A73;font-weight:700;text-decoration:underline;">'
+                    f'{public_url}</a></div>'
+                    '<div style="margin-top:6px;font-size:12px;color:#A19A94;">'
+                    'Not: Yeni açılan trycloudflare.com adresi DNS yayılımı için 3–5 sn sonra yanıt vermezse sayfayı yenileyin.'
+                    '</div></div>'
+                )
+            )
+        except Exception:
+            pass
+
+    return {
+        "local_url": f"http://127.0.0.1:{port}",
+        "public_url": public_url,
+        "status": "running",
+    }
+
+
+# Doğrudan `uvicorn bilgem_core.server:app` CLI çalıştırması için
+app = create_app()
+
+__all__ = [
+    "app",
+    "create_app",
+    "stop_web_server",
+    "start_colab_web_server",
+    "COMPACT_MODES",
+    "COMPACT_REASONING",
+]

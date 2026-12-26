@@ -23,6 +23,7 @@ from bilgem_core.modes import (
 )
 from bilgem_core.session import SessionManager, TelemetryTracker
 from bilgem_core.engine import BilgemPlatform
+from bilgem_core.server import create_app, start_colab_web_server, stop_web_server
 from bilgem_core.ui import build_gradio_app, build_ui, launch_gradio_app
 
 __all__ = [
@@ -48,6 +49,9 @@ __all__ = [
     "SessionManager",
     "TelemetryTracker",
     "BilgemPlatform",
+    "create_app",
+    "start_colab_web_server",
+    "stop_web_server",
     "build_gradio_app",
     "build_ui",
     "launch_gradio_app",

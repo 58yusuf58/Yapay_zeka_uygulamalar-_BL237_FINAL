@@ -216,18 +216,16 @@ def test_ui_palette_controls_and_notebook_json_ast_validation(tmp_path: Path):
                 for alias in node.names:
                     assert hasattr(mod, alias.name), f"{node.module} içinde {alias.name} eksik"
 
-    # Colab klonlama hücresinde temiz yenileme & sys.modules önbellek temizliği olmalı
+    # Colab klonlama hücresinde temiz yenileme, PYTORCH_CUDA_ALLOC_CONF & sys.modules önbellek temizliği olmalı
     repo_src = "".join(code_cells[cell_ids.index("bl237_repo")]["source"])
     assert "shutil.rmtree" in repo_src and "sys.modules.pop" in repo_src and "invalidate_caches" in repo_src
+    assert "expandable_segments:True" in repo_src
 
-    # launch_gradio_app imzası & Gradio kuruluysa gerçek Blocks dry-run kontrolü
-    import importlib.util, inspect
-    sig = inspect.signature(launch_gradio_app)
-    assert "platform" in sig.parameters and "share" in sig.parameters
-    if importlib.util.find_spec("gradio") is not None:
-        import gradio as gr
-        from bilgem_core.ui import build_ui
-        demo = build_ui(platform)
-        assert isinstance(demo, gr.Blocks)
-        assert getattr(demo, "_bilgem_theme", None) is not None
-        assert getattr(demo, "_bilgem_css", "") == CUSTOM_CSS
+    # UI hücresi FastAPI + Cloudflare Tunnel sunucusunu (start_colab_web_server) çağırmalı
+    ui_src = "".join(code_cells[cell_ids.index("bl237_ui")]["source"])
+    assert "start_colab_web_server" in ui_src
+    from bilgem_core.server import create_app, start_colab_web_server, stop_web_server
+    import inspect
+    assert callable(create_app) and callable(stop_web_server)
+    srv_sig = inspect.signature(start_colab_web_server)
+    assert "platform" in srv_sig.parameters and "port" in srv_sig.parameters and "open_tunnel" in srv_sig.parameters
