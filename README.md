@@ -15,7 +15,7 @@
 
 <br />
 
-### 🚀 Hemen Deneyin — Bilgisayara Kurulum Yok
+
 
 <a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb">
   <img src="assets/colab-launch-btn.svg" alt="Google Colab'da Tek Tıkla Başlat" width="480" />
