@@ -74,19 +74,22 @@ flowchart LR
 
 ## 4. Uygulama Görüntüleri
 
-Aşağıdaki ekran görüntüleri canlı çalışan **BİLGEM AI (%100 BİLGE)** karanlık tema web arayüzünden (`1440×900`) alınmıştır:
+Aşağıdaki ekran görüntüleri canlı çalışan **BİLGEM AI v4.0 Pro** çok temalı web arayüzünden (`1440×900`) alınmıştır:
 
-### 4.1. Gündelik Türkçe Sohbet ve Canlı Durum Çubuğu (`chat` Rotası)
-![Gündelik Türkçe Sohbet ve Canlı Durum Çubuğu](screenshots/01_sohbet_ve_arayuz.png)
+### 4.1. Bakır Grafit (Varsayılan) Editöryal Sohbet (`chat` Rotası)
+![Bakır Grafit Editöryal Sohbet](screenshots/01_genel_sohbet.png)
 
-### 4.2. Hızlı PDF Yükleme, İndeksleme Süresi ve BİLGE-1B Kaynak Kartları (`rag` Rotası)
-![Hızlı PDF Yükleme ve BİLGE-1B Kaynak Kartları](screenshots/02_pdf_okuma_rag.png)
+### 4.2. Dinamik 5 Temalı Ayarlar Çekmecesi (`⚙️`) ve Özel Vurgu Rengi
+![5 Temalı Ayarlar Çekmecesi](screenshots/02_tema_ayarlari.png)
 
-### 4.3. Kodlama Rotası, Highlight.js Renklendirme ve Tek Tıkla Kopyalama (`code` Rotası)
-![Kodlama Rotası ve Highlight.js Kod Bloğu](screenshots/03_kod_yazma.png)
+### 4.3. Belge / PDF Yükleme ve Açılır-Kapanır BİLGE-1B Kaynak Çekmecesi (`rag` Rotası)
+![Belge Yükleme ve BİLGE-1B Kaynak Çekmecesi](screenshots/03_belge_rag_analizi.png)
 
-### 4.4. Belge Havuzu, Arama Ayarları ve Sabit Durum Çubukları
-![Belge Havuzu ve Arama Ayarları](screenshots/04_belge_havuzu_ve_ayarlar.png)
+### 4.4. Kodlama Rotası, Highlight.js Renklendirme ve Tek Tıkla Kopyalama (`code` Rotası)
+![Kodlama Rotası ve Highlight.js Kod Bloğu](screenshots/04_kod_yazma.png)
+
+### 4.5. Kağıt (Açık Tema) Yüksek Kontrastlı Okuma ve Kod Görünümü
+![Kağıt Açık Tema Görünümü](screenshots/05_acik_tema_kagit.png)
 
 ---
 

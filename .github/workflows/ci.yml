@@ -1,0 +1,72 @@
+name: Lightweight Quality & Security CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Syntax, Notebook & Secret Checks (CPU-only)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python modules (syntax check)
+        run: |
+          python -m py_compile backend/*.py tests/*.py
+
+      - name: Validate Colab notebook JSON and SVG assets
+        run: |
+          python - <<'PY'
+          import json
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          nb_path = pathlib.Path("notebooks/bilgem_colab_server.ipynb")
+          nb = json.loads(nb_path.read_text(encoding="utf-8"))
+          assert isinstance(nb.get("cells"), list) and len(nb["cells"]) >= 4
+          nb_text = json.dumps(nb)
+          assert "unsloth/Qwen3-8B-bnb-4bit" in nb_text
+          assert "HF_HUB_ENABLE_HF_TRANSFER" in nb_text
+
+          for svg in ("assets/bilgem-banner.svg", "assets/bilgem-logo.svg"):
+              ET.fromstring(pathlib.Path(svg).read_text(encoding="utf-8"))
+          print("Notebook JSON & SVG assets verified.")
+          PY
+
+      - name: Scan repository for accidental secrets or tokens
+        run: |
+          python - <<'PY'
+          import pathlib
+          import re
+
+          patterns = [
+              r"hf_[A-Za-z0-9]{10,}",
+              r"sk-[A-Za-z0-9]{15,}",
+              r"ghp_[A-Za-z0-9]{20,}",
+              r"AIza[0-9A-Za-z\-_]{20,}",
+              r"AKIA[0-9A-Z]{16}",
+              r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY",
+              r"HF_TOKEN\s*=\s*hf_",
+          ]
+          skip_ext = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf"}
+          hits = []
+          for p in pathlib.Path(".").rglob("*"):
+              if not p.is_file() or ".git" in p.parts or p.suffix.lower() in skip_ext:
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for pat in patterns:
+                  if re.search(pat, txt):
+                      hits.append((str(p), pat))
+          assert not hits, f"Secret leak detected: {hits}"
+          print("Secret scan passed (0 leaks).")
+          PY

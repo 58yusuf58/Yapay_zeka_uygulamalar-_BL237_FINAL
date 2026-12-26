@@ -14,10 +14,18 @@ env/
 .pytest_cache/
 .coverage
 
-# Notebook ve geçici dosyalar
+# Hugging Face ve model önbellekleri
+.cache/
+.hf_cache/
+huggingface/
+*.safetensors
+*.bin
+
+# Notebook, yedek ve geçici dosyalar
 .ipynb_checkpoints/
 *.log
 *.tmp
+*_backup.txt
 
 # İşletim sistemi ve IDE dosyaları
 .DS_Store
