@@ -1,5 +1,5 @@
 """
-BİLGEM AI v4.0 Pro (%100 BİLGE) — 21 Senaryolu Otomatik Test Paketi.
+BİLGEM AI v4.0 Pro (%100 BİLGE) — 22 Senaryolu Otomatik Test Paketi.
 
 Çalıştırma:
     pytest -v tests/test_suite.py
@@ -80,9 +80,11 @@ def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
     assert data["embedding_ready"] is True
     assert data["pdf_engine"] == "pymupdf"
     assert data["config"]["app_version"] == "4.0.0"
-    assert data["config"]["llm_model"] == "Qwen/Qwen2.5-7B-Instruct"
+    assert data["config"]["llm_model"] == "Qwen/Qwen2.5-14B-Instruct"
     assert data["config"]["embedding_model"] == "BILGEM-AI/Bilge-embedding-1B"
+    assert data["config"]["embedding_device"] == "cpu"
     assert data["config"]["auto_rag_threshold"] == 0.45
+    assert data["config"]["web_min_score"] == 0.35
     assert data["config"]["history_window_size"] == 8
 
     raw_json = json.dumps(data).lower()
@@ -94,7 +96,7 @@ def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
     assert "no-store" in ui_res.headers.get("cache-control", "")
     html = ui_res.text
     assert "v4.0 Pro" in html
-    assert "Bilge-1B (FP16) + Qwen2.5-7B-Instruct (4-bit NF4)" in html
+    assert "Bilge-1B + Qwen2.5-14B-Instruct (4-bit NF4)" in html
     assert 'id="newChatBtn"' in html
     assert 'id="chatHistoryList"' in html
     assert 'id="modeSelector"' in html
@@ -383,8 +385,8 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
         for i in range(1, 9)
     ]
     pages.append(
-        "Sayfa 9 Ozel Bulgu: Qwen2.5-7B-Instruct modeli ChatML formati ve 4-bit NF4 nicemleme ile "
-        "Bilge-embedding-1B (FP16) yaninda T4 GPU bellekte on yuklemeli calisir."
+        "Sayfa 9 Ozel Bulgu: Qwen2.5-14B-Instruct modeli ChatML formati ve 4-bit NF4 nicemleme ile "
+        "Bilge-embedding-1B (CPU) yaninda T4 15 GB GPU bellekte on yuklemeli calisir."
     )
     big_pdf = _make_pdf_bytes(pages)
     big_docx = _make_docx_bytes([f"DOCX Bolum {i}: Yapay zeka belge indeksleme testi." for i in range(1, 25)])
@@ -410,10 +412,10 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
 
     q = client.post(
         "/api/chat",
-        json={"message": "Qwen2.5-7B-Instruct modeli hangi format ve nicemleme ile çalışır?", "use_web": False},
+        json={"message": "Qwen2.5-14B-Instruct modeli hangi format ve nicemleme ile çalışır?", "use_web": False},
     )
     assert q.status_code == 200
-    assert "Qwen2.5-7B-Instruct" in q.json()["answer"]
+    assert "Qwen2.5-14B-Instruct" in q.json()["answer"]
     assert any(s["source"] == "cok_sayfali_rapor.pdf" for s in q.json()["sources"])
 
 
@@ -612,11 +614,12 @@ def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestC
     """T21: Eksiksiz stop token listesi, StoppingCriteria, akıllı token limitleri ve meta-yorum sızıntısı koruması."""
     import torch
 
-    # 1) Tüm mod sistem prompt'larında net meta-yorum yasağı kuralı bulunmalı
+    # 1) Tüm mod sistem prompt'larında net meta-yorum yasağı ve uydurmama (dürüstlük) kuralı bulunmalı
     assert ANTI_META_RULE_TR in SYSTEM_PROMPT_TR
     for mode_cfg in ASSISTANT_MODES.values():
         assert "Sadece doğrudan kullanıcıya hitap eden tek bir yanıt ver." in mode_cfg["system_prompt"]
         assert "meta-yorumlar" in mode_cfg["system_prompt"]
+        assert "asla uydurma; bilmediğini dürüstçe söyle." in mode_cfg["system_prompt"]
 
     # 2) Tüm bitiş token'ları (eos_token_id + <|im_end|>, <|eot_id|>, <end_of_turn>, </s>) liste olarak toplanmalı
     class _FakeTokenizer:
@@ -645,9 +648,9 @@ def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestC
     assert isinstance(stop_ids, list)
     assert stop_ids == [2, 151645, 128009, 107]
 
-    # 3) Qwen2.5-7B-Instruct moda göre akıllı token limiti ve kararlı üretim parametreleri
+    # 3) Qwen2.5-14B-Instruct moda göre akıllı token limiti (chat=512, rag/code=768) ve kararlı parametreler
     p_chat = resolve_generation_params(intent="chat", mode="genel")
-    assert p_chat["max_new_tokens"] == 300
+    assert p_chat["max_new_tokens"] == 512
     assert p_chat["temperature"] == 0.5
     assert p_chat["top_p"] == 0.9
     assert p_chat["repetition_penalty"] == 1.08
@@ -710,4 +713,46 @@ def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestC
         ans_low = res.json()["answer"].lower()
         for forbidden in STOP_STRINGS:
             assert forbidden.lower() not in ans_low
+
+
+def test_22_strict_web_similarity_filter_drops_junk_under_035(client: TestClient, monkeypatch):
+    """T22: Benzerlik skoru 0.35 altındaki alakasız web sonuçları kesinlikle elenmeli, yüksek alakalılar geçmeli."""
+    # Senaryo A: Yalnızca alakasız çöp sonuçlar geldiğinde -> hepsi elenmeli (sources=[]), chat'e düşmeli
+    async def _junk_only(*args, **kwargs):
+        return [
+            {"source": "Web: Kahve Haberleri", "text": "Brezilya kahve ihracatı bu yıl yağışlar nedeniyle rekor kırdı ve fiyatlar değişti."},
+            {"source": "Web: Tarif Sitesi", "text": "Evde fırında mercimek çorbası ve zeytinyağlı fasulye pişirmenin püf noktaları."},
+        ]
+
+    monkeypatch.setattr(bilge_engine_mod, "web_search_candidates", _junk_only)
+    r_junk = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": True})
+    assert r_junk.status_code == 200
+    d_junk = r_junk.json()
+    assert d_junk["sources"] == [], f"0.35 altı çöp kaynaklar elenmeliydi: {d_junk['sources']}"
+    assert d_junk["intent"] == "chat"
+    assert "kahve" not in d_junk["answer"].lower() and "mercimek" not in d_junk["answer"].lower()
+
+    # Senaryo B: 1 yüksek alakalı + 1 alakasız çöp sonuç -> sadece >= 0.35 olan kaliteli kaynak kalmalı
+    async def _mixed_results(*args, **kwargs):
+        return [
+            {
+                "source": "Wikipedia: League of Legends",
+                "text": "League of Legends (LoL), Riot Games tarafından geliştirilen ve yayınlanan çok oyunculu çevrimiçi savaş arenası (MOBA) video oyunudur.",
+            },
+            {
+                "source": "Web: Alakasız Reklam",
+                "text": "Kış lastiği kampanyası başladı, otomobil bakımında büyük indirim fırsatları burada.",
+            },
+        ]
+
+    monkeypatch.setattr(bilge_engine_mod, "web_search_candidates", _mixed_results)
+    r_mix = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": True})
+    assert r_mix.status_code == 200
+    d_mix = r_mix.json()
+    assert d_mix["intent"] == "web"
+    assert len(d_mix["sources"]) == 1
+    assert d_mix["sources"][0]["score"] >= 0.35
+    assert "League of Legends" in d_mix["sources"][0]["source"]
+    assert all("lastiği" not in s["text"].lower() for s in d_mix["sources"])
+
 

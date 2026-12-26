@@ -1,6 +1,6 @@
 # BİLGEM AI v4.0 Pro (%100 BİLGE) — Final Proje Raporu
 
-**Proje:** BİLGE-1B (`Bilge-embedding-1B` FP16) + `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) Çok Turlu Hafızalı, Çok Modlu Profesyonel Yapay Zekâ Asistanı  
+**Proje:** BİLGE-1B (`Bilge-embedding-1B` CPU · OOM Korumalı) + `Qwen/Qwen2.5-14B-Instruct` (4-bit NF4 · T4 GPU) Çok Turlu Hafızalı, Çok Modlu Profesyonel Yapay Zekâ Asistanı  
 **GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL  
 **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
 
@@ -10,7 +10,7 @@
 
 ## 1. Proje Özeti ve Amaç
 
-**BİLGEM AI v4.0 Pro**, önceki sürümü olan v3.2'nin BİLGE-1B çekirdeğini ve ultra hızlı belge tarama mimarisini koruyarak uygulamayı basit bir prototipten gerçek bir profesyonel yapay zekâ asistanı seviyesine taşır. Tüm görsel (Vision) yüklerinden arındırılan sistem; donanım bütçesinin tamamını Türkçe anlamsal belge tarama (`BILGEM-AI/Bilge-embedding-1B` FP16) ve yüksek kararlılıklı, hızlı, çok turlu Türkçe sohbet/kod üretimi (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4) görevlerine ayırır.
+**BİLGEM AI v4.0 Pro**, önceki sürümü olan v3.2'nin BİLGE-1B çekirdeğini ve ultra hızlı belge tarama mimarisini koruyarak uygulamayı basit bir prototipten gerçek bir profesyonel yapay zekâ asistanı seviyesine taşır. Tüm görsel (Vision) yüklerinden arındırılan sistem; 15 GB T4 GPU VRAM sınırına tam sığacak biçimde `BILGEM-AI/Bilge-embedding-1B` anlamsal arama motorunu **CPU** üzerinde çalıştırarak VRAM ve KV cache alanının tamamını **`Qwen/Qwen2.5-14B-Instruct` (4-bit NF4)** dil modeline ayırır.
 
 v4.0 Pro ile birlikte katı *"veritabanı yok / bulunamadı"* kilidi `chat` ve `web` rotalarından tamamen kaldırılmış; **kayan pencere çok turlu hafıza (son 6–8 mesaj)**, **akıllı DuckDuckGo + Türkçe Wikipedia sentezi**, **4 tek tıkla asistan modu (Genel, Analist, Kodlama, Özetleyici)**, **çoklu sohbet geçmişi (`LocalStorage`)**, **mesaj aksiyon çubuğu** ve **açılır-kapanır kaynak çekmecesi** eklenmiştir.
 
@@ -26,9 +26,9 @@ flowchart LR
     API --> MEM["Sliding Window Memory<br/>(Oturum Başına Son 8 Mesaj)"]
     API --> DOC["PyMuPDF (fitz) + DocumentStore<br/>PDF / DOCX / TXT / MD / CSV"]
     API --> RTR["Kesin Ayrımlı 4 Rotalı Router<br/>chat | rag (>=0.45) | code | web"]
-    RTR -->|"rag"| EMB["BILGEM-AI/Bilge-embedding-1B<br/>(CUDA FP16 · Batch=64)"]
-    RTR -->|"web"| WEB["DuckDuckGo + Wikipedia TR<br/>(Timeout-Safe Fallback)"]
-    MEM --> LLM["Qwen/Qwen2.5-7B-Instruct<br/>(4-bit NF4 · ChatML · 4 Mod · TextIteratorStreamer)"]
+    RTR -->|"rag"| EMB["BILGEM-AI/Bilge-embedding-1B<br/>(CPU · OOM Koruması)"]
+    RTR -->|"web"| WEB["ddgs (tr-tr) + Wikipedia TR<br/>(>= 0.35 Benzerlik Filtresi)"]
+    MEM --> LLM["Qwen/Qwen2.5-14B-Instruct<br/>(4-bit NF4 · ChatML · T4 15 GB · TextIteratorStreamer)"]
     EMB --> LLM
     WEB --> LLM
     RTR -->|"chat / code"| LLM
@@ -39,32 +39,33 @@ flowchart LR
 
 | Dizin / Dosya | Görevi |
 | :--- | :--- |
-| `backend/config.py` | `.env` tabanlı merkezi yapılandırma (`v4.0 Pro`, `AUTO_RAG_THRESHOLD=0.45`, `HISTORY_WINDOW_SIZE=8`) |
+| `backend/config.py` | `.env` tabanlı merkezi yapılandırma (`v4.0 Pro`, `BILGE_EMBEDDING_DEVICE=cpu`, `WEB_MIN_SCORE=0.35`, `HISTORY_WINDOW_SIZE=8`) |
 | `backend/schemas.py` | Pydantic v2 istek/yanıt (`mode`, `session_id`, `history`, `history_used` ve `ms` ölçümleri) |
 | `backend/document_store.py` | `PyMuPDF` (`fitz`) öncelikli hızlı PDF/DOCX/TXT/MD/CSV okuma ve parçalama |
-| `backend/tools.py` | Güvenli AST matematik değerlendirici, TR tarih/saat ve paralel DuckDuckGo + TR Wikipedia araması |
-| `backend/bilge_engine.py` | Pre-loaded `Bilge-1B` + `Qwen2.5-7B-Instruct` (4-bit NF4), 4 Mod, Kayan Pencere Hafızası, Router & SSE |
+| `backend/tools.py` | Güvenli AST matematik değerlendirici, TR tarih/saat, `ddgs` (`region="tr-tr"`) + TR Wikipedia giriş API |
+| `backend/bilge_engine.py` | Pre-loaded `Bilge-1B` (CPU) + `Qwen2.5-14B-Instruct` (4-bit NF4 · GPU), `empty_cache()`, 4 Mod, Hafıza & SSE |
 | `backend/main.py` | Asenkron FastAPI REST + SSE uç noktaları (`/api/chat`, `/api/chat/stream`, `/api/modes`, `/api/documents`) |
 | `frontend/index.html`, `styles.css`, `app.js` | Dark Glassmorphism UI: Multi-Chat (`LocalStorage`), 4 Hızlı Kart, 4 Mod, Mesaj Aksiyonları, Kaynak Accordion, Akıllı Scroll Kilidi |
 | `notebooks/bilgem_colab_server.ipynb` | Colab T4 GPU pre-load + `/tmp/uvicorn.log` canlı log + token gerektirmeyen Cloudflare Quick Tunnel |
-| `tests/test_suite.py` & `tests/run_and_report.py` | 20 senaryolu otomatik test paketi ve `docs/test_raporu.md` üreticisi |
+| `tests/test_suite.py` & `tests/run_and_report.py` | 22 senaryolu otomatik test paketi ve `docs/test_raporu.md` üreticisi |
 | `docs/` | Final proje raporu, 20/20 otomatik test raporu ve canlı sunum rehberi |
 
 ---
 
 ## 3. v4.0 Pro Çekirdek Yetenekleri ve %100 BİLGE Mimarisi
 
-1. **Merkez Embedding (`BILGEM-AI/Bilge-embedding-1B` — CUDA FP16):**
-   - Sunucu açılışında FP16 olarak belleğe ön yüklenir ve belgeleri `batch_size=64` toplu işlemle vektörleştirir.
+1. **Merkez Embedding (`BILGEM-AI/Bilge-embedding-1B` — CPU · OOM Koruması):**
+   - 14B modele tam KV cache alanı bırakmak için sunucu açılışında CPU üzerinde belleğe ön yüklenir ve belgeleri toplu işlemle vektörleştirir.
    - Hibrit skorlama ($0.76 \times \text{Vektör Kosinüs} + 0.24 \times \text{Türkçe Kök Anahtar Kelime}$) ile hem kavram benzerliğini hem teknik terimleri yakalar.
-   - Kesin router ayrımı gereği `rag` yalnızca belge eklendiğinde veya yüksek benzerlik (`>= 0.45`) bulunduğunda tetiklenir.
-2. **Türkçe Sohbet, Hafıza ve Sentez (`Qwen/Qwen2.5-7B-Instruct` — 4-bit NF4):**
+   - Kesin router ayrımı gereği `rag` yalnızca belge eklendiğinde veya yüksek benzerlik (`>= 0.45`) bulunduğunda; web sonuçları ise yalnızca `>= 0.35` benzerlikte kabul edilir.
+2. **Türkçe Sohbet, Hafıza ve Sentez (`Qwen/Qwen2.5-14B-Instruct` — 4-bit NF4 · T4 15 GB):**
    - Model `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16)` ile açılışta ön yüklenir (lazy loading yok); yerel ChatML şablonu (`apply_chat_template`) ve kendi `eos_token_id` bitiş token'ıyla durma sorununu kökten çözer.
+   - **OOM Koruması:** Her üretim `torch.inference_mode()` içinde yürütülür ve tamamlandığında `torch.cuda.empty_cache()` çağrılarak VRAM şişmesi önlenir.
    - **Çok Turlu Kayan Pencere Hafızası:** Oturum başına son 8 mesaj (`user`/`assistant`) bağlam olarak sohbet şablonuna aktarılır.
-   - **4 Tek Tıkla Asistan Modu & Kararlı Üretim:** `Genel` ($T=0.5$, `max_new_tokens=300`), `Analist` ($T=0.25$, `768`), `Kodlama` ($T=0.20$, `768`) ve `Özetleyici` ($T=0.30$, `300`) modları; `repetition_penalty=1.08`, `top_p=0.9`, çoklu `eos_token_id` listesi (`<|im_end|>`, `<|endoftext|>`, `</s>`) ve `StopOnPatternsCriteria` + `StreamStopFilter` meta-yorum kesiciyle çalışır.
-3. **Akıllı Web Taraması & Zaman Aşımı Dayanıklılığı:**
-   - DuckDuckGo ve Türkçe Wikipedia API çağrıları asenkron ve paralel çalışır; kısa özetler ham link listesi olarak değil doğal Türkçe sohbet yanıtına sentezlenerek sunulur.
-   - Ağ kesintisi veya zaman aşımında hata fırlatılmaz; model kesintisiz olarak kendi genel bilgisiyle yanıt vermeye devam eder.
+   - **4 Tek Tıkla Asistan Modu & Kararlı Üretim:** `Genel` ($T=0.5$, `max_new_tokens=512`), `Analist` ($T=0.25$, `768`), `Kodlama` ($T=0.20$, `768`) ve `Özetleyici` ($T=0.30$, `512`) modları; `repetition_penalty=1.08`, `top_p=0.9`, çoklu `eos_token_id` listesi (`<|im_end|>`, `<|endoftext|>`, `</s>`) ve `StopOnPatternsCriteria` + `StreamStopFilter` meta-yorum/halüsinasyon koruyucu sistem yönergesiyle çalışır.
+3. **Akıllı Web Taraması & `>= 0.35` Kesin Çöp Filtresi:**
+   - Temizlenmiş anahtar kelimelerle `ddgs` (`region="tr-tr"`) ve Türkçe Wikipedia giriş paragrafı API'si paralel çağrılır; gelen her aday `Bilge-embedding-1B` ile skorlanır ve **`0.35` altındaki tüm ilgisiz sonuçlar** hem LLM bağlamından hem arayüzden tamamen elenir.
+   - Ağ kesintisi, zaman aşımı veya güvenilir kaynak bulunamadığında sistem uydurma yapmadan dürüstçe kendi bilgisiyle yanıt verir.
 4. **Profesyonel Web Arayüzü (UX):**
    - Sol panelde `LocalStorage` destekli **Çoklu Sohbet Geçmişi (`+ Yeni Sohbet`, geçiş, silme)**, boş sohbette **4 Hızlı Başlangıç Kartı**, yazma kutusu üstünde **4 Tek Tıkla Mod**, her yanıt altında **Kopyala / Yeniden Üret / Sohbeti İndir (`.md`)** çubuğu, varsayılan kapalı **Kaynak Accordion**, `Enter` / `Shift+Enter` / `Esc` kısayolları ve kullanıcı yukarı kaydırdığında zorla aşağı çekmeyen **Akıllı Scroll Kilidi** yer alır.
 
@@ -98,7 +99,7 @@ Aşağıdaki ekran görüntüleri canlı çalışan **BİLGEM AI (%100 BİLGE)**
 
 ## 6. Test ve Değerlendirme
 
-Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **21 farklı senaryoda** uçtan uca test edilmiştir. Tüm girdi, beklenen çıktı, gerçek çıktı ve ms ölçümleri [`docs/test_raporu.md`](test_raporu.md) dosyasında kayıtlıdır.
+Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **22 farklı senaryoda** uçtan uca test edilmiştir. Tüm girdi, beklenen çıktı, gerçek çıktı ve ms ölçümleri [`docs/test_raporu.md`](test_raporu.md) dosyasında kayıtlıdır.
 
 | Test Grubu | Senaryo ID'leri | Sonuç |
 | :--- | :--- | :---: |
@@ -115,18 +116,19 @@ Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **21 fa
 | **4 Tek Tıkla Asistan Modu (`Genel`, `Analist`, `Kodlama`, `Özetleyici`)** | `T19` | **BAŞARILI** |
 | **Web Zaman Aşımı Dayanıklılığı (Graceful Fallback) & Router Kesin Ayrımı** | `T20` | **BAŞARILI** |
 | **Stop Token Listesi, `StoppingCriteria`, Token Limitleri & Meta-Yorum Koruması** | `T21` | **BAŞARILI** |
+| **Kesin Web Kalite Filtresi (`>= 0.35` Benzerlik Eşiği ile Çöp Sonuç Eleme)** | `T22` | **BAŞARILI** |
 
 ---
 
 ## 7. Sonuç, Kazanımlar ve Sınırlılıklar
 
 ### Kazanımlar
-- Görsel işlem yükü olmadan `Bilge-embedding-1B` (FP16) + `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) yığını üzerinde tam kapsamlı, yüksek kararlılıklı bir profesyonel yapay zekâ asistanı deneyimi oluşturuldu.
+- Görsel işlem yükü olmadan `Bilge-embedding-1B` (CPU · OOM korumalı) + `Qwen/Qwen2.5-14B-Instruct` (4-bit NF4 · T4 GPU) yığını üzerinde tam kapsamlı, yüksek kararlılıklı bir profesyonel yapay zekâ asistanı deneyimi oluşturuldu.
 - Çok turlu kayan pencere hafızası ve 4 tek tıkla asistan moduyla takip komutları ve farklı kullanım senaryoları (kodlama, özetleme, analiz, sohbet) tek platformda birleştirildi.
 - Çoklu sohbet geçmişi, açılır-kapanır kaynak çekmecesi, tek tıkla kopyalama/yeniden üretme/Markdown dışa aktarma ve akıllı scroll kilidiyle kurumsal düzeyde kullanıcı deneyimi sağlandı.
 
 ### Sınırlılıklar
-- Her iki BİLGE modelinin eşzamanlı GPU ön yüklemesi için Colab T4 (15 GB VRAM) önerilir (ilk kurulum ~5 dakika sürer); düşük VRAM'li yerel cihazlarda sistem otomatik yerel hızlı moda geçer.
+- 14B modelin 4-bit NF4 GPU ön yüklemesi için Colab T4 (15 GB VRAM) önerilir (14B indirme nedeniyle ilk kurulum **~6–8 dakika** sürer); düşük VRAM'li yerel cihazlarda sistem otomatik yerel hızlı moda geçer.
 - Dijital metin katmanı bulunmayan taranmış görüntü PDF'leri için OCR modülü yer almamaktadır.
 
 ---
@@ -138,7 +140,7 @@ Bu projenin v4.0 Pro (%100 BİLGE) mimari yükseltmesi, çok turlu hafıza ve mo
 
 ### Kaynakça
 1. **TÜBİTAK BİLGEM — Bilge-embedding-1B:** https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
-2. **Qwen — Qwen2.5-7B-Instruct (ChatML, 4-bit NF4):** https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
+2. **Qwen — Qwen2.5-14B-Instruct (ChatML, 4-bit NF4):** https://huggingface.co/Qwen/Qwen2.5-14B-Instruct
 3. **PyMuPDF (fitz) Dokümantasyonu:** https://pymupdf.readthedocs.io/
 4. **FastAPI, Sentence-Transformers & Transformers (4-bit NF4):** https://fastapi.tiangolo.com/ · https://www.sbert.net/ · https://huggingface.co/docs/transformers/
 5. **Highlight.js & Cloudflare Quick Tunnel:** https://highlightjs.org/ · https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/

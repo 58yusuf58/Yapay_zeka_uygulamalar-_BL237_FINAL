@@ -42,12 +42,13 @@ class Settings:
     # Çalışma modu: auto | gpu_full | local_light | colab_bridge
     bilge_mode: str = os.getenv("BILGE_MODE", "auto").strip().lower()
 
-    # Çekirdek modeller: Bilge-embedding-1B (FP16) + Qwen2.5-7B-Instruct (4-bit NF4)
+    # Çekirdek modeller: Bilge-embedding-1B (CPU · OOM koruması) + Qwen2.5-14B-Instruct (4-bit NF4 · GPU)
     bilge_embedding_model: str = os.getenv(
         "BILGE_EMBEDDING_MODEL", "BILGEM-AI/Bilge-embedding-1B"
     ).strip()
+    bilge_embedding_device: str = os.getenv("BILGE_EMBEDDING_DEVICE", "cpu").strip().lower()
     bilge_llm_model: str = os.getenv(
-        "BILGE_LLM_MODEL", "Qwen/Qwen2.5-7B-Instruct"
+        "BILGE_LLM_MODEL", "Qwen/Qwen2.5-14B-Instruct"
     ).strip()
     enable_llm_generation: str = os.getenv("ENABLE_LLM_GENERATION", "auto").strip().lower()
     embed_batch_size: int = _get_env_int("EMBED_BATCH_SIZE", 64)
@@ -64,6 +65,7 @@ class Settings:
     default_top_k: int = _get_env_int("DEFAULT_TOP_K", 4)
     default_min_score: float = _get_env_float("DEFAULT_MIN_SCORE", 0.18)
     auto_rag_threshold: float = _get_env_float("AUTO_RAG_THRESHOLD", 0.45)
+    web_min_score: float = _get_env_float("WEB_MIN_SCORE", 0.35)
     history_window_size: int = _get_env_int("HISTORY_WINDOW_SIZE", 8)
     max_upload_mb: int = _get_env_int("MAX_UPLOAD_MB", 20)
     max_message_chars: int = _get_env_int("MAX_MESSAGE_CHARS", 4000)
@@ -75,6 +77,7 @@ class Settings:
             "app_version": self.app_version,
             "configured_mode": self.bilge_mode,
             "embedding_model": self.bilge_embedding_model,
+            "embedding_device": self.bilge_embedding_device,
             "llm_model": self.bilge_llm_model,
             "embed_batch_size": self.embed_batch_size,
             "huggingface_auth_ready": bool(self.hf_token),
@@ -82,6 +85,7 @@ class Settings:
             "default_top_k": self.default_top_k,
             "default_min_score": self.default_min_score,
             "auto_rag_threshold": self.auto_rag_threshold,
+            "web_min_score": self.web_min_score,
             "history_window_size": self.history_window_size,
             "max_upload_mb": self.max_upload_mb,
         }

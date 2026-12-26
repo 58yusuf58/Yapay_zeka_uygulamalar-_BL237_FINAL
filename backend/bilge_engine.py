@@ -1,7 +1,7 @@
 """
 BİLGE Çekirdek Motoru (v4.0 Pro — %100 BİLGE, Çok Turlu Hafıza & Asistan Modları):
-- Merkez Embedding & RAG : BILGEM-AI/Bilge-embedding-1B (CUDA, FP16, toplu batch vektörleştirme)
-- Merkez Üretim LLM      : Qwen/Qwen2.5-7B-Instruct (ChatML, 4-bit NF4, float16 compute)
+- Merkez Embedding & RAG : BILGEM-AI/Bilge-embedding-1B (CPU · OOM koruması, toplu batch vektörleştirme)
+- Merkez Üretim LLM      : Qwen/Qwen2.5-14B-Instruct (ChatML, 4-bit NF4, float16 compute, T4 15 GB GPU)
 - Pre-Load Mimarisi      : GPU modunda her iki model sunucu açılışında hemen belleğe yüklenir
 - Çok Turlu Hafıza       : Oturum başına son 6–8 mesajlık kayan pencere (Sliding Window Memory)
 - 4 Tek Tıkla Asistan Modu: genel | analist | kodlama | ozetleyici (özel system prompt + temperature)
@@ -27,17 +27,19 @@ from backend.config import settings
 from backend.document_store import DocumentStore
 from backend.schemas import ChatResponse, SourceItem
 from backend.tools import (
+    build_web_search_query,
     get_tr_date_str,
     get_tr_time_str,
     safe_math,
     web_search_candidates,
 )
 
-# Meta-yorum, rol notu ve gereksiz kendi kendine açıklama engelleyici sistem kuralı
+# Meta-yorum, rol notu, uydurma engelleyici sistem kuralları
 ANTI_META_RULE_TR = (
     "Sadece doğrudan kullanıcıya hitap eden tek bir yanıt ver. "
     "Asla 'Yanıt şöyle olabilir', 'Bu şekilde...' gibi kendi yanıtını açıklayan "
-    "meta-yorumlar, rol notları veya hashtagler yazma."
+    "meta-yorumlar, rol notları veya hashtagler yazma. "
+    "Kesin bilgin yoksa ve web'den güvenilir kaynak gelmediyse asla uydurma; bilmediğini dürüstçe söyle."
 )
 
 # Modelin durması gereken özel bitiş token'ları ve metin bazlı kesme kalıpları
@@ -62,10 +64,11 @@ STOP_STRINGS: Tuple[str, ...] = (
     "<|eot_id|>",
 )
 
-# Üretim (generation) varsayılan Qwen2.5-7B-Instruct parametreleri
+# Üretim (generation) varsayılan Qwen2.5-14B-Instruct parametreleri
 DEFAULT_GENERATION_TEMPERATURE = 0.5
 DEFAULT_GENERATION_TOP_P = 0.9
 DEFAULT_REPETITION_PENALTY = 1.08
+WEB_MIN_SIMILARITY = 0.35
 
 # transformers yüklü değilse (yerel CPU test modu) hafif taban sınıflar
 try:
@@ -87,7 +90,7 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "description": "Doğal, samimi ve geniş genel kültürlü Türkçe sohbet",
         "temperature": DEFAULT_GENERATION_TEMPERATURE,
         "top_p": DEFAULT_GENERATION_TOP_P,
-        "max_new_tokens": 300,
+        "max_new_tokens": 512,
         "system_prompt": (
             "Adın BİLGEM AI. Türkçe konuşan, geniş genel kültüre sahip, doğal, samimi ve net yanıtlar veren "
             "profesyonel bir yapay zekâ asistanısın. Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; "
@@ -134,7 +137,7 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "description": "Madde madde, kısa, net ve hızlı taranabilir yanıtlar",
         "temperature": 0.3,
         "top_p": DEFAULT_GENERATION_TOP_P,
-        "max_new_tokens": 300,
+        "max_new_tokens": 512,
         "system_prompt": (
             "Adın BİLGEM AI (Özetleyici Modu). Gereksiz uzatmalardan kaçınan, en kritik noktaları madde madde "
             "('- ' listesi şeklinde), kısa ve net Türkiye Türkçesiyle sunan bir asistansın. Asla 'Ben Sen...' gibi "
@@ -243,23 +246,28 @@ def _tr_tokens(text: str) -> List[str]:
     return [w for w in raw if w not in _TR_STOPWORDS]
 
 
+_TR_ASCII_FOLD = str.maketrans({"ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u"})
+
+
 def turkish_keyword_score(query: str, document: str) -> float:
-    """Türkçe eklemeli dil yapısına duyarlı kök önek anahtar kelime skoru (0.0 – 1.0)."""
+    """Türkçe eklemeli dil yapısına ve ASCII-PDF dönüşümlerine duyarlı kök önek anahtar kelime skoru (0.0 – 1.0)."""
     q_words = set(_tr_tokens(query))
     if not q_words:
         return 0.0
     d_words = set(_tr_tokens(document))
     if not d_words:
         return 0.0
+    d_folded = {w.translate(_TR_ASCII_FOLD) for w in d_words}
 
     matched = 0.0
     for qw in q_words:
-        if qw in d_words:
+        qf = qw.translate(_TR_ASCII_FOLD)
+        if qw in d_words or qf in d_folded:
             matched += 1.0
         else:
-            stem = qw[:5] if len(qw) >= 5 else qw
+            stem = qf[:5] if len(qf) >= 5 else qf
             if len(stem) >= 4 and any(
-                dw.startswith(stem) or qw.startswith(dw[:5]) for dw in d_words if len(dw) >= 4
+                df.startswith(stem) or qf.startswith(df[:5]) for df in d_folded if len(df) >= 4
             ):
                 matched += 0.75
     return min(1.0, matched / len(q_words))
@@ -278,16 +286,17 @@ def get_mode_config(mode: Optional[str]) -> Dict[str, Any]:
 
 def resolve_generation_params(intent: str, mode: str = "genel") -> Dict[str, Any]:
     """
-    Qwen/Qwen2.5-7B-Instruct için rota ve asistan moduna göre üretim parametrelerini belirler:
-    - chat (Genel / Özetleyici): max_new_tokens=300, temperature=0.5 (Genel), top_p=0.9, repetition_penalty=1.08
+    Qwen/Qwen2.5-14B-Instruct için rota ve asistan moduna göre üretim parametrelerini belirler:
+    - chat (Genel / Özetleyici): max_new_tokens=512 (cümleler yarım kalmaz)
     - rag ve code: max_new_tokens=768
+    - temperature=0.5 (Genel), top_p=0.9, repetition_penalty=1.08
     """
     norm_mode = normalize_mode(mode)
     mode_cfg = ASSISTANT_MODES[norm_mode]
     if intent in ("rag", "code") or norm_mode in ("analist", "kodlama"):
         max_new_tokens = 768
     else:
-        max_new_tokens = 300
+        max_new_tokens = 512
     return {
         "max_new_tokens": max_new_tokens,
         "temperature": float(mode_cfg["temperature"]),
@@ -505,8 +514,8 @@ class LocalTurkishSemanticEmbedder:
 
 class BilgeEngine:
     """
-    Bilge-embedding-1B (FP16) + Qwen/Qwen2.5-7B-Instruct (4-bit NF4) Pre-Load RAG,
-    Çok Turlu Kayan Pencere Hafızalı, 4 Asistan Modlu SSE Motoru (v4.0 Pro).
+    Bilge-embedding-1B (CPU · OOM Korumalı) + Qwen/Qwen2.5-14B-Instruct (4-bit NF4 · GPU)
+    Pre-Load RAG, Çok Turlu Kayan Pencere Hafızalı, 4 Asistan Modlu SSE Motoru (v4.0 Pro).
     """
 
     def __init__(self, store: DocumentStore) -> None:
@@ -606,8 +615,8 @@ class BilgeEngine:
 
     def _preload_gpu_llm(self) -> bool:
         """
-        Qwen/Qwen2.5-7B-Instruct (ChatML, 4-bit NF4, float16 compute)
-        modelini sunucu açılışında hemen belleğe yükler (lazy loading yok).
+        Qwen/Qwen2.5-14B-Instruct (ChatML, 4-bit NF4, double quant, float16 compute)
+        modelini sunucu açılışında T4 GPU (15 GB VRAM) belleğine güvenle yükler.
         """
         if settings.enable_llm_generation == "false":
             return False
@@ -622,8 +631,12 @@ class BilgeEngine:
                 BitsAndBytesConfig,
             )
 
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
             mid = settings.bilge_llm_model
-            print(f"[BİLGE v4.0 Pro] [2/2] {mid} (4-bit NF4) belleğe yükleniyor...", flush=True)
+            print(f"[BİLGE v4.0 Pro] [2/2] {mid} (4-bit NF4 · T4 OOM korumalı) yükleniyor...", flush=True)
             t0 = time.perf_counter()
 
             bnb_cfg = BitsAndBytesConfig(
@@ -642,6 +655,8 @@ class BilgeEngine:
                 low_cpu_mem_usage=True,
                 token=settings.hf_token or None,
             )
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
             elapsed = time.perf_counter() - t0
             print(
                 f"[BİLGE v4.0 Pro] [2/2] {mid} hazır! ({elapsed:.1f}s | {self.get_vram_status()})",
@@ -660,8 +675,9 @@ class BilgeEngine:
     def initialize(self) -> None:
         """
         Sunucu açılışında çalışır:
-        - `gpu_full` (veya `auto` + >=10 GB CUDA GPU) modunda hem `Bilge-embedding-1B`
-          hem `Qwen/Qwen2.5-7B-Instruct` hemen belleğe ön yüklenir (pre-load).
+        - `gpu_full` (veya `auto` + >=10 GB CUDA GPU) modunda T4 (15 GB) VRAM güvenliği
+          için `Bilge-embedding-1B` CPU üzerinde yüklenerek tüm GPU VRAM + KV cache alanı
+          `Qwen/Qwen2.5-14B-Instruct` (4-bit NF4) modeline ayrılır.
         - Düşük VRAM / CPU ortamlarında yerel hızlı motor anında hazır olur.
         """
         with self._init_lock:
@@ -678,22 +694,23 @@ class BilgeEngine:
                 try:
                     from sentence_transformers import SentenceTransformer
 
+                    # OOM koruması: 14B LLM'e tam KV cache alanı bırakmak için embedding varsayılan CPU'da çalışır
+                    embed_dev = settings.bilge_embedding_device if settings.bilge_embedding_device in ("cpu", "cuda") else "cpu"
+                    embed_dtype = torch.float16 if embed_dev == "cuda" else torch.float32
                     print(
-                        f"[BİLGE v4.0 Pro] [1/2] {settings.bilge_embedding_model} (FP16) yükleniyor...",
+                        f"[BİLGE v4.0 Pro] [1/2] {settings.bilge_embedding_model} ({embed_dev.upper()}) yükleniyor...",
                         flush=True,
                     )
                     t0 = time.perf_counter()
                     self.embedder = SentenceTransformer(
                         settings.bilge_embedding_model,
                         trust_remote_code=True,
-                        model_kwargs={
-                            "torch_dtype": torch.float16 if self.device == "cuda" else torch.float32
-                        },
-                        device=self.device,
+                        model_kwargs={"torch_dtype": embed_dtype},
+                        device=embed_dev,
                         token=settings.hf_token or None,
                     )
                     print(
-                        f"[BİLGE v4.0 Pro] [1/2] Bilge-embedding-1B hazır! ({time.perf_counter() - t0:.1f}s | {self.get_vram_status()})",
+                        f"[BİLGE v4.0 Pro] [1/2] Bilge-embedding-1B ({embed_dev.upper()}) hazır! ({time.perf_counter() - t0:.1f}s | {self.get_vram_status()})",
                         flush=True,
                     )
                     self.engine_mode = "gpu_full"
@@ -701,9 +718,9 @@ class BilgeEngine:
 
                     llm_ok = self._preload_gpu_llm()
                     self.engine_label = (
-                        "Bilge-1B (FP16) + Qwen2.5-7B-Instruct (4-bit NF4)"
+                        "Bilge-1B + Qwen2.5-14B-Instruct (4-bit NF4)"
                         if llm_ok
-                        else "Bilge-1B (FP16 · Yalnızca RAG Modu)"
+                        else "Bilge-1B (CPU · Yalnızca RAG Modu)"
                     )
                     self.models_ready = True
                     print(
@@ -927,14 +944,16 @@ class BilgeEngine:
     def rank_external_candidates(
         self, query: str, candidates: List[Dict[str, str]], top_k: int = 3
     ) -> List[SourceItem]:
-        """Web/Wikipedia adaylarını BİLGE embedding ile yeniden sıralar."""
+        """Web/Wikipedia adaylarını temiz sorgu + BİLGE-1B embedding ile yeniden sıralar."""
         if not candidates:
             return []
+        clean_q = build_web_search_query(query)
+        score_query = clean_q if clean_q else query.strip()
         q_emb = self.embedder.encode_query(
-            [query.strip()], convert_to_tensor=True, normalize_embeddings=True
+            [score_query], convert_to_tensor=True, normalize_embeddings=True
         )
         d_emb = self.embedder.encode_document(
-            [c["text"] for c in candidates],
+            [f"{c['source']} {c['text']}" for c in candidates],
             convert_to_tensor=True,
             normalize_embeddings=True,
         )
@@ -942,7 +961,7 @@ class BilgeEngine:
         scored: List[SourceItem] = []
         for cand, vs in zip(candidates, vec_scores):
             vs_c = max(0.0, float(vs))
-            ks = turkish_keyword_score(query, cand["text"])
+            ks = turkish_keyword_score(score_query, f"{cand['source']} {cand['text']}")
             final = 0.70 * vs_c + 0.30 * ks
             scored.append(
                 SourceItem(
@@ -1190,8 +1209,8 @@ class BilgeEngine:
         if any(k in low for k in ("kimsin", "adın ne", "ismin ne", "kendini tanıt", "kendinden bahset", "ne yapabilirsin", "neler yapabilirsin", "ne işe yararsın")):
             return (
                 "Merhaba! Adım **BİLGEM AI** (**v4.0 Pro**). "
-                "Çekirdeğimde TÜBİTAK `BILGEM-AI/Bilge-embedding-1B` (FP16) anlamsal arama motoru ve "
-                "`Qwen/Qwen2.5-7B-Instruct` (4-bit NF4) dil modeli bulunuyor.\n\n"
+                "Çekirdeğimde TÜBİTAK `BILGEM-AI/Bilge-embedding-1B` anlamsal arama motoru ve "
+                "`Qwen/Qwen2.5-14B-Instruct` (4-bit NF4) dil modeli bulunuyor.\n\n"
                 "Size şu konularda yardımcı olabilirim:\n"
                 "- **Doğal Çok Turlu Sohbet:** Önceki mesajlarımızı hatırlayarak samimi ve akıcı Türkçe yanıtlar veririm.\n"
                 "- **4 Tek Tıkla Asistan Modu:** Genel, Analist, Kodlama ve Özetleyici modlarıyla ihtiyacınıza uyum sağlarım.\n"
@@ -1361,10 +1380,11 @@ class BilgeEngine:
         mode: str = "genel",
     ) -> AsyncGenerator[str, None]:
         """
-        Belleğe önceden yüklenmiş (pre-loaded) `Qwen/Qwen2.5-7B-Instruct` (4-bit NF4)
+        Belleğe önceden yüklenmiş (pre-loaded) `Qwen/Qwen2.5-14B-Instruct` (4-bit NF4)
         modelinden yerel ChatML formatı (`apply_chat_template`), kendi `eos_token_id`
         stop token'ları, seçili asistan modu ve kayan pencere hafızası (son 6–8 mesaj)
         ile `TextIteratorStreamer` üzerinden gerçek zamanlı Türkçe SSE akışı üretir.
+        Her üretim sonrası `torch.cuda.empty_cache()` çağrılarak T4 VRAM güvenliği korunur.
         """
         from transformers import TextIteratorStreamer
 
@@ -1424,9 +1444,15 @@ class BilgeEngine:
             "stopping_criteria": _HFStoppingCriteriaList([stop_criteria]),
         }
 
-        thread = threading.Thread(
-            target=self.llm_model.generate, kwargs=gen_kwargs, daemon=True
-        )
+        def _run_generate() -> None:
+            try:
+                with torch.inference_mode():
+                    self.llm_model.generate(**gen_kwargs)
+            finally:
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+        thread = threading.Thread(target=_run_generate, daemon=True)
         thread.start()
 
         loop = asyncio.get_running_loop()
@@ -1444,19 +1470,24 @@ class BilgeEngine:
         threading.Thread(target=_pump, daemon=True).start()
 
         stream_filter = StreamStopFilter(stop_strings=STOP_STRINGS)
-        while True:
-            token = await queue.get()
-            if token is None:
-                rem = stream_filter.flush()
-                if rem:
-                    yield rem
-                break
-            safe_piece, should_stop = stream_filter.feed(token)
-            if safe_piece:
-                yield safe_piece
-            if should_stop:
-                abort_event.set()
-                break
+        try:
+            while True:
+                token = await queue.get()
+                if token is None:
+                    rem = stream_filter.flush()
+                    if rem:
+                        yield rem
+                    break
+                safe_piece, should_stop = stream_filter.feed(token)
+                if safe_piece:
+                    yield safe_piece
+                if should_stop:
+                    abort_event.set()
+                    break
+        finally:
+            abort_event.set()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     @staticmethod
     def _sse(event: str, payload: Dict[str, Any]) -> str:
@@ -1520,10 +1551,10 @@ class BilgeEngine:
             origin = builtin_result[0]
             ret_label = "Yerleşik güvenli araç çalıştırılıyor..."
         elif intent == "chat":
-            origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
+            origin = f"Doğrudan Sohbet (Qwen2.5-14B · {ASSISTANT_MODES[norm_mode]['label']})"
             ret_label = "Doğal sohbet algılandı — doğrudan yanıt üretiliyor..."
         elif intent == "code":
-            origin = "Kodlama Asistanı (Qwen2.5-7B)"
+            origin = "Kodlama Asistanı (Qwen2.5-14B)"
             ret_label = "Kodlama görevi algılandı — temiz kod bloğu hazırlanıyor..."
         elif intent == "web":
             origin = "Canlı Web / Wikipedia Sentezi"
@@ -1553,7 +1584,7 @@ class BilgeEngine:
                     intent = "web"
                 else:
                     intent = "chat"
-                    origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
+                    origin = f"Doğrudan Sohbet (Qwen2.5-14B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         if intent == "web":
             if use_web:
@@ -1562,17 +1593,24 @@ class BilgeEngine:
                     ranked = await asyncio.to_thread(
                         self.rank_external_candidates, msg, candidates, top_k
                     )
-                    sources = [r for r in ranked if r.score >= 0.05] or ranked[:top_k]
-                    origin = "Canlı Web / Wikipedia Sentezi"
+                    # KESİN FİLTRE: Benzerlik skoru 0.35 (%35) altındaki hiçbir web sonucunu LLM'e verme ve kaynak gösterme!
+                    min_web_score = float(settings.web_min_score)
+                    sources = [r for r in ranked if r.score >= min_web_score]
+                    if sources:
+                        origin = "Canlı Web / Wikipedia Sentezi"
+                    else:
+                        intent = "chat"
+                        sources = []
+                        origin = f"Doğrudan Sohbet (Qwen2.5-14B · {ASSISTANT_MODES[norm_mode]['label']})"
                 else:
                     # Web zaman aşımı / boş sonuç durumunda hata vermeden doğrudan sohbete dön
                     intent = "chat"
                     sources = []
-                    origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
+                    origin = f"Doğrudan Sohbet (Qwen2.5-14B · {ASSISTANT_MODES[norm_mode]['label']})"
             else:
                 intent = "chat"
                 sources = []
-                origin = f"Doğrudan Sohbet (Qwen2.5-7B · {ASSISTANT_MODES[norm_mode]['label']})"
+                origin = f"Doğrudan Sohbet (Qwen2.5-14B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         ret_ms = round((time.perf_counter() - t_ret0) * 1000.0, 2)
 
@@ -1588,7 +1626,7 @@ class BilgeEngine:
             },
         )
 
-        # AŞAMA 3: GENERATION (PRE-LOADED QWEN2.5-7B-INSTRUCT STREAMING VEYA YEREL SENTEZ)
+        # AŞAMA 3: GENERATION (PRE-LOADED QWEN2.5-14B-INSTRUCT STREAMING VEYA YEREL SENTEZ)
         t_gen0 = time.perf_counter()
         yield self._sse(
             "stage",
