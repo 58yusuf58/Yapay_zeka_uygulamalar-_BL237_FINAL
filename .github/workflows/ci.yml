@@ -27,6 +27,7 @@ jobs:
       - name: Validate Colab notebook JSON, SVG assets and README links
         run: |
           python - <<'PY'
+          import ast
           import json
           import pathlib
           import re
@@ -40,6 +41,19 @@ jobs:
           assert "HF_HUB_ENABLE_HF_TRANSFER" in nb_text
           assert "torch.cuda.is_available()" in nb_text
           assert "cuda_8b" in nb_text
+
+          v1_path = pathlib.Path("bilgem_v1.ipynb")
+          v1 = json.loads(v1_path.read_text(encoding="utf-8"))
+          assert isinstance(v1.get("cells"), list) and len(v1["cells"]) >= 8
+          v1_text = json.dumps(v1)
+          for req in ("BILGEM-AI/Bilge-embedding-1B", "unsloth/Qwen3-14B-bnb-4bit", "unsloth/Qwen3-8B-bnb-4bit", "bilge_ground_check", "resolve_thinking_effort"):
+              assert req in v1_text, f"Missing {req} in bilgem_v1.ipynb"
+          for idx, cell in enumerate(v1["cells"]):
+              if cell["cell_type"] == "code":
+                  assert cell.get("outputs") == [] and cell.get("execution_count") is None
+                  src = "".join(cell["source"])
+                  py_lines = [ln for ln in src.splitlines() if not ln.lstrip().startswith(("%%", "%", "!"))]
+                  ast.parse("\n".join(py_lines), filename=f"bilgem_v1_cell_{idx}.py")
 
           for svg in (
               "assets/bilgem-banner-dark.svg",
@@ -78,10 +92,10 @@ jobs:
               r"HF_TOKEN\s*=\s*hf_",
               r"[A-Za-z]:\\Users\\",
           ]
-          skip_ext = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf"}
+          skip_ext = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".pyc"}
           hits = []
           for p in pathlib.Path(".").rglob("*"):
-              if not p.is_file() or ".git" in p.parts or ".venv" in p.parts or p.suffix.lower() in skip_ext:
+              if not p.is_file() or any(d in p.parts for d in (".git", ".venv", "__pycache__", ".pytest_cache")) or p.suffix.lower() in skip_ext:
                   continue
               txt = p.read_text(encoding="utf-8", errors="ignore")
               for pat in patterns:

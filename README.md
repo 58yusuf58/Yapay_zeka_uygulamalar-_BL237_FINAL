@@ -11,22 +11,20 @@
 <br />
 <br />
 
-**BİLGEM AI**, kendi PDF/Word belgelerinizi okuyup analiz edebilen, güncel sorularda interneti araştıran, kod yazabilen, uzun metinleri özetleyen ve sohbet boyunca söylediklerinizi unutmayan ücretsiz, açık kaynaklı bir Türkçe yapay zekâ asistanıdır. Bilgisayarınıza ağır kurulum yapmadan doğrudan **Google Colab** üzerinden ücretsiz **T4 GPU** ile çalışır.
+**BİLGEM AI**, **TÜBİTAK BİLGEM**'in [`Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) modelini **Merkez Beyin** (9 sınıflı Anlamsal Niyet Yönlendirici + Hibrit RAG + **BİLGE-Ground Check** halüsinasyon kontrolü) olarak kullanan; sohbet, kodlama ve derin analiz iş yükünü otomatik GPU/VRAM algılamayla **`Qwen3-14B`** (L4 / A100 / H100) veya **`Qwen3-8B`** (ücretsiz Colab T4) üzerinde **Düşünme Ağırlığı (`Low` / `Medium` / `High`)** ile çalıştıran açık kaynaklı, çok modlu Türkçe yapay zekâ asistanıdır.
 
 <br />
 
-
-
-<a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb">
-  <img src="assets/colab-launch-btn.svg" alt="Google Colab'da Tek Tıkla Başlat" width="480" />
+<a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1.ipynb">
+  <img src="assets/colab-launch-btn.svg" alt="Google Colab'da Tek Tıkla Başlat (bilgem_v1.ipynb)" width="480" />
 </a>
 
 <br />
 
-> **3 Adımda Kullanıma Hazır:**
-> **1.** Yukarıdaki butona tıkla → **2.** Üst menüden **Çalışma Zamanı → T4 GPU** seç ve **Tümünü Çalıştır**'a bas → **3.** Ekranda çıkan `trycloudflare.com` linkine tıkla ve kullanmaya başla.
+> **3 Adımda Tek Tıkla Başlat (`bilgem_v1.ipynb` — L4 / A100 / Ücretsiz T4):**
+> **1.** Yukarıdaki **Google Colab** butonuna tıkla → **2.** Üst menüden **Çalışma Zamanı → L4 / A100 / T4 GPU** seç ve **Tümünü Çalıştır**'a bas → **3.** Açılan **Gradio** bağlantısından **Düşünme Ağırlığı (`Otomatik` / `Low` / `Medium` / `High`)** seçerek kullanmaya başla.
 >
-> *İpucu: Kısıtlı modeller veya hız limiti için ücretsiz **Read** Hugging Face token'ınızı [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) adresinden alıp Colab Secrets (`HF_TOKEN`) bölümüne ya da defterdeki giriş kutusuna ekleyebilirsiniz.*
+> *Not: 5 temalı FastAPI + Cloudflare Tunnel web arayüzü için alternatif olarak [`notebooks/bilgem_colab_server.ipynb`](https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/notebooks/bilgem_colab_server.ipynb) defteri de depoda hazırdır. Kısıtlı modeller veya hız limiti için ücretsiz Hugging Face **Read** anahtarınızı Colab Secrets (`HF_TOKEN`) bölümüne ekleyebilirsiniz.*
 
 <br />
 
@@ -40,6 +38,31 @@
 </p>
 
 </div>
+
+<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
+
+## BL237 Final Mimarisi — BİLGE Merkez Beyin & Qwen3 Thinking Effort
+
+### 1. Kesin Görev Dağılımı & Donanım Auto-Tiering (`bilgem_v1.ipynb`)
+
+| Katman | Model / Teknoloji | Donanım & VRAM Politikası | Görev |
+| :--- | :--- | :--- | :--- |
+| **Merkez Beyin (Sabit)** | [`BILGEM-AI/Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) | Her zaman VRAM'de sabit (~2.4 GB, `BF16`/`FP16`) | 9 sınıflı Anlamsal Niyet Yönlendirici (`sohbet`, `kod`, `arastirma_analiz`, `belge_rag`, `web_arama`, `matematik`, `tarih_saat`, `gorsel_uret`, `gorsel_incele`), Hibrit RAG ve **BİLGE-Ground Check** halüsinasyon doğrulama |
+| **LLM (`VRAM ≥ 20 GB`)** | [`unsloth/Qwen3-14B-bnb-4bit`](https://huggingface.co/unsloth/Qwen3-14B-bnb-4bit) | **L4 (22.5 GB)** (~12 GB toplam, güvenli swap) & **A100/H100 (35 GB+)** (eşzamanlı VRAM) | Doğal Türkçe sohbet, Python/C#/PHP/JS kodlama, hata ayıklama ve `enable_thinking` derin analiz |
+| **LLM (`VRAM < 20 GB`)** | [`unsloth/Qwen3-8B-bnb-4bit`](https://huggingface.co/unsloth/Qwen3-8B-bnb-4bit) | **Ücretsiz Colab T4 (15 GB)** (~8 GB toplam, güvenli `clear_vram` swap) | Değerlendirme ve ücretsiz GPU ortamında tam `enable_thinking` uyumu |
+| **Görsel İnceleme (VLM)** | [`Qwen/Qwen2-VL-7B-Instruct`](https://huggingface.co/Qwen/Qwen2-VL-7B-Instruct) | 4-bit NF4 · A100 `1024px` / L4 `768px` / T4 `512px` | Görsel açıklama, belge/ekran görüntüsü analizi (`repetition_penalty=1.2`, `no_repeat_ngram_size=4`) |
+| **Görsel Üretme** | [`stabilityai/sdxl-turbo`](https://huggingface.co/stabilityai/sdxl-turbo) · `sdxl-base-1.0` | L4 & T4 `sdxl-turbo` (`512px`, 2 adım) · A100+ `sdxl-base-1.0` (`1024px`, 25 adım) | Metinden görsel üretimi |
+
+### 2. Özgün Özellik — Düşünme Ağırlığı (`Thinking Effort`) & BİLGE-Ground Check
+
+| Düşünme Ağırlığı | `enable_thinking` | `max_new_tokens` | RAG `top_k` | Ek Özellik |
+| :--- | :---: | :---: | :---: | :--- |
+| **`Otomatik`** | Niyete göre | Niyete göre | Niyete göre | `kod` / `arastirma_analiz` → **High**, `belge_rag` / `web_arama` → **Medium**, `sohbet` → **Low** |
+| **`Low (Hızlı)`** | `False` | `512` | `3` | Anında hızlı yanıt (düşünme bloğu kapalı) |
+| **`Medium (Dengeli)`** | `True` | `1024` | `5` | Katlanabilir **🧠 Düşünme Süreci** akordeonu + dengeli analiz |
+| **`High (Derin Analiz)`** | `True` | `2048` | `8` | Katlanabilir **🧠 Düşünme Süreci** akordeonu + belge & web çapraz analizi |
+
+- **BİLGE-Ground Check (Halüsinasyon Kontrolü):** Belge (`belge_rag`), araştırma (`arastirma_analiz`) ve web (`web_arama`) yanıtlarında Qwen3'ün ürettiği ana yanıtın BİLGE-1B tarafından bulunan kaynaklarla anlamsal örtüşme skoru hesaplanır ve kullanıcıya şeffaf rozetle (**🟢 Yüksek ≥ %70**, **🟡 Orta %45–69**, **🔴 Düşük < %45**) gösterilir.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
@@ -107,25 +130,19 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>⚡ Çok Modlu Gradio Defteri: BİLGEM AI v3.0 (A100 Ultra Boost + Otomatik T4 Uyumlu · <code>bilgem_v1.ipynb</code>)</strong></summary>
+<summary><strong>⚡ Çok Modlu Gradio Defteri: <code>bilgem_v1.ipynb</code> (BİLGE-1B + Qwen3-14B / 8B · Thinking Effort)</strong></summary>
 
 <br />
 
-Görsel inceleme (VLM) ve görsel üretme (SDXL) özelliklerini tek defterde isteyen kullanıcılar için kök dizindeki [`bilgem_v1.ipynb`](bilgem_v1.ipynb) defteri **A100 Ultra Boost + Otomatik T4 Uyumlu** Auto-Tiering mimarisiyle çalışır:
-
 <p>
   <a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1.ipynb">
-    <img src="https://img.shields.io/badge/Google%20Colab-bilgem__v1.ipynb%20(A100%20%2F%20T4)-D98245?style=flat-square&labelColor=17181C&logo=googlecolab&logoColor=D98245" alt="Open bilgem_v1.ipynb In Colab" />
+    <img src="https://img.shields.io/badge/Google%20Colab-bilgem__v1.ipynb%20(L4%20%2F%20A100%20%2F%20T4)-D98245?style=flat-square&labelColor=17181C&logo=googlecolab&logoColor=D98245" alt="Open bilgem_v1.ipynb In Colab" />
   </a>
 </p>
 
-| Özellik | ⚡ A100 Ultra Boost (`VRAM ≥ 35 GB`) | 🟢 Otomatik T4 Uyumlu (`VRAM < 35 GB`) |
-| :--- | :--- | :--- |
-| **Donanım & Hassasiyet** | `TF32` + `BF16`, 4 model eşzamanlı VRAM'de (~25 GB, 0 sn geçiş) | `FP16`, Tek Aktif Eklenti (`clear_vram` ile OOM korumalı) |
-| **Merkez Router & RAG** | `BILGEM-AI/Bilge-embedding-1B` (`top_k=6`) | `BILGEM-AI/Bilge-embedding-1B` (`top_k=3`) |
-| **Türkçe LLM (Streaming)** | `Qwen/Qwen2.5-14B-Instruct` (4-bit NF4, `sdpa`, `768` token, `TextIteratorStreamer`) | `ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1` (4-bit NF4, `250` token, `TextIteratorStreamer`) |
-| **Görsel İnceleme (VLM)** | `Qwen/Qwen2-VL-7B-Instruct` (4-bit NF4, `1024×1024`, `384` token) | `Qwen/Qwen2-VL-7B-Instruct` (4-bit NF4, `512×512`, `256` token) |
-| **Görsel Üretme** | `stabilityai/stable-diffusion-xl-base-1.0` (`1024×1024`, 25 adım, CFG `7.5`) | `stabilityai/sdxl-turbo` (`512×512`, 2 adım, CFG `0.0`) |
+- **Merkez Beyin:** `BILGEM-AI/Bilge-embedding-1B` sabit VRAM'de kalır; 9 sınıflı niyet yönlendirme, `pymupdf` + `python-docx` hibrit RAG ve **BİLGE-Ground Check** anlamsal doğrulamayı yürütür.
+- **Auto-Tiering:** `VRAM ≥ 35 GB` (A100/H100) eşzamanlı VRAM + `Qwen3-14B`; `20–35 GB` (L4) güvenli swap + `Qwen3-14B`; `< 20 GB` (ücretsiz T4) güvenli swap + `Qwen3-8B`.
+- **Canlı Streaming & Akordeon:** `TextIteratorStreamer` ile kelime kelime akış ve Qwen3 `<think>...</think>` adımlarını ayrı gösteren katlanabilir **🧠 Düşünme Süreci** akordeonu.
 
 </details>
 
@@ -216,7 +233,7 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 ├── CHANGELOG.md
 ├── LICENSE
 ├── README.md
-├── bilgem_v1.ipynb                      # v3.0 Çok Modlu Gradio (A100 Ultra Boost + Otomatik T4 Uyumlu)
+├── bilgem_v1.ipynb                      # BL237 Final: BİLGE-1B + Qwen3-14B/8B Thinking Effort + Ground Check (L4/A100/T4)
 └── requirements.txt
 ```
 

@@ -1,4 +1,4 @@
-# Web API & Asenkron Sunucu
+# Web API & Asenkron Sunucu (FastAPI Arayüzü)
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
@@ -6,21 +6,28 @@ python-dotenv>=1.0.1
 httpx>=0.27.0
 pydantic>=2.8.0
 
-# BİLGE + Qwen3-8B Yapay Zekâ Yığını (Bilge-embedding-1B CUDA FP16 + unsloth/Qwen3-8B-bnb-4bit)
+# BİLGE Merkez Beyin + Qwen3-14B / Qwen3-8B Yapay Zekâ Yığını (L4 / A100 / T4 Auto-Tiering)
 huggingface-hub>=0.25.0,<2.0
 hf_transfer>=0.1.8
 torch>=2.5.0
+torchvision>=0.20.0
 transformers>=4.51.0
 accelerate>=0.34.0
-bitsandbytes>=0.44.0
+bitsandbytes>=0.45.0
 sentence-transformers>=5.0.0
 
-# Ultra Hızlı Belge İşleme & Web Araçları (Görsel/Vision kütüphanesi içermez)
+# Çok Modlu Gradio Arayüzü, Görsel İnceleme (Qwen2-VL-7B) & Görsel Üretme (SDXL)
+diffusers>=0.31.0
+gradio>=5.0.0
+pillow>=10.0.0
+
+# Ultra Hızlı Belge İşleme (PDF/DOCX/TXT/MD/CSV) & Web Araştırması
 pymupdf>=1.24.0
 pypdf>=5.0.0
 python-docx>=1.1.0
 ddgs>=9.0.0
 beautifulsoup4>=4.12.0
+requests>=2.31.0
 
 # Test ve Raporlama
 pytest>=8.0.0
