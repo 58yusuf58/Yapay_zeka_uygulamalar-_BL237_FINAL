@@ -38,9 +38,17 @@ jobs:
           assert "unsloth/Qwen3-8B-bnb-4bit" in nb_text
           assert "HF_HUB_ENABLE_HF_TRANSFER" in nb_text
 
-          for svg in ("assets/bilgem-banner.svg", "assets/bilgem-logo.svg"):
+          for svg in (
+              "assets/bilgem-banner-dark.svg",
+              "assets/bilgem-banner-light.svg",
+              "assets/bilgem-logo.svg",
+              "assets/bilgem-metrics.svg",
+              "assets/theme-swatches.svg",
+              "assets/divider.svg",
+          ):
               ET.fromstring(pathlib.Path(svg).read_text(encoding="utf-8"))
-          print("Notebook JSON & SVG assets verified.")
+          assert pathlib.Path("assets/social-preview.png").is_file()
+          print("Notebook JSON, SVG & Social Preview assets verified.")
           PY
 
       - name: Scan repository for accidental secrets or tokens

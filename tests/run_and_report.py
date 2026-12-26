@@ -584,8 +584,8 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         long_hist = [
             {"role": "user" if i % 2 == 0 else "assistant", "content": f"Mesaj {i}"} for i in range(12)
         ] + [
-            {"role": "user", "content": "Benim adım Yusuf."},
-            {"role": "assistant", "content": "Memnun oldum Yusuf!"},
+            {"role": "user", "content": "Benim adım Deniz."},
+            {"role": "assistant", "content": "Memnun oldum Deniz!"},
         ]
         m4 = client.post("/api/chat", json={"message": "Benim adım neydi?", "history": long_hist, "use_web": False}).json()
         ms = (time.perf_counter() - t0) * 1000
@@ -598,14 +598,14 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             and m3["history_used"] == 4
             and len(m3["answer"]) < len(m2["answer"])
             and m4["history_used"] == 8
-            and "Yusuf" in m4["answer"]
+            and "Deniz" in m4["answer"]
         )
         record(
             "T18",
             "Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory · 8 Mesaj)",
             "Kod yaz -> 'az önce yazdığın kodu güncelle' -> 'bunu biraz daha kısa anlat' + 14 mesajlık geçmiş",
             "Önceki kodu/bağlamı hatırlama, kısaltma ve pencereyi son 8 mesajla sınırlama",
-            f"t2_hist={m2['history_used']}(asal_mi={('asal_mi' in m2['answer'])}) | t3_hist={m3['history_used']} | cap={m4['history_used']}(Yusuf={('Yusuf' in m4['answer'])})",
+            f"t2_hist={m2['history_used']}(asal_mi={('asal_mi' in m2['answer'])}) | t3_hist={m3['history_used']} | cap={m4['history_used']}(Deniz={('Deniz' in m4['answer'])})",
             ms,
             ok,
         )

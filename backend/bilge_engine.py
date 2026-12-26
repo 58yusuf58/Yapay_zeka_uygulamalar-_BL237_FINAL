@@ -900,7 +900,7 @@ class BilgeEngine:
 
     @staticmethod
     def _extract_user_name_from_history(history: List[Dict[str, str]]) -> Optional[str]:
-        """Önceki kullanıcı mesajlarında paylaşılan adı (örn. 'Benim adım Yusuf') yakalar."""
+        """Önceki kullanıcı mesajlarında paylaşılan adı (örn. 'Benim adım Deniz') yakalar."""
         for msg in reversed(history):
             if msg.get("role") == "user":
                 m = re.search(

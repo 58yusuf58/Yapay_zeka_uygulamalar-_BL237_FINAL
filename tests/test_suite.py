@@ -536,8 +536,8 @@ def test_18_multiturn_sliding_window_memory(client: TestClient):
         {"role": "user" if i % 2 == 0 else "assistant", "content": f"Geçmiş mesaj {i}"}
         for i in range(12)
     ]
-    long_history.append({"role": "user", "content": "Benim adım Yusuf, bilgisayar mühendisliği öğrencisiyim."})
-    long_history.append({"role": "assistant", "content": "Memnun oldum Yusuf!"})
+    long_history.append({"role": "user", "content": "Benim adım Deniz, bilgisayar mühendisliği öğrencisiyim."})
+    long_history.append({"role": "assistant", "content": "Memnun oldum Deniz!"})
     t4 = client.post(
         "/api/chat",
         json={"message": "Benim adım neydi?", "history": long_history, "use_web": False},
@@ -545,7 +545,7 @@ def test_18_multiturn_sliding_window_memory(client: TestClient):
     assert t4.status_code == 200
     d4 = t4.json()
     assert d4["history_used"] == 8
-    assert "Yusuf" in d4["answer"]
+    assert "Deniz" in d4["answer"]
 
 
 def test_19_four_assistant_persona_modes(client: TestClient):

@@ -823,7 +823,13 @@ function createAssistantMessageShell() {
   const row = document.createElement("div");
   row.className = "msg-row assistant";
   row.innerHTML = `
-    <div class="msg-avatar">B</div>
+    <div class="msg-avatar" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+        <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M9 7.5H13.2C14.7 7.5 15.8 8.3 15.8 9.6C15.8 10.6 15.1 11.4 14.1 11.7C15.3 12 16.2 12.9 16.2 14.2C16.2 15.7 15 16.5 13.3 16.5H9V7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <line x1="9" y1="11.9" x2="14" y2="11.9" stroke="currentColor" stroke-width="1.5"/>
+      </svg>
+    </div>
     <div class="msg-bubble">
       <div class="msg-meta hidden"></div>
       <div class="md-body">
@@ -1127,7 +1133,7 @@ el.messagesList.addEventListener("click", async (ev) => {
       setTimeout(() => {
         copyCodeBtn.textContent = "Kopyala";
         copyCodeBtn.classList.remove("copied");
-      }, 1800);
+      }, 1500);
     } catch {
       copyCodeBtn.textContent = "Kopyalanamadı";
     }
@@ -1153,7 +1159,7 @@ el.messagesList.addEventListener("click", async (ev) => {
       setTimeout(() => {
         if (lbl) lbl.textContent = "Kopyala";
         actionCopy.classList.remove("copied");
-      }, 1800);
+      }, 1500);
     } catch {
       if (lbl) lbl.textContent = "Hata";
     }

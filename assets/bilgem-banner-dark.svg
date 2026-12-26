@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none">
+  <defs>
+    <linearGradient id="bgDark" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141518"/>
+      <stop offset="55%" stop-color="#111214"/>
+      <stop offset="100%" stop-color="#17181C"/>
+    </linearGradient>
+    <radialGradient id="copperGlow" cx="17%" cy="50%" r="40%">
+      <stop offset="0%" stop-color="#D98245" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#D98245" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tealGlow" cx="88%" cy="22%" r="34%">
+      <stop offset="0%" stop-color="#2FA89B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#2FA89B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="copperLine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E6945A"/>
+      <stop offset="100%" stop-color="#C46D34"/>
+    </linearGradient>
+    <pattern id="dotsDark" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.05" fill="#ECE8E1" fill-opacity="0.065"/>
+    </pattern>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="318" rx="22" fill="url(#bgDark)" stroke="#ECE8E1" stroke-opacity="0.12" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1196" height="316" rx="21" fill="url(#dotsDark)"/>
+  <rect x="2" y="2" width="1196" height="316" rx="21" fill="url(#copperGlow)"/>
+  <rect x="2" y="2" width="1196" height="316" rx="21" fill="url(#tealGlow)"/>
+
+  <!-- Top accent rule -->
+  <rect x="64" y="34" width="60" height="3" rx="1.5" fill="#D98245"/>
+  <rect x="132" y="34" width="18" height="3" rx="1.5" fill="#2FA89B"/>
+
+  <!-- Top-right live status pill: v4.0 Pro -->
+  <g transform="translate(1012, 26)">
+    <rect x="0" y="0" width="132" height="30" rx="15" fill="#17181C" stroke="#2FA89B" stroke-opacity="0.5"/>
+    <circle cx="18" cy="15" r="4.5" fill="#2FA89B"/>
+    <circle cx="18" cy="15" r="8" fill="#2FA89B" fill-opacity="0.22"/>
+    <text x="32" y="19.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5" font-weight="600">v4.0 Pro</text>
+  </g>
+
+  <!-- Left geometric BİLGE monogram -->
+  <g transform="translate(64, 72)">
+    <rect x="0" y="0" width="168" height="168" rx="32" fill="#17181C" stroke="#ECE8E1" stroke-opacity="0.12" stroke-width="1.5"/>
+    <polygon points="84,22 138,53 138,115 84,146 30,115 30,53" fill="#1D1F24" stroke="url(#copperLine)" stroke-width="3.6" stroke-linejoin="round"/>
+    <polygon points="84,34 128,59 128,109 84,134 40,109 40,59" fill="none" stroke="#2FA89B" stroke-opacity="0.35" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M64 55H90C100 55 107 60.5 107 70C107 77 102.5 82 96 84.3C104 86.7 109.5 92.8 109.5 101.5C109.5 112 101 117.5 90 117.5H64V55Z" fill="none" stroke="#ECE8E1" stroke-width="5.8" stroke-linejoin="round"/>
+    <line x1="64" y1="85" x2="96" y2="85" stroke="url(#copperLine)" stroke-width="5.2" stroke-linecap="round"/>
+    <circle cx="122" cy="54" r="3.5" fill="#2FA89B"/>
+  </g>
+
+  <!-- Title, subtitle & subtle tech tags -->
+  <g transform="translate(268, 86)">
+    <text x="0" y="44" fill="#ECE8E1" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="54" font-weight="700" letter-spacing="-1.2">BİLGEM AI</text>
+    <text x="0" y="84" fill="#98938B" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="19" font-weight="500">Türkçe RAG · Gerçek Web Sayfası Okuma · Çok Modlu Yapay Zekâ Asistanı</text>
+
+    <g transform="translate(0, 114)">
+      <rect x="0" y="0" width="212" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="16" cy="17" r="4" fill="#D98245"/>
+      <text x="29" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">Bilge-embedding-1B</text>
+
+      <rect x="224" y="0" width="184" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="240" cy="17" r="4" fill="#2FA89B"/>
+      <text x="253" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">Qwen3-8B (4-bit)</text>
+
+      <rect x="420" y="0" width="142" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="436" cy="17" r="4" fill="#D98245"/>
+      <text x="449" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">FastAPI SSE</text>
+
+      <rect x="574" y="0" width="122" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="590" cy="17" r="4" fill="#2FA89B"/>
+      <text x="603" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">PyMuPDF</text>
+
+      <rect x="708" y="0" width="132" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="724" cy="17" r="4" fill="#D4A373"/>
+      <text x="737" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">5 Tema UI</text>
+    </g>
+  </g>
+</svg>
