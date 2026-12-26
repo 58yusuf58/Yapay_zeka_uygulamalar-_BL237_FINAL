@@ -61,7 +61,7 @@ flowchart LR
 2. **Türkçe Sohbet, Hafıza ve Sentez (`OrkhonAI/Tigin-9B-Instruct` — 4-bit NF4):**
    - BİLGE-9B tabanlı model `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16)` ile açılışta ön yüklenir (lazy loading yok).
    - **Çok Turlu Kayan Pencere Hafızası:** Oturum başına son 8 mesaj (`user`/`assistant`) bağlam olarak sohbet şablonuna (`apply_chat_template`) aktarılır.
-   - **4 Tek Tıkla Asistan Modu:** `Genel` ($T=0.55$), `Analist` ($T=0.25$), `Kodlama` ($T=0.20$) ve `Özetleyici` ($T=0.30$) modları kendi optimize edilmiş `system_prompt` değerleriyle yanıt üretir.
+   - **4 Tek Tıkla Asistan Modu & Kararlı Üretim:** `Genel` ($T=0.35$, `max_new_tokens=256`), `Analist` ($T=0.25$, `512`), `Kodlama` ($T=0.20$, `512`) ve `Özetleyici` ($T=0.30$, `256`) modları; `repetition_penalty=1.15`, `no_repeat_ngram_size=3`, `top_p=0.9`, çoklu `eos_token_id` listesi (`<|im_end|>`, `<|eot_id|>`, `<end_of_turn>`, `</s>`) ve `StopOnPatternsCriteria` + `StreamStopFilter` meta-yorum kesiciyle çalışır.
 3. **Akıllı Web Taraması & Zaman Aşımı Dayanıklılığı:**
    - DuckDuckGo ve Türkçe Wikipedia API çağrıları asenkron ve paralel çalışır; kısa özetler ham link listesi olarak değil doğal Türkçe sohbet yanıtına sentezlenerek sunulur.
    - Ağ kesintisi veya zaman aşımında hata fırlatılmaz; model kesintisiz olarak kendi genel bilgisiyle yanıt vermeye devam eder.
@@ -98,7 +98,7 @@ Aşağıdaki ekran görüntüleri canlı çalışan **BİLGEM AI (%100 BİLGE)**
 
 ## 6. Test ve Değerlendirme
 
-Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **20 farklı senaryoda** uçtan uca test edilmiştir. Tüm girdi, beklenen çıktı, gerçek çıktı ve ms ölçümleri [`docs/test_raporu.md`](test_raporu.md) dosyasında kayıtlıdır.
+Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **21 farklı senaryoda** uçtan uca test edilmiştir. Tüm girdi, beklenen çıktı, gerçek çıktı ve ms ölçümleri [`docs/test_raporu.md`](test_raporu.md) dosyasında kayıtlıdır.
 
 | Test Grubu | Senaryo ID'leri | Sonuç |
 | :--- | :--- | :---: |
@@ -114,6 +114,7 @@ Sistem `tests/test_suite.py` (`pytest`) ve `tests/run_and_report.py` ile **20 fa
 | **Çok Turlu Kayan Pencere Hafızası (Kod Güncelleme, Kısaltma, 8 Mesaj Sınırı)** | `T18` | **BAŞARILI** |
 | **4 Tek Tıkla Asistan Modu (`Genel`, `Analist`, `Kodlama`, `Özetleyici`)** | `T19` | **BAŞARILI** |
 | **Web Zaman Aşımı Dayanıklılığı (Graceful Fallback) & Router Kesin Ayrımı** | `T20` | **BAŞARILI** |
+| **Stop Token Listesi, `StoppingCriteria`, Token Limitleri & Meta-Yorum Koruması** | `T21` | **BAŞARILI** |
 
 ---
 

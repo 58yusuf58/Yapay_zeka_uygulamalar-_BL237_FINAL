@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white)
 ![Cloudflare Tunnel](https://img.shields.io/badge/Canl%C4%B1%20T%C3%BCnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
-![Testler](https://img.shields.io/badge/Testler-20%2F20%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
+![Testler](https://img.shields.io/badge/Testler-21%2F21%20Ba%C5%9Far%C4%B1l%C4%B1-22c55e)
 
 # BİLGEM AI v4.0 Pro — %100 BİLGE Profesyonel Yapay Zekâ Asistanı
 
@@ -111,7 +111,7 @@ Tarayıcıdan **`http://localhost:8000`** adresini açarak v4.0 Pro arayüzünü
 
 ## 3. Test ve Değerlendirme
 
-Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **20 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
+Sistem, [`tests/test_suite.py`](tests/test_suite.py) ve [`tests/run_and_report.py`](tests/run_and_report.py) ile **21 farklı senaryoda** gerçek FastAPI uç noktaları üzerinden uçtan uca doğrulanmıştır:
 
 ```bash
 pytest -v tests/test_suite.py
@@ -132,6 +132,7 @@ python tests/run_and_report.py
 | Çok Turlu Kayan Pencere Hafızası (Kod Güncelleme, Kısaltma, 8 Mesaj Sınırı) | `T18` | **BAŞARILI** |
 | 4 Tek Tıkla Asistan Modu (`Genel`, `Analist`, `Kodlama`, `Özetleyici`) | `T19` | **BAŞARILI** |
 | Web Zaman Aşımı Dayanıklılığı (Graceful Fallback) & Router Kesin Ayrımı | `T20` | **BAŞARILI** |
+| Stop Token Listesi, `StoppingCriteria`, Akıllı Token Limitleri & Meta-Yorum Koruması | `T21` | **BAŞARILI** |
 
 - Otomatik üretilen detaylı test raporu: **[docs/test_raporu.md](docs/test_raporu.md)**
 - Final proje raporu: **[docs/PROJE_RAPORU.md](docs/PROJE_RAPORU.md)**

@@ -1,5 +1,5 @@
 """
-BİLGEM AI v4.0 Pro (%100 BİLGE) — 20 Senaryolu Otomatik Test Paketi.
+BİLGEM AI v4.0 Pro (%100 BİLGE) — 21 Senaryolu Otomatik Test Paketi.
 
 Çalıştırma:
     pytest -v tests/test_suite.py
@@ -24,10 +24,17 @@ os.environ.setdefault("BILGE_MODE", "local_light")
 
 from backend import bilge_engine as bilge_engine_mod  # noqa: E402
 from backend.bilge_engine import (  # noqa: E402
+    ANTI_META_RULE_TR,
     ASSISTANT_MODES,
+    STOP_STRINGS,
     SYSTEM_PROMPT_TR,
+    StopOnPatternsCriteria,
+    StreamStopFilter,
     VALID_MODES,
     VALID_ROUTES,
+    collect_stop_token_ids,
+    resolve_generation_params,
+    sanitize_generated_output,
 )
 from backend.main import app  # noqa: E402
 from backend.tools import safe_math  # noqa: E402
@@ -545,7 +552,7 @@ def test_19_four_assistant_persona_modes(client: TestClient):
     # Her modun kendine özgü optimize temperature ve system_prompt değerleri olmalı
     assert ASSISTANT_MODES["kodlama"]["temperature"] <= 0.25
     assert ASSISTANT_MODES["analist"]["temperature"] <= 0.30
-    assert ASSISTANT_MODES["genel"]["temperature"] >= 0.45
+    assert ASSISTANT_MODES["genel"]["temperature"] == 0.35
     assert len({m["system_prompt"] for m in ASSISTANT_MODES.values()}) == 4
 
     # Özetleyici modu -> kısa madde madde ('- ') çıktı
@@ -597,3 +604,109 @@ def test_20_web_timeout_graceful_fallback_and_router_separation(client: TestClie
     low = data["answer"].lower()
     assert "league of legends" in low
     assert "veritabanı" not in low and "bulunamadı" not in low and "hata" not in low
+
+
+def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestClient):
+    """T21: Eksiksiz stop token listesi, StoppingCriteria, akıllı token limitleri ve meta-yorum sızıntısı koruması."""
+    import torch
+
+    # 1) Tüm mod sistem prompt'larında net meta-yorum yasağı kuralı bulunmalı
+    assert ANTI_META_RULE_TR in SYSTEM_PROMPT_TR
+    for mode_cfg in ASSISTANT_MODES.values():
+        assert "Sadece doğrudan kullanıcıya hitap eden tek bir yanıt ver." in mode_cfg["system_prompt"]
+        assert "meta-yorumlar" in mode_cfg["system_prompt"]
+
+    # 2) Tüm bitiş token'ları (eos_token_id + <|im_end|>, <|eot_id|>, <end_of_turn>, </s>) liste olarak toplanmalı
+    class _FakeTokenizer:
+        eos_token_id = 2
+        unk_token_id = 0
+        _vocab = {"<|im_end|>": 151645, "<|eot_id|>": 128009, "<end_of_turn>": 107, "</s>": 2}
+        added_tokens_encoder = _vocab
+
+        def convert_tokens_to_ids(self, tok: str) -> int:
+            return self._vocab.get(tok, 0)
+
+        def decode(self, ids: List[int], skip_special_tokens: bool = False) -> str:
+            table = {
+                10: "Merhaba! ",
+                11: "Nasılsın?",
+                12: "\nKullanıcı selamlaşmış, ",
+                13: "Yanıt şöyle olabilir: Merhaba!",
+                14: " Bu şekilde hem samimi olur.",
+                15: "\nKullanıcı: Ne yapıyorsun?",
+                16: "<|im_end|>",
+            }
+            return "".join(table.get(i, "") for i in ids)
+
+    tok = _FakeTokenizer()
+    stop_ids = collect_stop_token_ids(tok)
+    assert isinstance(stop_ids, list)
+    assert stop_ids == [2, 151645, 128009, 107]
+
+    # 3) Moda göre akıllı token limiti ve kararlı üretim parametreleri
+    p_chat = resolve_generation_params(intent="chat", mode="genel")
+    assert p_chat["max_new_tokens"] == 256
+    assert p_chat["temperature"] == 0.35
+    assert p_chat["top_p"] == 0.9
+    assert p_chat["repetition_penalty"] == 1.15
+    assert p_chat["no_repeat_ngram_size"] == 3
+
+    p_rag = resolve_generation_params(intent="rag", mode="genel")
+    p_code = resolve_generation_params(intent="code", mode="kodlama")
+    assert p_rag["max_new_tokens"] == 512
+    assert p_code["max_new_tokens"] == 512
+    assert p_rag["repetition_penalty"] == 1.15 and p_rag["no_repeat_ngram_size"] == 3
+
+    # 4) StoppingCriteria meta-yorum veya stop kalıbı üretildiği an True dönmeli
+    criteria = StopOnPatternsCriteria(tokenizer=tok, prompt_length=2, stop_strings=STOP_STRINGS)
+    assert criteria(torch.tensor([[1, 2, 10, 11]])) is False
+    assert criteria(torch.tensor([[1, 2, 10, 11, 12]])) is True
+    assert criteria.triggered is True
+
+    criteria_role = StopOnPatternsCriteria(tokenizer=tok, prompt_length=2, stop_strings=STOP_STRINGS)
+    assert criteria_role(torch.tensor([[1, 2, 10, 11, 15]])) is True
+
+    # 5) StreamStopFilter bölünmüş token'larda bile meta-yorumları anında kesip temizlemeli
+    stream_filter = StreamStopFilter(stop_strings=STOP_STRINGS)
+    emitted: List[str] = []
+    simulated_tokens = [
+        "Selam! ",
+        "İyiyim, ",
+        "teşekkürler. ",
+        "Sana nasıl yardımcı olabilirim?\n",
+        "Yanıt ",
+        "şöyle olabilir: ",
+        "Bu şekilde hem samimi hem net olur. ",
+        "Kullanıcı: Peki bugün ne yapalım?",
+    ]
+    stopped_early = False
+    for piece in simulated_tokens:
+        safe, should_stop = stream_filter.feed(piece)
+        if safe:
+            emitted.append(safe)
+        if should_stop:
+            stopped_early = True
+            break
+    if not stopped_early:
+        rem = stream_filter.flush()
+        if rem:
+            emitted.append(rem)
+
+    final_stream_text = "".join(emitted)
+    assert stopped_early is True
+    assert final_stream_text == "Selam! İyiyim, teşekkürler. Sana nasıl yardımcı olabilirim?"
+    for forbidden in STOP_STRINGS:
+        assert forbidden.lower() not in final_stream_text.lower()
+
+    # sanitize_generated_output doğrudan metin temizliği doğrulaması
+    dirty = "Harika bir gün!\nKullanıcı selamlaşmış ve hal hatır sormuş.<|im_end|>"
+    assert sanitize_generated_output(dirty) == "Harika bir gün!"
+
+    # 6) Uçtan uca sohbet yanıtlarında sıfır meta-yorum / rol etiketi sızıntısı
+    for prompt in ("naber", "selam", "merhaba", "LoL oyununu biliyor musun?"):
+        res = client.post("/api/chat", json={"message": prompt, "mode": "genel", "use_web": False})
+        assert res.status_code == 200
+        ans_low = res.json()["answer"].lower()
+        for forbidden in STOP_STRINGS:
+            assert forbidden.lower() not in ans_low
+

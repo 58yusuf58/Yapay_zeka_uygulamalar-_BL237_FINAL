@@ -33,6 +33,50 @@ from backend.tools import (
     web_search_candidates,
 )
 
+# Meta-yorum, rol notu ve gereksiz kendi kendine açıklama engelleyici sistem kuralı
+ANTI_META_RULE_TR = (
+    "Sadece doğrudan kullanıcıya hitap eden tek bir yanıt ver. "
+    "Asla 'Yanıt şöyle olabilir', 'Bu şekilde...' gibi kendi yanıtını açıklayan "
+    "meta-yorumlar, rol notları veya hashtagler yazma."
+)
+
+# Modelin durması gereken özel bitiş token'ları ve metin bazlı kesme kalıpları
+STOP_TOKEN_TEXTS: Tuple[str, ...] = (
+    "<|im_end|>",
+    "<|eot_id|>",
+    "<end_of_turn>",
+    "</s>",
+)
+
+STOP_STRINGS: Tuple[str, ...] = (
+    "Kullanıcı:",
+    "User:",
+    "Asistan:",
+    "Yanıt şöyle olabilir:",
+    "Bu şekilde hem",
+    "Kullanıcı selamlaşmış",
+    "<|im_end|>",
+    "<end_of_turn>",
+    "<|eot_id|>",
+)
+
+# Üretim (generation) varsayılan kararlılık parametreleri
+DEFAULT_GENERATION_TEMPERATURE = 0.35
+DEFAULT_GENERATION_TOP_P = 0.9
+DEFAULT_REPETITION_PENALTY = 1.15
+DEFAULT_NO_REPEAT_NGRAM_SIZE = 3
+
+# transformers yüklü değilse (yerel CPU test modu) hafif taban sınıflar
+try:
+    from transformers import StoppingCriteria as _HFStoppingCriteria
+    from transformers import StoppingCriteriaList as _HFStoppingCriteriaList
+except Exception:
+    class _HFStoppingCriteria:  # type: ignore[no-redef]
+        pass
+
+    class _HFStoppingCriteriaList(list):  # type: ignore[no-redef]
+        pass
+
 # 4 Tek Tıkla Asistan Modu (Persona Selector) — optimize edilmiş system prompt + temperature
 ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
     "genel": {
@@ -40,15 +84,15 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "label": "Genel",
         "icon": "💬",
         "description": "Doğal, samimi ve geniş genel kültürlü Türkçe sohbet",
-        "temperature": 0.55,
-        "top_p": 0.92,
-        "max_new_tokens": 384,
+        "temperature": DEFAULT_GENERATION_TEMPERATURE,
+        "top_p": DEFAULT_GENERATION_TOP_P,
+        "max_new_tokens": 256,
         "system_prompt": (
             "Adın BİLGEM AI. Türkçe konuşan, geniş genel kültüre sahip, doğal, samimi ve net yanıtlar veren "
             "profesyonel bir yapay zekâ asistanısın. Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; "
             "her zaman düzgün, akıcı ve doğal Türkiye Türkçesiyle konuş. Normal sohbette, oyunlarda, kültür-sanatta "
             "veya genel bilgi sorularında kendi bilginle doğrudan, yardımcı ve sohbet havasında cevap ver. "
-            "Önceki mesajları dikkatle takip edip sohbet bağlamını koru."
+            f"Önceki mesajları dikkatle takip edip sohbet bağlamını koru. {ANTI_META_RULE_TR}"
         ),
     },
     "analist": {
@@ -57,13 +101,13 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "icon": "📄",
         "description": "Belge/PDF özetleme, derin inceleme ve kaynaklı yanıt",
         "temperature": 0.25,
-        "top_p": 0.85,
-        "max_new_tokens": 448,
+        "top_p": DEFAULT_GENERATION_TOP_P,
+        "max_new_tokens": 512,
         "system_prompt": (
             "Adın BİLGEM AI (Analist Modu). Türkçe konuşan, titiz, objektif ve kaynak odaklı bir belge analistisin. "
             "Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Yüklenen belgeleri ve pasajları yapılandırılmış biçimde "
             "analiz et, önemli bulguları açıkça vurgula ve [1], [2] şeklinde kaynak atfı yap. "
-            "Belge dışında bir soru gelirse kendi bilginle düzenli ve analitik Türkçe yanıt ver."
+            f"Belge dışında bir soru gelirse kendi bilginle düzenli ve analitik Türkçe yanıt ver. {ANTI_META_RULE_TR}"
         ),
     },
     "kodlama": {
@@ -72,14 +116,14 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "icon": "💻",
         "description": "Temiz, çalışır kod bloğu ve kısa teknik açıklama",
         "temperature": 0.2,
-        "top_p": 0.85,
-        "max_new_tokens": 640,
+        "top_p": DEFAULT_GENERATION_TOP_P,
+        "max_new_tokens": 512,
         "system_prompt": (
             "Adın BİLGEM AI (Kodlama Modu). Deneyimli bir yazılım mühendisi olarak temiz, okunabilir, hatasız ve "
             "çalışmaya hazır kod üretirsin. Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Kodları mutlaka uygun "
             "dil etiketiyle (```python, ```html, ```javascript vb.) ver; öncesinde veya sonrasında yalnızca kısa "
             "ve net Türkçe teknik açıklama ekle. Kullanıcı önceki kodu güncellemeni isterse önceki konuşmadaki "
-            "kodu temel alarak doğrudan güncellenmiş sürümü sun."
+            f"kodu temel alarak doğrudan güncellenmiş sürümü sun. {ANTI_META_RULE_TR}"
         ),
     },
     "ozetleyici": {
@@ -88,12 +132,12 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "icon": "⚡",
         "description": "Madde madde, kısa, net ve hızlı taranabilir yanıtlar",
         "temperature": 0.3,
-        "top_p": 0.88,
+        "top_p": DEFAULT_GENERATION_TOP_P,
         "max_new_tokens": 256,
         "system_prompt": (
             "Adın BİLGEM AI (Özetleyici Modu). Gereksiz uzatmalardan kaçınan, en kritik noktaları madde madde "
             "('- ' listesi şeklinde), kısa ve net Türkiye Türkçesiyle sunan bir asistansın. Asla 'Ben Sen...' gibi "
-            "bozuk ifadeler kullanma. Yanıtlarını 3–5 özlü madde ile sınırla."
+            f"bozuk ifadeler kullanma. Yanıtlarını 3–5 özlü madde ile sınırla. {ANTI_META_RULE_TR}"
         ),
     },
 }
@@ -229,6 +273,163 @@ def normalize_mode(mode: Optional[str]) -> str:
 def get_mode_config(mode: Optional[str]) -> Dict[str, Any]:
     """Seçili asistan modunun system prompt, temperature ve üretim ayarlarını döndürür."""
     return ASSISTANT_MODES[normalize_mode(mode)]
+
+
+def resolve_generation_params(intent: str, mode: str = "genel") -> Dict[str, Any]:
+    """
+    Rota ve asistan moduna göre kararlı üretim parametrelerini belirler:
+    - chat (Genel / Özetleyici): max_new_tokens=256 (kısa, doğal ve hızlı sohbet)
+    - rag ve code: max_new_tokens=512
+    - repetition_penalty=1.15, no_repeat_ngram_size=3, temperature=0.35 (Genel), top_p=0.9
+    """
+    norm_mode = normalize_mode(mode)
+    mode_cfg = ASSISTANT_MODES[norm_mode]
+    if intent in ("rag", "code") or norm_mode in ("analist", "kodlama"):
+        max_new_tokens = 512
+    else:
+        max_new_tokens = 256
+    return {
+        "max_new_tokens": max_new_tokens,
+        "temperature": float(mode_cfg["temperature"]),
+        "top_p": float(mode_cfg["top_p"]),
+        "repetition_penalty": DEFAULT_REPETITION_PENALTY,
+        "no_repeat_ngram_size": DEFAULT_NO_REPEAT_NGRAM_SIZE,
+        "do_sample": True,
+    }
+
+
+def collect_stop_token_ids(tokenizer: Any) -> List[int]:
+    """
+    Modelin tüm bitiş (EOS / turn-end) token ID'lerini tekil liste olarak toplar:
+    `tokenizer.eos_token_id` + varsa `<|im_end|>`, `<|eot_id|>`, `<end_of_turn>`, `</s>`.
+    """
+    ids: List[int] = []
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+
+    def _add(val: Any) -> None:
+        if isinstance(val, (list, tuple, set)):
+            for item in val:
+                _add(item)
+            return
+        if isinstance(val, int) and val >= 0 and val != unk_id and val not in ids:
+            ids.append(val)
+
+    _add(getattr(tokenizer, "eos_token_id", None))
+
+    added_vocab = getattr(tokenizer, "added_tokens_encoder", None)
+    convert_fn = getattr(tokenizer, "convert_tokens_to_ids", None)
+    for tok in STOP_TOKEN_TEXTS:
+        if isinstance(added_vocab, dict) and tok in added_vocab:
+            _add(added_vocab[tok])
+        if callable(convert_fn):
+            try:
+                _add(convert_fn(tok))
+            except Exception:
+                pass
+    return ids
+
+
+def find_stop_pattern_index(text: str, stop_strings: Sequence[str] = STOP_STRINGS) -> int:
+    """Üretilen metinde yasaklı meta-yorum/rol kesme kalıbının ilk görüldüğü indeksi döndürür."""
+    if not text:
+        return -1
+    low = tr_lower(text)
+    earliest = -1
+    for pat in stop_strings:
+        idx = low.find(tr_lower(pat))
+        if idx != -1 and (earliest == -1 or idx < earliest):
+            earliest = idx
+    return earliest
+
+
+def sanitize_generated_output(text: str, stop_strings: Sequence[str] = STOP_STRINGS) -> str:
+    """Stop kalıbı veya meta-yorum başladıysa o kısımdan itibaren metni kesip temizler."""
+    if not text:
+        return ""
+    idx = find_stop_pattern_index(text, stop_strings=stop_strings)
+    clean = text[:idx] if idx >= 0 else text
+    return clean.rstrip()
+
+
+class StreamStopFilter:
+    """
+    Gerçek zamanlı SSE akışında token'lara bölünmüş stop kalıplarını
+    ('Kullanıcı:', 'Yanıt şöyle olabilir:', 'Bu şekilde hem', '<|im_end|>' vb.)
+    istemciye hiç sızdırmadan yakalayıp anında kesen güvenli kayan tampon filtresi.
+    """
+
+    def __init__(self, stop_strings: Sequence[str] = STOP_STRINGS) -> None:
+        self.stop_strings: Tuple[str, ...] = tuple(stop_strings)
+        self._guard_len: int = max((len(s) for s in self.stop_strings), default=0) + 4
+        self._buffer: str = ""
+        self.stopped: bool = False
+
+    def feed(self, piece: str) -> Tuple[str, bool]:
+        """Yeni token parçasını işler ve `(yayınlanacak_temiz_metin, durduruldu_mu)` döndürür."""
+        if self.stopped or not piece:
+            return "", self.stopped
+
+        self._buffer += piece
+        idx = find_stop_pattern_index(self._buffer, stop_strings=self.stop_strings)
+        if idx >= 0:
+            safe = self._buffer[:idx].rstrip()
+            self._buffer = ""
+            self.stopped = True
+            return safe, True
+
+        if len(self._buffer) > self._guard_len:
+            emit_len = len(self._buffer) - self._guard_len
+            safe = self._buffer[:emit_len]
+            self._buffer = self._buffer[emit_len:]
+            return safe, False
+
+        return "", False
+
+    def flush(self) -> str:
+        """Akış doğal bittiğinde tamponda kalan güvenli metni boşaltır."""
+        if self.stopped or not self._buffer:
+            self._buffer = ""
+            return ""
+        safe = sanitize_generated_output(self._buffer, stop_strings=self.stop_strings)
+        self._buffer = ""
+        return safe
+
+
+class StopOnPatternsCriteria(_HFStoppingCriteria):
+    """
+    `model.generate()` sırasında meta-yorum, rol etiketi veya sohbet bitiş
+    kalıplarından biri oluştuğu anda GPU üretimini anında sonlandıran StoppingCriteria.
+    """
+
+    def __init__(
+        self,
+        tokenizer: Any,
+        prompt_length: int,
+        stop_strings: Sequence[str] = STOP_STRINGS,
+        abort_event: Optional[threading.Event] = None,
+    ) -> None:
+        super().__init__()
+        self.tokenizer = tokenizer
+        self.prompt_length = max(0, int(prompt_length))
+        self.stop_strings = tuple(stop_strings)
+        self.abort_event = abort_event
+        self.triggered = False
+
+    def __call__(self, input_ids: torch.Tensor, scores: Any = None, **kwargs: Any) -> bool:
+        if self.abort_event is not None and self.abort_event.is_set():
+            self.triggered = True
+            return True
+
+        gen_ids = input_ids[0][self.prompt_length :]
+        if gen_ids.numel() == 0:
+            return False
+
+        tail_ids = gen_ids[-48:].tolist()
+        decoded_tail = self.tokenizer.decode(tail_ids, skip_special_tokens=False)
+        if find_stop_pattern_index(decoded_tail, stop_strings=self.stop_strings) >= 0:
+            self.triggered = True
+            return True
+        return False
 
 
 class LocalTurkishSemanticEmbedder:
@@ -1193,29 +1394,34 @@ class BilgeEngine:
             msgs, tokenize=False, add_generation_prompt=True
         )
         inputs = self.llm_tokenizer(prompt, return_tensors="pt").to(self.device)
+        prompt_len = int(inputs["input_ids"].shape[-1])
 
         streamer = TextIteratorStreamer(
             self.llm_tokenizer, skip_prompt=True, skip_special_tokens=True
         )
+        stop_token_ids = collect_stop_token_ids(self.llm_tokenizer)
         pad_id = (
             self.llm_tokenizer.pad_token_id
             if self.llm_tokenizer.pad_token_id is not None
-            else self.llm_tokenizer.eos_token_id
+            else (stop_token_ids[0] if stop_token_ids else self.llm_tokenizer.eos_token_id)
         )
-        max_tokens = int(mode_cfg["max_new_tokens"])
-        if intent == "code" and max_tokens < 512:
-            max_tokens = 512
+
+        abort_event = threading.Event()
+        stop_criteria = StopOnPatternsCriteria(
+            tokenizer=self.llm_tokenizer,
+            prompt_length=prompt_len,
+            stop_strings=STOP_STRINGS,
+            abort_event=abort_event,
+        )
+        gen_params = resolve_generation_params(intent=intent, mode=mode)
 
         gen_kwargs: Dict[str, Any] = {
             **inputs,
             "streamer": streamer,
-            "max_new_tokens": max_tokens,
-            "temperature": float(mode_cfg["temperature"]),
-            "top_p": float(mode_cfg["top_p"]),
-            "repetition_penalty": 1.1,
-            "do_sample": True,
+            **gen_params,
             "pad_token_id": pad_id,
-            "eos_token_id": self.llm_tokenizer.eos_token_id,
+            "eos_token_id": stop_token_ids if stop_token_ids else self.llm_tokenizer.eos_token_id,
+            "stopping_criteria": _HFStoppingCriteriaList([stop_criteria]),
         }
 
         thread = threading.Thread(
@@ -1229,16 +1435,28 @@ class BilgeEngine:
         def _pump() -> None:
             try:
                 for piece in streamer:
+                    if abort_event.is_set():
+                        break
                     loop.call_soon_threadsafe(queue.put_nowait, piece)
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=_pump, daemon=True).start()
+
+        stream_filter = StreamStopFilter(stop_strings=STOP_STRINGS)
         while True:
             token = await queue.get()
             if token is None:
+                rem = stream_filter.flush()
+                if rem:
+                    yield rem
                 break
-            yield token
+            safe_piece, should_stop = stream_filter.feed(token)
+            if safe_piece:
+                yield safe_piece
+            if should_stop:
+                abort_event.set()
+                break
 
     @staticmethod
     def _sse(event: str, payload: Dict[str, Any]) -> str:
@@ -1426,7 +1644,7 @@ class BilgeEngine:
                 yield self._sse("token", {"token": piece})
                 await asyncio.sleep(0.005)
 
-        final_answer = "".join(collected_tokens).strip()
+        final_answer = sanitize_generated_output("".join(collected_tokens))
         self._save_session_turn(
             session_id=session_id,
             user_msg=msg or f"[Ekli belge: {attached_doc_source}]",

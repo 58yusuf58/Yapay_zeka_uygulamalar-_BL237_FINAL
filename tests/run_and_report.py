@@ -1,7 +1,7 @@
 """
 BİLGEM AI v4.0 Pro (%100 BİLGE) — Otomatik Test Çalıştırıcı ve `docs/test_raporu.md` Üreticisi.
 
-20 farklı senaryoyu gerçek FastAPI uygulaması üzerinde çalıştırır;
+21 farklı senaryoyu gerçek FastAPI uygulaması üzerinde çalıştırır;
 girdi, beklenen çıktı, gerçek çıktı, gecikme süresi (ms) ve karşılaşılan
 durumları otomatik olarak `docs/test_raporu.md` dosyasına kaydeder.
 """
@@ -28,10 +28,17 @@ from fpdf import FPDF  # noqa: E402
 
 from backend import bilge_engine as bilge_engine_mod  # noqa: E402
 from backend.bilge_engine import (  # noqa: E402
+    ANTI_META_RULE_TR,
     ASSISTANT_MODES,
+    STOP_STRINGS,
     SYSTEM_PROMPT_TR,
+    StopOnPatternsCriteria,
+    StreamStopFilter,
     VALID_MODES,
     VALID_ROUTES,
+    collect_stop_token_ids,
+    resolve_generation_params,
+    sanitize_generated_output,
 )
 from backend.main import app  # noqa: E402
 from backend.tools import get_tr_date_str, get_tr_time_str, safe_math  # noqa: E402
@@ -655,6 +662,70 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             "Simüle edilmiş web zaman aşımında 'LoL oyununu biliyor musun?' (use_web=True)",
             "Hata vermeden HTTP 200 ile modelin kendi genel bilgisinden doğal Türkçe yanıt",
             f"HTTP {r_to.status_code} | Rota={d_to['intent']} | Yanıt: {_shorten(d_to['answer'], 100)}",
+            ms,
+            ok,
+        )
+
+        # T21 — Stop Token Listesi, StoppingCriteria, Token Limitleri & Meta-Yorum Koruması
+        import torch
+
+        t0 = time.perf_counter()
+
+        class _MockTok:
+            eos_token_id = 2
+            unk_token_id = 0
+            added_tokens_encoder = {"<|im_end|>": 151645, "<|eot_id|>": 128009, "<end_of_turn>": 107, "</s>": 2}
+
+            def convert_tokens_to_ids(self, tok: str) -> int:
+                return self.added_tokens_encoder.get(tok, 0)
+
+            def decode(self, ids: List[int], skip_special_tokens: bool = False) -> str:
+                return "".join({10: "Merhaba! ", 11: "Yanıt şöyle olabilir: test"}.get(i, "") for i in ids)
+
+        mt = _MockTok()
+        stop_ids = collect_stop_token_ids(mt)
+        p_chat = resolve_generation_params("chat", "genel")
+        p_rag = resolve_generation_params("rag", "genel")
+        p_code = resolve_generation_params("code", "kodlama")
+        crit = StopOnPatternsCriteria(mt, prompt_length=2, stop_strings=STOP_STRINGS)
+        crit_before = crit(torch.tensor([[1, 2, 10]]))
+        crit_after = crit(torch.tensor([[1, 2, 10, 11]]))
+
+        sf = StreamStopFilter(STOP_STRINGS)
+        chunks_out: List[str] = []
+        cut_triggered = False
+        for tok_piece in ["Selam! ", "İyiyim, ", "teşekkürler.\n", "Kullanıcı ", "selamlaşmış, ", "Bu şekilde hem..."]:
+            s_out, s_stop = sf.feed(tok_piece)
+            if s_out:
+                chunks_out.append(s_out)
+            if s_stop:
+                cut_triggered = True
+                break
+        cleaned_stream = "".join(chunks_out)
+        cleaned_direct = sanitize_generated_output("Merhaba!\nKullanıcı: test<|im_end|>")
+        ms = (time.perf_counter() - t0) * 1000
+        ok = (
+            ANTI_META_RULE_TR in SYSTEM_PROMPT_TR
+            and stop_ids == [2, 151645, 128009, 107]
+            and p_chat["max_new_tokens"] == 256
+            and p_rag["max_new_tokens"] == 512
+            and p_code["max_new_tokens"] == 512
+            and p_chat["repetition_penalty"] == 1.15
+            and p_chat["no_repeat_ngram_size"] == 3
+            and p_chat["temperature"] == 0.35
+            and p_chat["top_p"] == 0.9
+            and (not crit_before)
+            and crit_after
+            and cut_triggered
+            and cleaned_stream == "Selam! İyiyim, teşekkürler."
+            and cleaned_direct == "Merhaba!"
+        )
+        record(
+            "T21",
+            "Stop Token Listesi, StoppingCriteria & Meta-Yorum Sızıntısı Koruması",
+            "Tigin-9B stop token ID'leri, StoppingCriteria, StreamStopFilter & token limitleri",
+            "chat=256 / rag&code=512, rep=1.15, ngram=3, T=0.35, top_p=0.9, meta-yorum anında kesilmeli",
+            f"stop_ids={stop_ids} | chat={p_chat['max_new_tokens']}, rag={p_rag['max_new_tokens']} | cut={cut_triggered} | clean='{cleaned_stream}'",
             ms,
             ok,
         )
