@@ -572,6 +572,32 @@ class BilgeEngine:
                 "```"
             )
 
+        if "asal" in low:
+            return (
+                "Aşağıda `O(√n)` zaman karmaşıklığıyla çalışan temiz bir **Python** asal sayı kontrol fonksiyonu yer almaktadır:\n\n"
+                "```python\n"
+                "import math\n\n"
+                "def asal_mi(sayi: int) -> bool:\n"
+                '    """Verilen tam sayının asal olup olmadığını O(sqrt(n)) sürede kontrol eder."""\n'
+                "    if sayi < 2:\n"
+                "        return False\n"
+                "    if sayi in (2, 3):\n"
+                "        return True\n"
+                "    if sayi % 2 == 0 or sayi % 3 == 0:\n"
+                "        return False\n\n"
+                "    # 6k ± 1 optimizasyonu ile yalnızca gerekli bölenleri dene\n"
+                "    sinir = math.isqrt(sayi)\n"
+                "    for bolen in range(5, sinir + 1, 6):\n"
+                "        if sayi % bolen == 0 or sayi % (bolen + 2) == 0:\n"
+                "            return False\n"
+                "    return True\n\n"
+                "if __name__ == '__main__':\n"
+                "    for n in [2, 17, 25, 97, 100]:\n"
+                "        print(f'{n} -> {\"Asal\" if asal_mi(n) else \"Asal değil\"}')\n"
+                "```\n\n"
+                "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
+            )
+
         return (
             "Aşağıda **BİLGEM AI v3.2 (%100 BİLGE)** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
             "toplu vektörleştirme ve benzerlik örneği yer almaktadır:\n\n"

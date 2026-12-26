@@ -140,15 +140,27 @@ python tests/run_and_report.py
 
 > **Video Çekimi Gizlilik Hatırlatması:** Tanıtım videosu kaydı sırasında `.env` dosyası, terminaldeki gizli değişkenler ve Colab **Secrets** (`HF_TOKEN`) paneli kesinlikle ekranda görünmemelidir.
 
-### Uygulama Ekran Görüntüleri (Yer Tutucular)
-> Ekran görüntülerinizi `docs/screenshots/` klasörüne ekleyerek aşağıdaki görselleri doğrudan aktif edebilirsiniz:
+### Uygulama Ekran Görüntüleri
 
-1. **Ana Arayüz (`v3.2 %100 BİLGE`) ve 3 Aşamalı Canlı Durum Çubuğu**  
-   `![Ana Arayüz ve Canlı Durum Çubuğu](docs/screenshots/01_ana_ekran_durum_cubugu.png)`
-2. **`+` Butonu ile Hızlı PDF/DOCX Tarama (`ms` Süresi Çipi) ve Kaynak Kartları**  
-   `![Hızlı Belge Tarama ve Kaynaklar](docs/screenshots/02_belge_rag_kaynaklar.png)`
-3. **Highlight.js Kod Bloğu, Tek Tıkla Kopyalama ve Canlı Önizleme Penceresi**  
-   `![Kod Renklendirme ve Canlı Önizleme](docs/screenshots/03_kod_blok_streaming.png)`
+#### 1. Gündelik Türkçe Sohbet ve Canlı Arayüz (`chat` Rotası)
+Gündelik ve tanıtım soruları web veya alakasız RAG kaynaklarına düşmeden doğrudan `chat` rotasında akıcı Türkçe yanıt verir; üst durum çubuğunda `Embedding → Retrieval → Generation` aşamaları ve `ms` yanıt süresi canlı izlenir.
+
+![Gündelik Türkçe Sohbet ve Canlı Arayüz](docs/screenshots/01_sohbet_ve_arayuz.png)
+
+#### 2. `+` Butonu ile Hızlı PDF Okuma ve BİLGE-1B Kaynaklı RAG (`rag` Rotası)
+Mesaj kutusunun solundaki `+` butonundan yüklenen PDF belgesi PyMuPDF (`fitz`) ile milisaniyeler içinde okunup `Bilge-embedding-1B` bilgi havuzuna indekslenir; yanıtın altında benzerlik yüzdeli kaynak kartları gösterilir.
+
+![Hızlı PDF Okuma ve BİLGE-1B Kaynaklı RAG](docs/screenshots/02_pdf_okuma_rag.png)
+
+#### 3. Temel Kodlama, Highlight.js Sözdizimi Renklendirme ve Kopyalama (`code` Rotası)
+Kodlama istekleri `code` rotasına yönlendirilir; dil etiketi, Tokyo Night Highlight.js renklendirmesi ve tek tıkla **Kopyala** butonu ile sunulur.
+
+![Temel Kodlama ve Highlight.js Kod Bloğu](docs/screenshots/03_kod_yazma.png)
+
+#### 4. Belge Havuzu, Arama Ayarları ve Durum Çubukları
+Sol panelde çoklu belge yükleme alanı, okuma/indeksleme süresi (`ms`), kaynak listesi, Top-K / benzerlik eşiği kaydırıcıları ve web araması anahtarı; üst ve alt kısımda sabit durum ve mesaj yazma çubukları yer alır.
+
+![Belge Havuzu ve Arama Ayarları](docs/screenshots/04_belge_havuzu_ve_ayarlar.png)
 
 ---
 

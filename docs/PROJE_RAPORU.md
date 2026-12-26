@@ -71,14 +71,27 @@ flowchart LR
 
 ## 4. Uygulama Görüntüleri
 
-> Canlı uygulama ekran görüntülerinizi `docs/screenshots/` klasörüne ekleyebilirsiniz:
+Aşağıdaki ekran görüntüleri canlı çalışan **BİLGEM AI v3.2 (%100 BİLGE)** web arayüzünden (`1440×900`, karanlık tema) alınmıştır:
 
-1. **Ana Ekran — Karanlık Tema, `v3.2 (%100 BİLGE)` Rozeti ve Canlı BİLGE Durum Çubuğu**  
-   `![Ana Ekran ve Canlı Durum Çubuğu](screenshots/01_ana_ekran_durum_cubugu.png)`
-2. **`+` Butonu ile Hızlı PDF/DOCX Tarama (`ms` Süresi Çipi) ve Kaynak Kartları**  
-   `![Hızlı Belge Tarama ve Kaynaklar](screenshots/02_belge_rag_kaynaklar.png)`
-3. **Highlight.js Sözdizimi Renklendirme, Kopyala ve Canlı Önizleme Penceresi**  
-   `![Kod Renklendirme ve Canlı Önizleme](screenshots/03_kod_blok_streaming.png)`
+### 4.1. Gündelik Türkçe Sohbet ve Canlı Durum Çubuğu (`chat` Rotası)
+Tanıtım ve gündelik sohbet istekleri web aramasına düşmeden doğrudan `chat` rotasında yanıtlanır; üst şeritte sürüm rozeti, 3 aşamalı durum çubuğu ve yanıt süresi (`ms`) görüntülenir.
+
+![Gündelik Türkçe Sohbet ve Canlı Durum Çubuğu](screenshots/01_sohbet_ve_arayuz.png)
+
+### 4.2. Hızlı PDF Yükleme, İndeksleme Süresi ve BİLGE-1B Kaynak Kartları (`rag` Rotası)
+`+` butonuyla eklenen PDF belgesi PyMuPDF (`fitz`) ile okunup `Bilge-embedding-1B` bilgi havuzuna indekslenir; sol panelde okuma/indeksleme `ms` süreleri, yanıt altında ise yüzde skorlu kaynak kartları gösterilir.
+
+![Hızlı PDF Yükleme ve BİLGE-1B Kaynak Kartları](screenshots/02_pdf_okuma_rag.png)
+
+### 4.3. Kodlama Rotası, Highlight.js Renklendirme ve Tek Tıkla Kopyalama (`code` Rotası)
+Python asal sayı kontrol fonksiyonu örneğinde `code` rotası, Highlight.js sözdizimi renklendirmesi, dil etiketi ve **Kopyala** butonu doğrulanmıştır.
+
+![Kodlama Rotası ve Highlight.js Kod Bloğu](screenshots/03_kod_yazma.png)
+
+### 4.4. Belge Havuzu, Arama Ayarları ve Sabit Durum Çubukları
+Bilgi havuzu yönetimi, Top-K ve minimum benzerlik eşiği ayarları, hızlı başlangıç kartları ve alt `+` belge ekleme çubuğu tek ekranda sunulur.
+
+![Belge Havuzu ve Arama Ayarları](screenshots/04_belge_havuzu_ve_ayarlar.png)
 
 ---
 

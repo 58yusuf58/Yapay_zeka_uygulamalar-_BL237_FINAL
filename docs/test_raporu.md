@@ -1,6 +1,6 @@
 # BİLGEM AI v3.2 (%100 BİLGE) — Otomatik Test ve Değerlendirme Raporu
 
-- **Rapor Tarihi:** 26.12.2026 15:10:51 (TR / UTC+3)
+- **Rapor Tarihi:** 26.12.2026 15:36:33 (TR / UTC+3)
 - **Çalışma Ortamı:** Windows-10-10.0.26300-SP0 · Python 3.11.9
 - **Test Modu:** `BILGE_MODE=local_light` (FastAPI `TestClient` üzerinden uçtan uca)
 - **Özet Sonuç:** **15/15 BAŞARILI** (`0` başarısız)
@@ -11,21 +11,21 @@
 
 | ID | Senaryo | Süre (ms) | Durum | Not |
 | :--- | :--- | :---: | :---: | :--- |
-| `T01` | Sağlık (Pre-Load & PyMuPDF), v3.2 UI & Gizlilik Kontrolü | 32.54 | **BAŞARILI** | Sorun yok |
-| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 331.0 | **BAŞARILI** | Sorun yok |
-| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 248.59 | **BAŞARILI** | Sorun yok |
-| `T04` | Uzun Metin Parçalama (4900+ krk) & Derin Arama | 403.49 | **BAŞARILI** | Sorun yok |
-| `T05` | Çoklu Belge Yükleme (PDF, DOCX, TXT, MD, CSV) | 329.45 | **BAŞARILI** | Sorun yok |
-| `T06` | Görsel (.png/.jpg) & Desteklenmeyen/Boş Dosya Reddi | 4.82 | **BAŞARILI** | Sorun yok |
-| `T07` | Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi | 6.63 | **BAŞARILI** | Sorun yok |
-| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 50.92 | **BAŞARILI** | Sorun yok |
-| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 47.06 | **BAŞARILI** | Sorun yok |
-| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 13.41 | **BAŞARILI** | Sorun yok |
-| `T11` | Canlı Web / Wikipedia Araması Fallback (web rotası) | 1660.04 | **BAŞARILI** | Wikipedia/Web canlı erişimi doğrulandı |
-| `T12` | Performans ve Gecikme Benchmark — 10 Ardışık Sorgu | 2143.39 | **BAŞARILI** | Sorun yok |
-| `T13` | 4 Rotalı Akıllı Router — Gündelik Sohbet & Tanıtım Koruması | 1297.86 | **BAŞARILI** | Sorun yok |
-| `T14` | PyMuPDF (fitz) Toplu PDF/DOCX/TXT Tarama & İndeksleme Hız Testi | 413.24 | **BAŞARILI** | Sorun yok |
-| `T15` | Sohbet İçi '+' PDF Eklentisi (ms Raporu) & Kodlama Rotası (code) | 1676.78 | **BAŞARILI** | Sorun yok |
+| `T01` | Sağlık (Pre-Load & PyMuPDF), v3.2 UI & Gizlilik Kontrolü | 38.79 | **BAŞARILI** | Sorun yok |
+| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 340.93 | **BAŞARILI** | Sorun yok |
+| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 249.08 | **BAŞARILI** | Sorun yok |
+| `T04` | Uzun Metin Parçalama (4900+ krk) & Derin Arama | 393.13 | **BAŞARILI** | Sorun yok |
+| `T05` | Çoklu Belge Yükleme (PDF, DOCX, TXT, MD, CSV) | 313.6 | **BAŞARILI** | Sorun yok |
+| `T06` | Görsel (.png/.jpg) & Desteklenmeyen/Boş Dosya Reddi | 4.44 | **BAŞARILI** | Sorun yok |
+| `T07` | Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi | 5.24 | **BAŞARILI** | Sorun yok |
+| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 53.44 | **BAŞARILI** | Sorun yok |
+| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 47.73 | **BAŞARILI** | Sorun yok |
+| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 12.28 | **BAŞARILI** | Sorun yok |
+| `T11` | Canlı Web / Wikipedia Araması Fallback (web rotası) | 1735.63 | **BAŞARILI** | Wikipedia/Web canlı erişimi doğrulandı |
+| `T12` | Performans ve Gecikme Benchmark — 10 Ardışık Sorgu | 2135.51 | **BAŞARILI** | Sorun yok |
+| `T13` | 4 Rotalı Akıllı Router — Gündelik Sohbet & Tanıtım Koruması | 1299.6 | **BAŞARILI** | Sorun yok |
+| `T14` | PyMuPDF (fitz) Toplu PDF/DOCX/TXT Tarama & İndeksleme Hız Testi | 486.85 | **BAŞARILI** | Sorun yok |
+| `T15` | Sohbet İçi '+' PDF Eklentisi (ms Raporu) & Kodlama Rotası (code) | 2008.63 | **BAŞARILI** | Sorun yok |
 
 ## Detaylı Girdi / Beklenen Çıktı / Gerçek Çıktı Kayıtları
 
@@ -33,7 +33,7 @@
 - **Girdi (Input):** GET /api/health ve GET /
 - **Beklenen Çıktı:** models_ready=True, pdf_engine='pymupdf', v3.2 (%100 BİLGE) rozeti, sıfır sızıntı
 - **Gerçek Çıktı:** HTTP 200/200, pdf=pymupdf, llm=OrkhonAI/Tigin-9B-Instruct, routes=('chat', 'rag', 'code', 'web')
-- **Süre:** `32.54 ms`
+- **Süre:** `38.79 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -41,7 +41,7 @@
 - **Girdi (Input):** 1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?
 - **Beklenen Çıktı:** intent='rag', İş Hukuku Özeti kaynağından '14 gün' bilgisini getirme
 - **Gerçek Çıktı:** Kaynak: İş Hukuku Özeti (skor=0.43) | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi...
-- **Süre:** `331.0 ms`
+- **Süre:** `340.93 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -49,7 +49,7 @@
 - **Girdi (Input):** Özel PQC metni ekleme + çok yan tümceli teknik soru
 - **Beklenen Çıktı:** PQC Güvenlik Notu kaynağından ML-KEM / ML-DSA bilgisini döndürme
 - **Gerçek Çıktı:** Kaynak sayısı: 1 | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi...
-- **Süre:** `248.59 ms`
+- **Süre:** `249.08 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -57,15 +57,15 @@
 - **Girdi (Input):** 4990 karakterlik belge + metin sonundaki kural sorgusu
 - **Beklenen Çıktı:** En az 4 parçaya bölünme ve '.env' bilgisini doğru geri getirme
 - **Gerçek Çıktı:** Oluşan parça: 10 | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi...
-- **Süre:** `403.49 ms`
+- **Süre:** `393.13 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T05 — Çoklu Belge Yükleme (PDF, DOCX, TXT, MD, CSV)
 - **Girdi (Input):** 5 farklı belge formatı yükleme + DOCX içeriğinden sorgu
 - **Beklenen Çıktı:** 5/5 dosya PyMuPDF+Bilge-1B ile indekslenmeli, 'kloroplast' bulunmalı
-- **Gerçek Çıktı:** İşlenen: 5 belge (+5 parça, 151.89 ms) | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ...
-- **Süre:** `329.45 ms`
+- **Gerçek Çıktı:** İşlenen: 5 belge (+5 parça, 141.32 ms) | Yanıt: **Bilgi Havuzu (BİLGE-1B Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ...
+- **Süre:** `313.6 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -73,7 +73,7 @@
 - **Girdi (Input):** resim.png, foto.jpg, zararli.xyz ve 0 baytlık bos.txt yükleme
 - **Beklenen Çıktı:** Tüm görsel/geçersiz dosyalar HTTP 400 ile reddedilmeli (Vision kapalı)
 - **Gerçek Çıktı:** upload=400, attach_jpg=400 | Desteklenmeyen dosya türü '.jpg'. Yalnızca metin/belge formatları desteklenir: .csv, .docx, .md, ...
-- **Süre:** `4.82 ms`
+- **Süre:** `4.44 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -81,7 +81,7 @@
 - **Girdi (Input):** '' , '   ' ve 4500 karakterlik metin
 - **Beklenen Çıktı:** Tümünde HTTP 422 doğrulama yanıtı
 - **Gerçek Çıktı:** HTTP kodları: boş=422, boşluk=422, 4500krk=422
-- **Süre:** `6.63 ms`
+- **Süre:** `5.24 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -89,23 +89,23 @@
 - **Girdi (Input):** 15 çarpı 24 artı 40 | (3,5+1,5)*2 | __import__('os') | 9**999999
 - **Beklenen Çıktı:** 400.0, 10.0 hesaplanmalı; zararlı/DoS ifadeleri None dönmeli
 - **Gerçek Çıktı:** Sonuçlar: v1=400.0, v2=10.0, injection=None, pow_dos=None
-- **Süre:** `50.92 ms`
+- **Süre:** `53.44 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T09 — Türkiye Yerel Tarih ve Saat (UTC+3)
 - **Girdi (Input):** 'Şu an Türkiye saati kaç?' ve 'Bugünün tarihi nedir?'
 - **Beklenen Çıktı:** Geçerli HH:MM:SS ve DD.MM.YYYY Türkiye zamanı
-- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **15:10:43** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
-- **Süre:** `47.06 ms`
+- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **15:36:24** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
+- **Süre:** `47.73 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T10 — SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi
 - **Girdi (Input):** POST /api/chat/stream -> 'Bilge-embedding-1B modeli nedir?'
 - **Beklenen Çıktı:** Sırasıyla embedding -> retrieval -> generation olayları, token akışı ve latency_ms
-- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Token paketi: 35 | Süreler: {'embedding_ms': 1.06, 'retrieval_ms': 2.18, 'generation_ms': 7.29}
-- **Süre:** `13.41 ms`
+- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Token paketi: 35 | Süreler: {'embedding_ms': 0.68, 'retrieval_ms': 2.34, 'generation_ms': 6.72}
+- **Süre:** `12.28 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -113,15 +113,15 @@
 - **Girdi (Input):** Havuz dışı sorgu: 'Göbeklitepe arkeolojik alanı nerededir?' (use_web=True)
 - **Beklenen Çıktı:** Havuzda eşleşme olmadığında 'web' rotasına geçip canlı kaynak getirme
 - **Gerçek Çıktı:** Rota: web | Kaynak: Canlı Web / Wikipedia Araması (3 sonuç: ['Web: Göbeklitepe - ktb.gov.tr', 'Web: GÖBEKLİTEPE - Kültür Portalı'])
-- **Süre:** `1660.04 ms`
+- **Süre:** `1735.63 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Wikipedia/Web canlı erişimi doğrulandı
 
 ### T12 — Performans ve Gecikme Benchmark — 10 Ardışık Sorgu
 - **Girdi (Input):** 10 farklı RAG, kod, sohbet ve araç sorgusu
 - **Beklenen Çıktı:** Ortalama yanıt süresi < 500 ms ve %100 HTTP 200 başarısı
-- **Gerçek Çıktı:** Ortalama: 214.34 ms | Min: 15.10 ms | P95: 327.75 ms | Maks: 504.44 ms
-- **Süre:** `2143.39 ms`
+- **Gerçek Çıktı:** Ortalama: 213.55 ms | Min: 14.62 ms | P95: 327.59 ms | Maks: 500.79 ms
+- **Süre:** `2135.51 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -129,23 +129,23 @@
 - **Girdi (Input):** 'naber', 'selam', 'merhaba', 'sen kimsin', 'kendini tanıt', 'neler yapabilirsin', 'nasılsın', 'günün nasıl geçti' (use_web=True)
 - **Beklenen Çıktı:** Tümünde intent='chat', sources=[] ve sıfır Web/Bing sızıntısı
 - **Gerçek Çıktı:** 'naber'->chat(src=0) | 'selam'->chat(src=0) | 'merhaba'->chat(src=0) | 'sen kimsin'->chat(src=0) | 'kendini tanıt'->chat(src=0) | 'neler yapabilirsin'->chat(src=0) | 'nasılsın'->chat(src=0) | 'günün nasıl geçti'->chat(src=0)
-- **Süre:** `1297.86 ms`
+- **Süre:** `1299.6 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T14 — PyMuPDF (fitz) Toplu PDF/DOCX/TXT Tarama & İndeksleme Hız Testi
 - **Girdi (Input):** 9 sayfalık PDF + 24 paragraflık DOCX + 60 satırlık TXT toplu yükleme ve sorgulama
 - **Beklenen Çıktı:** < 2500 ms içinde PyMuPDF okuma + toplu indeksleme ve 9. sayfa bulgusunu getirme
-- **Gerçek Çıktı:** Motor=pymupdf | +15 parça | Okuma=12.32ms | İndeks=332.29ms | Toplam=413.2ms
-- **Süre:** `413.24 ms`
+- **Gerçek Çıktı:** Motor=pymupdf | +15 parça | Okuma=12.4ms | İndeks=410.16ms | Toplam=486.9ms
+- **Süre:** `486.85 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T15 — Sohbet İçi '+' PDF Eklentisi (ms Raporu) & Kodlama Rotası (code)
 - **Girdi (Input):** hiz_ozeti.pdf -> /api/attachments/prepare + Python & HTML kodlama sorguları
 - **Beklenen Çıktı:** Okuma/indeksleme ms raporu + RAG kaynağı + Python/HTML 'code' blokları
-- **Gerçek Çıktı:** PDF: read=1.02ms, idx=318.72ms | RAG=rag | Python=code | HTML=code
-- **Süre:** `1676.78 ms`
+- **Gerçek Çıktı:** PDF: read=1.68ms, idx=631.7ms | RAG=rag | Python=code | HTML=code
+- **Süre:** `2008.63 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
