@@ -26,6 +26,7 @@ os.environ.setdefault("BILGE_MODE", "local_light")
 from docx import Document as DocxDocument  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from fpdf import FPDF  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from backend.main import app  # noqa: E402
 from backend.tools import get_tr_date_str, get_tr_time_str, safe_math  # noqa: E402
@@ -46,6 +47,13 @@ def _make_docx_bytes(paragraphs: List[str]) -> bytes:
         doc.add_paragraph(p)
     buf = io.BytesIO()
     doc.save(buf)
+    return buf.getvalue()
+
+
+def _make_png_bytes(width: int = 320, height: int = 200) -> bytes:
+    img = Image.new("RGB", (width, height), color=(32, 110, 210))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -370,6 +378,105 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             ok,
         )
 
+        # T13 — Gündelik Sohbet Router Koruması
+        t0 = time.perf_counter()
+        casual_msgs = ["naber", "selam", "günün nasıl geçti", "nasılsın?"]
+        casual_ok = True
+        casual_summary = []
+        for cm in casual_msgs:
+            rc = client.post("/api/chat", json={"message": cm, "use_web": True}).json()
+            if rc["intent"] != "chat" or rc["sources"] != []:
+                casual_ok = False
+            casual_summary.append(f"{cm!r}->{rc['intent']}(src={len(rc['sources'])})")
+        ms = (time.perf_counter() - t0) * 1000
+        record(
+            "T13",
+            "Akıllı Router — Gündelik Sohbet (Web/RAG Tetiklenmeme Testi)",
+            ", ".join(repr(x) for x in casual_msgs) + " (use_web=True)",
+            "Tümünde intent='chat' ve sources=[] (asla web veya alakasız RAG yok)",
+            " | ".join(casual_summary),
+            ms,
+            casual_ok,
+        )
+
+        # T14 — Görsel Yükleme ve Multimodal Vision Analizi
+        t0 = time.perf_counter()
+        prep_img = client.post(
+            "/api/attachments/prepare",
+            files={"file": ("ornek_sahne.png", _make_png_bytes(320, 200), "image/png")},
+        ).json()
+        rv = client.post(
+            "/api/chat",
+            json={
+                "message": "Bu görselde neler var?",
+                "image_base64": prep_img["image_base64"],
+                "image_name": prep_img["filename"],
+                "use_web": True,
+            },
+        ).json()
+        ms = (time.perf_counter() - t0) * 1000
+        ok = rv["intent"] == "vision" and rv["sources"] == [] and "320 × 200" in rv["answer"]
+        record(
+            "T14",
+            "Görsel Yükleme (PNG) & Multimodal Vision Analizi",
+            "320x200 PNG (/api/attachments/prepare) + 'Bu görselde neler var?'",
+            "intent='vision', web/RAG kapalı, boyut ve Qwen2.5-VL analiz çıktısı",
+            f"intent={rv['intent']}, src={len(rv['sources'])} | Yanıt: {_shorten(rv['answer'], 115)}",
+            ms,
+            ok,
+        )
+
+        # T15 — Sohbet İçi '+' PDF Eklentisi
+        t0 = time.perf_counter()
+        prep_pdf = client.post(
+            "/api/attachments/prepare",
+            files={
+                "file": (
+                    "proje_ozeti.pdf",
+                    _make_pdf_bytes("BL237 Ozel Notu: Qwen2.5-VL-7B modeli 4-bit NF4 ile T4 GPU uzerinde calisir."),
+                    "application/pdf",
+                )
+            },
+        ).json()
+        rp = client.post(
+            "/api/chat",
+            json={
+                "message": "Bu PDF belgesinde Qwen2.5-VL-7B hakkında ne yazıyor?",
+                "attached_doc_source": prep_pdf["source_name"],
+                "use_web": False,
+            },
+        ).json()
+        ms = (time.perf_counter() - t0) * 1000
+        ok = rp["intent"] == "rag" and "4-bit NF4" in rp["answer"] and any(s["source"] == "proje_ozeti.pdf" for s in rp["sources"])
+        record(
+            "T15",
+            "Sohbet İçi '+' PDF Eklentisi (Otomatik İndeks + Bağlam)",
+            "proje_ozeti.pdf -> /api/attachments/prepare + bağlı RAG sorusu",
+            "Bilge-1B'ye otomatik indekslenmeli ve '4-bit NF4' bilgisini kaynaklı döndürmeli",
+            f"chunks_added={prep_pdf['chunks_added']} | intent={rp['intent']} | Yanıt: {_shorten(rp['answer'], 100)}",
+            ms,
+            ok,
+        )
+
+        # T16 — Kodlama Niyeti (Python & Önizlenebilir HTML/CSS)
+        t0 = time.perf_counter()
+        r_py = client.post("/api/chat", json={"message": "Python ile Bilge-embedding-1B kod örneği yaz", "use_web": True}).json()
+        r_html = client.post("/api/chat", json={"message": "Cam efektli modern bir HTML ve CSS kart kodu yaz", "use_web": True}).json()
+        ms = (time.perf_counter() - t0) * 1000
+        ok = (
+            r_py["intent"] == "code" and "```python" in r_py["answer"] and r_py["sources"] == []
+            and r_html["intent"] == "code" and "```html" in r_html["answer"] and r_html["sources"] == []
+        )
+        record(
+            "T16",
+            "Kodlama Niyeti (code) — Python & Önizlenebilir HTML/CSS Çıktısı",
+            "Python Bilge-1B kodu + Cam efektli HTML/CSS kart kodu (use_web=True)",
+            "Her ikisinde intent='code', sources=[], dil etiketli kod blokları",
+            f"Python: intent={r_py['intent']} (```python={ '```python' in r_py['answer'] }) | HTML: intent={r_html['intent']} (```html={ '```html' in r_html['answer'] })",
+            ms,
+            ok,
+        )
+
         # Test bitiminde havuzu temiz bırak
         client.post("/api/documents/reset")
 
@@ -383,7 +490,7 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
     failed = total - passed
 
     lines: List[str] = [
-        "# BİLGEM AI v3.0 — Otomatik Test ve Değerlendirme Raporu",
+        "# BİLGEM AI v3.1 — Otomatik Test ve Değerlendirme Raporu",
         "",
         f"- **Rapor Tarihi:** {get_tr_date_str()} {get_tr_time_str()} (TR / UTC+3)",
         f"- **Çalışma Ortamı:** {platform.platform()} · Python {platform.python_version()}",
@@ -421,7 +528,7 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
             "",
             "1. **Windows `tzdata` bağımlılığı:** `ZoneInfo('Europe/Istanbul')` çağrısının `tzdata` bulunmayan Windows kurulumlarında hata vermemesi için `timezone(timedelta(hours=3))` yedeği eklendi.",
             "2. **AST Matematik Güvenliği:** Kullanıcı girdisinde `__import__`, `eval` veya `9 ** 999999` gibi zararlı/DoS ifadeleri test edilerek AST beyaz listesiyle kesin olarak engellendi.",
-            "3. **Düşük VRAM & Colab Esnekliği:** 4 GB VRAM'li dizüstü GPU'larda OOM yaşanmaması için `BILGE_MODE=auto` otomatik olarak yerel hibrit motoru seçerken, Colab T4 (15 GB VRAM) ortamında `BILGEM-AI/Bilge-embedding-1B` + 4-bit NF4 `Turkish-Llama-8b-DPO-v0.1` otomatik devreye girer.",
+            "3. **Düşük VRAM & Colab Esnekliği:** 4 GB VRAM'li dizüstü GPU'larda OOM yaşanmaması için `BILGE_MODE=auto` otomatik olarak yerel hibrit motoru seçerken, Colab T4 (15 GB VRAM) ortamında `BILGEM-AI/Bilge-embedding-1B` (FP16) + 4-bit NF4 `Qwen/Qwen2.5-VL-7B-Instruct` (`max_pixels=512*28*28`) toplam ~8.5–9 GB VRAM ile otomatik devreye girer.",
             "",
         ]
     )

@@ -1,26 +1,35 @@
 """
-BİLGEM AI v3.0 — Asenkron FastAPI Ana Uygulaması.
+BİLGEM AI v3.1 — Asenkron Multimodal FastAPI Ana Uygulaması.
 
-Hem REST + SSE streaming API uç noktalarını hem de `/frontend` altındaki
-modern karanlık tema web arayüzünü tek sunucudan servis eder.
+Özellikler:
+- Bilge-embedding-1B (FP16) + Qwen/Qwen2.5-VL-7B-Instruct (4-bit NF4)
+- Sohbet içi '+' butonuyla tek seferde Görsel (PNG/JPG/WEBP) veya Belge (PDF/DOCX/TXT/MD/CSV) ekleme
+- Gerçek zamanlı SSE Streaming (`Embedding -> Retrieval -> Generation`)
+- Modern karanlık tema web arayüzünü doğrudan servis etme
 """
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.bilge_engine import BilgeEngine
 from backend.config import PROJECT_ROOT, settings
-from backend.document_store import DocumentStore
+from backend.document_store import (
+    SUPPORTED_EXTENSIONS,
+    SUPPORTED_IMAGE_EXTENSIONS,
+    DocumentStore,
+    decode_and_prepare_image,
+)
 from backend.schemas import (
     AddTextRequest,
+    AttachmentPrepareResponse,
     ChatRequest,
     ChatResponse,
     DocumentListResponse,
@@ -29,7 +38,7 @@ from backend.schemas import (
 )
 from backend.tools import get_tr_date_str, get_tr_time_str
 
-# Tekil (singleton) belge deposu ve BİLGE çekirdek motoru
+# Tekil belge deposu ve BİLGE v3.1 multimodal çekirdek motoru
 document_store = DocumentStore()
 bilge_engine = BilgeEngine(document_store)
 
@@ -44,11 +53,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="TÜBİTAK BILGEM-AI/Bilge-embedding-1B tabanlı asenkron Türkçe RAG ve Streaming AI Asistanı",
+    description="TÜBİTAK Bilge-embedding-1B + Qwen2.5-VL-7B-Instruct (4-bit NF4) Multimodal Asistan",
     lifespan=lifespan,
 )
 
-# CORS ayarları (.env üzerinden yapılandırılır)
 origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
@@ -58,7 +66,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Frontend statik dosyalarını bağla
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
@@ -66,7 +73,7 @@ if FRONTEND_DIR.exists():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
-    """Ana sayfada modern web arayüzünü (frontend/index.html) sunar."""
+    """Ana sayfada modern karanlık tema arayüzünü sunar."""
     index_file = FRONTEND_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Frontend dosyası bulunamadı.")
@@ -75,7 +82,7 @@ async def serve_frontend():
 
 @app.get("/api/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
-    """Sistemin çalışma durumunu, aktif BİLGE motorunu ve VRAM özetini döndürür."""
+    """Sistemin çalışma durumunu, aktif BİLGE v3.1 motorunu ve VRAM özetini döndürür."""
     if bilge_engine.embedder is None:
         bilge_engine.initialize()
     sources = document_store.list_sources()
@@ -92,27 +99,94 @@ async def health_check() -> HealthResponse:
     )
 
 
-@app.post("/api/chat", response_model=ChatResponse)
-async def chat_endpoint(req: ChatRequest) -> ChatResponse:
-    """Tek JSON yanıtı döndüren asenkron sohbet uç noktası."""
+@app.post("/api/attachments/prepare", response_model=AttachmentPrepareResponse)
+async def prepare_attachment(file: UploadFile = File(...)) -> AttachmentPrepareResponse:
+    """
+    Sohbet kutusundaki '+' butonuyla seçilen tek bir görseli (PNG/JPG/JPEG/WEBP)
+    veya belgeyi (PDF/DOCX/TXT/MD/CSV) doğrular:
+      - Görselse: PIL ile doğrular, optimize eder ve base64 + boyut bilgisi döner.
+      - Belgeyse: Metnini çıkarır, Bilge-1B bilgi havuzuna indeksler ve kaynak adını döner.
+    """
     if bilge_engine.embedder is None:
         bilge_engine.initialize()
 
+    filename = Path(file.filename or "ek_dosya").name
+    suffix = Path(filename).suffix.lower()
+    raw = await file.read()
+
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    if len(raw) > max_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Dosya boyutu {settings.max_upload_mb} MB sınırını aşıyor.",
+        )
+
+    if suffix in SUPPORTED_IMAGE_EXTENSIONS:
+        try:
+            rgb_img, img_fmt, b64 = decode_and_prepare_image(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return AttachmentPrepareResponse(
+            status="ok",
+            kind="image",
+            filename=filename,
+            image_base64=b64,
+            width=rgb_img.size[0],
+            height=rgb_img.size[1],
+            image_format=img_fmt,
+            total_chunks=len(document_store.chunks),
+        )
+
+    if suffix in SUPPORTED_EXTENSIONS:
+        try:
+            clean_name, added, preview = document_store.add_file_bytes(filename, raw)
+            bilge_engine.ensure_index()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return AttachmentPrepareResponse(
+            status="ok",
+            kind="document",
+            filename=clean_name,
+            source_name=clean_name,
+            chunks_added=added,
+            total_chunks=len(document_store.chunks),
+            preview=preview,
+        )
+
+    allowed = ", ".join(sorted(SUPPORTED_IMAGE_EXTENSIONS | SUPPORTED_EXTENSIONS))
+    raise HTTPException(
+        status_code=400,
+        detail=f"Desteklenmeyen dosya türü '{suffix}'. İzin verilenler: {allowed}",
+    )
+
+
+def _validate_chat_request(req: ChatRequest) -> str:
     cleaned = (req.message or "").strip()
-    if not cleaned:
-        raise HTTPException(status_code=422, detail="Mesaj boş olamaz.")
+    if not cleaned and not req.image_base64 and not req.attached_doc_source:
+        raise HTTPException(status_code=422, detail="Mesaj veya ekli dosya boş olamaz.")
     if len(cleaned) > settings.max_message_chars:
         raise HTTPException(
             status_code=422,
             detail=f"Mesaj en fazla {settings.max_message_chars} karakter olabilir.",
         )
+    return cleaned
 
+
+@app.post("/api/chat", response_model=ChatResponse)
+async def chat_endpoint(req: ChatRequest) -> ChatResponse:
+    """Tek JSON yanıtı döndüren asenkron multimodal sohbet uç noktası."""
+    if bilge_engine.embedder is None:
+        bilge_engine.initialize()
+    cleaned = _validate_chat_request(req)
     try:
         return await bilge_engine.chat(
             message=cleaned,
             top_k=req.top_k,
             min_score=req.min_score,
             use_web=req.use_web,
+            image_base64=req.image_base64,
+            image_name=req.image_name,
+            attached_doc_source=req.attached_doc_source,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -126,15 +200,7 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
     """
     if bilge_engine.embedder is None:
         bilge_engine.initialize()
-
-    cleaned = (req.message or "").strip()
-    if not cleaned:
-        raise HTTPException(status_code=422, detail="Mesaj boş olamaz.")
-    if len(cleaned) > settings.max_message_chars:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Mesaj en fazla {settings.max_message_chars} karakter olabilir.",
-        )
+    cleaned = _validate_chat_request(req)
 
     return StreamingResponse(
         bilge_engine.stream_chat(
@@ -142,6 +208,9 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
             top_k=req.top_k,
             min_score=req.min_score,
             use_web=req.use_web,
+            image_base64=req.image_base64,
+            image_name=req.image_name,
+            attached_doc_source=req.attached_doc_source,
         ),
         media_type="text/event-stream",
         headers={
@@ -150,6 +219,42 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/api/chat/multimodal", response_model=ChatResponse)
+async def chat_multimodal_endpoint(
+    message: str = Form(default=""),
+    top_k: int = Form(default=4),
+    min_score: float = Form(default=0.18),
+    use_web: bool = Form(default=True),
+    file: Optional[UploadFile] = File(default=None),
+) -> ChatResponse:
+    """Tek multipart isteğiyle dosya (görsel veya belge) + mesaj gönderme ucu."""
+    if bilge_engine.embedder is None:
+        bilge_engine.initialize()
+
+    image_b64: Optional[str] = None
+    image_name: Optional[str] = None
+    doc_source: Optional[str] = None
+
+    if file is not None:
+        prep = await prepare_attachment(file)
+        if prep.kind == "image":
+            image_b64 = prep.image_base64
+            image_name = prep.filename
+        else:
+            doc_source = prep.source_name
+
+    req = ChatRequest(
+        message=message,
+        top_k=top_k,
+        min_score=min_score,
+        use_web=use_web,
+        image_base64=image_b64,
+        image_name=image_name,
+        attached_doc_source=doc_source,
+    )
+    return await chat_endpoint(req)
 
 
 @app.get("/api/documents", response_model=DocumentListResponse)
@@ -204,7 +309,7 @@ async def upload_documents(files: List[UploadFile] = File(...)):
             )
             continue
         try:
-            clean_name, count = document_store.add_file_bytes(filename, raw)
+            clean_name, count, _ = document_store.add_file_bytes(filename, raw)
             processed.append({"file": clean_name, "chunks": count})
             total_added += count
         except Exception as exc:

@@ -18,6 +18,7 @@ import pytest
 from docx import Document as DocxDocument
 from fastapi.testclient import TestClient
 from fpdf import FPDF
+from PIL import Image
 
 # Testlerin yerel CPU ortamında deterministik ve hızlı çalışması için hafif mod
 os.environ.setdefault("BILGE_MODE", "local_light")
@@ -51,6 +52,14 @@ def _make_docx_bytes(paragraphs: List[str]) -> bytes:
         doc.add_paragraph(p)
     buf = io.BytesIO()
     doc.save(buf)
+    return buf.getvalue()
+
+
+def _make_png_bytes(width: int = 320, height: int = 200) -> bytes:
+    """Test için bellekte geçerli bir PNG görseli üretir."""
+    img = Image.new("RGB", (width, height), color=(32, 110, 210))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -290,3 +299,90 @@ def test_12_performance_and_latency_benchmark(client: TestClient):
 
     avg_ms = sum(latencies) / len(latencies)
     assert avg_ms < 500.0, f"Ortalama gecikme çok yüksek: {avg_ms:.1f} ms"
+
+
+def test_13_casual_chat_router_never_triggers_web_or_rag(client: TestClient):
+    """T13: 'naber', 'selam', 'günün nasıl geçti', 'nasılsın' ASLA web/RAG'a düşmemeli."""
+    for msg in ("naber", "selam", "günün nasıl geçti", "nasılsın?"):
+        res = client.post("/api/chat", json={"message": msg, "use_web": True})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["intent"] == "chat", f"{msg!r} -> beklenen 'chat', gelen {data['intent']!r}"
+        assert data["sources"] == [], f"{msg!r} için alakasız kaynak döndü: {data['sources']}"
+        assert "Web" not in data["origin"] or "Kapalı" in data["origin"]
+
+
+def test_14_image_upload_and_multimodal_vision_analysis(client: TestClient):
+    """T14: '+' butonu akışıyla PNG görsel hazırlama ve multimodal vision analizi."""
+    png_bytes = _make_png_bytes(320, 200)
+    prep = client.post(
+        "/api/attachments/prepare",
+        files={"file": ("ornek_sahne.png", png_bytes, "image/png")},
+    )
+    assert prep.status_code == 200
+    pdata = prep.json()
+    assert pdata["kind"] == "image"
+    assert pdata["width"] == 320 and pdata["height"] == 200
+    assert pdata["image_base64"]
+
+    chat_res = client.post(
+        "/api/chat",
+        json={
+            "message": "Bu görselde neler var?",
+            "image_base64": pdata["image_base64"],
+            "image_name": pdata["filename"],
+            "use_web": True,
+        },
+    )
+    assert chat_res.status_code == 200
+    cdata = chat_res.json()
+    assert cdata["intent"] == "vision"
+    assert cdata["sources"] == []
+    assert "320 × 200" in cdata["answer"]
+    assert "Qwen2.5-VL" in cdata["answer"]
+
+
+def test_15_chat_pdf_attachment_auto_index_and_context(client: TestClient):
+    """T15: Sohbet içi '+' ile PDF yüklendiğinde Bilge-1B'ye otomatik eklenme ve bağlamlı yanıt."""
+    pdf_bytes = _make_pdf_bytes("BL237 Ozel Notu: Qwen2.5-VL-7B modeli 4-bit NF4 ile T4 GPU uzerinde calisir.")
+    prep = client.post(
+        "/api/attachments/prepare",
+        files={"file": ("proje_ozeti.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert prep.status_code == 200
+    pdata = prep.json()
+    assert pdata["kind"] == "document"
+    assert pdata["chunks_added"] >= 1
+    assert pdata["source_name"] == "proje_ozeti.pdf"
+
+    res = client.post(
+        "/api/chat",
+        json={
+            "message": "Bu PDF belgesinde Qwen2.5-VL-7B hakkında ne yazıyor?",
+            "attached_doc_source": pdata["source_name"],
+            "use_web": False,
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["intent"] == "rag"
+    assert "4-bit NF4" in data["answer"]
+    assert any(s["source"] == "proje_ozeti.pdf" for s in data["sources"])
+
+
+def test_16_code_intent_python_and_previewable_html(client: TestClient):
+    """T16: Kodlama niyeti (code) — Python ve canlı önizlenebilir HTML/CSS bloğu üretimi."""
+    r_py = client.post("/api/chat", json={"message": "Python ile Bilge-embedding-1B kod örneği yaz", "use_web": True})
+    assert r_py.status_code == 200
+    d_py = r_py.json()
+    assert d_py["intent"] == "code"
+    assert "```python" in d_py["answer"]
+    assert d_py["sources"] == []
+
+    r_html = client.post("/api/chat", json={"message": "Cam efektli modern bir HTML ve CSS kart kodu yaz", "use_web": True})
+    assert r_html.status_code == 200
+    d_html = r_html.json()
+    assert d_html["intent"] == "code"
+    assert "```html" in d_html["answer"]
+    assert d_html["sources"] == []
+

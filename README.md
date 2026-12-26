@@ -2,9 +2,9 @@
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white)
 ![Cloudflare Tunnel](https://img.shields.io/badge/Colab%20Tunnel-Cloudflare%20Quick%20Tunnel-F38020?logo=cloudflare&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-12%2F12%20Passed-22c55e)
+![Tests](https://img.shields.io/badge/Tests-16%2F16%20Passed-22c55e)
 
-# BİLGEM AI v3.0 — BİLGE Tabanlı Türkçe Semantik Arama & Streaming AI Asistanı
+# BİLGEM AI v3.1 — Multimodal BİLGE-1B + Qwen2.5-VL-7B Asistanı
 
 **GitHub Deposu:** https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL  
 **YouTube Tanıtım Videosu:** [YouTube Tanıtım Videosu Linki Buraya Eklenecek]
@@ -15,15 +15,20 @@
 
 ## 1. Sistem Tasarımı
 
-**BİLGEM AI v3.0**, TÜBİTAK BİLGEM tarafından geliştirilen **[BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)** Türkçe embedding modelini merkez anlamsal arama (RAG) ve niyet yönlendirme motoru olarak kullanan, **FastAPI (ASGI + SSE Streaming)** arka uçlu ve **modern karanlık tema (Glassmorphism)** web arayüzlü modüler bir yapay zekâ uygulamasıdır.
+**BİLGEM AI v3.1**, TÜBİTAK BİLGEM tarafından geliştirilen **[BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)** (CUDA, FP16) çekirdek anlamsal arama motorunu, tek birleşik çok modlu dil modeli olan **[Qwen/Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)** (4-bit NF4, float16 compute, `max_pixels=512*28*28`) ile birleştiren **FastAPI + SSE Streaming** tabanlı modern bir yapay zekâ uygulamasıdır.
+
+Tek bir ücretsiz **Google Colab T4 GPU (15 GB VRAM)** üzerinde toplam **~8.5–9 GB VRAM** ile görsel inceleme, gündelik Türkçe sohbet, PDF/belge analizi ve temel kodlama işlemlerini görsel üretme (SDXL/Diffusers) yükü olmadan yüksek hızda yürütür.
 
 ```mermaid
 flowchart LR
-    UI["Modern Dark Glassmorphism UI<br/>(frontend/)"] -->|"SSE Streaming / REST"| API["FastAPI Backend<br/>(backend/main.py)"]
-    API --> ENG["BilgeEngine<br/>Embedding → Retrieval → Generation"]
-    ENG --> RAG["DocumentStore<br/>TXT / MD / CSV / PDF / DOCX"]
-    ENG --> WEB["Wikipedia TR & Web Fallback"]
-    ENG --> MATH["Güvenli AST Matematik & TR Saat/Tarih"]
+    UI["Modern Dark Glassmorphism UI<br/>(+ Görsel/Belge Ekleme · Highlight.js · Önizle)"] -->|"SSE Streaming / Multipart"| API["FastAPI Backend<br/>(backend/main.py)"]
+    API --> RTR["Akıllı Router<br/>chat | vision | rag | code | web"]
+    RTR -->|"chat / code"| VLM["Qwen2.5-VL-7B-Instruct<br/>(4-bit NF4 · max_pixels=512*28*28)"]
+    RTR -->|"vision (PNG/JPG/WEBP)"| VLM
+    RTR -->|"rag (PDF/DOCX/TXT)"| RAG["Bilge-embedding-1B (FP16)<br/>+ Hibrit Belge Havuzu"]
+    RAG --> VLM
+    RTR -->|"web (yalnızca güncel bilgi)"| WEB["Wikipedia TR & Web"]
+    WEB --> VLM
 ```
 
 ### Temiz Klasör Yapısı
@@ -32,19 +37,19 @@ flowchart LR
 ├── backend/
 │   ├── __init__.py
 │   ├── config.py                  # .env tabanlı yapılandırma (sıfır hardcoded secret)
-│   ├── schemas.py                 # Pydantic v2 doğrulama şemaları
-│   ├── document_store.py          # Çok formatlı belge okuma ve örtüşmeli parçalama
-│   ├── tools.py                   # Güvenli AST matematik, TR tarih/saat, asenkron web arama
-│   ├── bilge_engine.py            # Bilge-embedding-1B + 4-bit LLM + Colab Köprüsü + SSE streaming
+│   ├── schemas.py                 # Pydantic v2 multimodal istek/yanıt şemaları
+│   ├── document_store.py          # Görsel doğrulama (PNG/JPG/WEBP) + belge parçalama (PDF/DOCX/TXT/MD/CSV)
+│   ├── tools.py                   # Güvenli AST matematik, TR tarih/saat, asenkron web araması
+│   ├── bilge_engine.py            # Bilge-1B + Qwen2.5-VL-7B (4-bit NF4) + Akıllı Router + SSE Streaming
 │   └── main.py                    # Asenkron FastAPI API + Frontend sunucusu
 ├── frontend/
-│   ├── index.html                 # Modern karanlık tema arayüz iskeleti
-│   ├── styles.css                 # Glassmorphism, animasyonlar, kod renklendirme teması
-│   └── app.js                     # SSE istemcisi, 3 aşamalı durum çubuğu, tek tıkla kopyalama
+│   ├── index.html                 # Modern karanlık tema, '+' eklenti butonu ve canlı kod önizleme modalı
+│   ├── styles.css                 # Glassmorphism, thumbnail çipi, Highlight.js teması
+│   └── app.js                     # SSE istemcisi, 3 aşamalı durum çubuğu, Kopyala & Önizle
 ├── notebooks/
-│   └── bilgem_colab_server.ipynb  # Colab T4 GPU + Cloudflare Quick Tunnel canlı sunucu defteri
+│   └── bilgem_colab_server.ipynb  # Colab T4 GPU + Token gerektirmeyen Cloudflare Quick Tunnel başlatıcısı
 ├── tests/
-│   ├── test_suite.py              # 12 senaryolu pytest test paketi
+│   ├── test_suite.py              # 16 senaryolu pytest test paketi
 │   └── run_and_report.py          # Otomatik docs/test_raporu.md üreticisi
 ├── docs/
 │   ├── PROJE_RAPORU.md            # Yönergeye tam uyumlu final proje raporu
@@ -53,21 +58,21 @@ flowchart LR
 │   └── screenshots/               # Uygulama ekran görüntüleri klasörü
 ├── .env.example                   # Ortam değişkenleri şablonu (gerçek anahtar içermez)
 ├── .gitignore                     # .env ve geçici dosya koruması
-└── requirements.txt               # Python bağımlılık listesi
+└── requirements.txt               # Python bağımlılık listesi (Diffusers/SDXL içermez)
 ```
 
 ---
 
-## 2. BİLGE Entegrasyonu ve Öne Çıkan Özellikler
+## 2. BİLGE Entegrasyonu, Akıllı Router ve Modern Arayüz (v3.1)
 
-| Katman | Teknoloji / Model | Görevi |
+| Bileşen | Model / Teknoloji | Görevi |
 | :--- | :--- | :--- |
-| **Merkez Embedding & Router** | `BILGEM-AI/Bilge-embedding-1B` | Türkçe anlamsal arama (`encode_query` / `encode_document`) ve niyet yönlendirme |
-| **Türkçe Yanıt Üretimi (GPU)** | `ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1` (4-bit NF4) | Colab T4 GPU'da `TextIteratorStreamer` ile gerçek zamanlı token akışı |
-| **Düşük VRAM / Yerel Mod** | BİLGE Uyumlu Yerel Hibrit Motor | CPU veya 4 GB dizüstü GPU'larda OOM olmadan <50 ms kaynaklı yanıt |
-| **Asenkron Backend** | FastAPI + SSE (`text/event-stream`) | `Embedding → Retrieval → Generation` aşama olayları ve düşük gecikmeli akış |
-| **Modern Web Arayüzü** | Karanlık Tema + Glassmorphism (HTML/CSS/JS) | Canlı 3 aşamalı durum çubuğu, `ms` yanıt süresi, kod renklendirme ve tek tıkla kopyalama |
-| **Güvenlik & Araçlar** | `.env` + AST Beyaz Listesi | Sıfır hardcoded token, kod enjeksiyonuna kapalı matematik, TR UTC+3 saat/tarih |
+| **Merkez Embedding & RAG** | `BILGEM-AI/Bilge-embedding-1B` (FP16) | Türkçe anlamsal arama (`encode_query` / `encode_document`) ve hibrit kaynak getirme |
+| **Çok Modlu Dil Modeli** | `Qwen/Qwen2.5-VL-7B-Instruct` (4-bit NF4) | Görsel analiz (`max_pixels=512*28*28`), doğal Türkçe sohbet, RAG sentezi ve temel kodlama |
+| **Akıllı Router** | 5 Temiz Niyet (`chat`, `vision`, `rag`, `code`, `web`) | *"naber"*, *"selam"*, *"günün nasıl geçti"* mesajları ASLA web veya alakasız RAG'a düşmez |
+| **Sohbet İçi `+` Butonu** | `/api/attachments/prepare` + `/api/chat/stream` | Tek tıkla PNG/JPG/WEBP veya PDF/DOCX/TXT/CSV ekleme, üstte kapatılabilir (`×`) thumbnail/dosya çipi |
+| **Kodlama Eklentileri** | Highlight.js + Kopyala + Sandboxed Önizle | Dil etiketi, sözdizimi renklendirme, tek tıkla kopyalama ve HTML/CSS/JS için canlı **Önizle** penceresi |
+| **Colab Canlı Link** | Cloudflare Quick Tunnel (`cloudflared`) | Hesap veya ngrok token gerektirmeden anında `https://....trycloudflare.com` bağlantısı |
 
 ---
 
@@ -101,9 +106,9 @@ Tarayıcıda **`http://localhost:8000`** adresini açın.
 
 > Ekran görüntülerinizi `docs/screenshots/` klasörüne ekleyerek aşağıdaki önizlemeleri etkinleştirebilirsiniz:
 
-- **Ana Arayüz & Canlı BİLGE Durum Çubuğu:** `![Ana Arayüz](docs/screenshots/01_ana_ekran_durum_cubugu.png)`
-- **Belge Yükleme & Kaynak Kartları:** `![Belge RAG](docs/screenshots/02_belge_rag_kaynaklar.png)`
-- **Kod Renklendirme & Streaming:** `![Kod ve Streaming](docs/screenshots/03_kod_blok_streaming.png)`
+- **Ana Arayüz, `+` Eklenti Butonu & Canlı BİLGE Durum Çubuğu:** `![Ana Arayüz](docs/screenshots/01_ana_ekran_durum_cubugu.png)`
+- **Görsel/PDF Ekleme Çipi & Kaynak Kartları:** `![Multimodal RAG](docs/screenshots/02_belge_rag_kaynaklar.png)`
+- **Highlight.js Kod Bloğu & Canlı HTML/CSS/JS Önizleme Penceresi:** `![Kod ve Önizleme](docs/screenshots/03_kod_blok_streaming.png)`
 
 ---
 
@@ -114,7 +119,7 @@ pytest -v tests/test_suite.py
 python tests/run_and_report.py
 ```
 
-12 farklı test senaryosu (sağlık/gizlilik kontrolü, normal & karmaşık Türkçe RAG, 4000+ karakter uzun metin parçalama, TXT/MD/CSV/PDF/DOCX yükleme, hatalı/boş dosya ve girdi koruması, AST kod enjeksiyonu engelleme, TR tarih-saat, 3 aşamalı SSE streaming, canlı web araması ve 10 sorgu hız testi) **12/12 BAŞARILI** olarak doğrulanmıştır.
+16 farklı test senaryosu (sağlık/gizlilik kontrolü, normal/karmaşık/uzun Türkçe RAG, çok formatlı yükleme, hatalı/boş girdi koruması, AST kod enjeksiyonu engelleme, TR tarih-saat, 3 aşamalı SSE streaming, canlı web fallback, hız testi, **gündelik sohbet router koruması**, **görsel yükleme/analiz**, **sohbet içi PDF eklentisi** ve **kodlama + HTML önizleme çıktısı**) **16/16 BAŞARILI** olarak doğrulanmıştır.
 
 - Detaylı test çıktıları: **[docs/test_raporu.md](docs/test_raporu.md)**
 - Final proje raporu: **[docs/PROJE_RAPORU.md](docs/PROJE_RAPORU.md)**
@@ -124,17 +129,17 @@ python tests/run_and_report.py
 
 ## 6. Sonuç, Kazanımlar ve Sınırlılıklar
 
-- **Kazanımlar:** Modüler FastAPI + SSE streaming altyapısı, modern karanlık tema glassmorphism arayüzü, 12 senaryolu otomatik test kapsamı ve `.env` tabanlı sıkı gizlilik mimarisi tek repoda birleştirildi.
-- **Sınırlılıklar:** Tam 1B embedding + 8B 4-bit LLM eşzamanlı çalıştırımı için T4 düzeyinde (15 GB) VRAM gereklidir; düşük VRAM'li yerel cihazlarda sistem otomatik olarak yerel hibrit vektör moduna geçer. Taranmış (görüntü) PDF'ler için OCR bu sürümde yer almaz.
+- **Kazanımlar:** Tek T4 15 GB GPU'ya ~8.5–9 GB VRAM ile sığan birleşik multimodal (`Bilge-embedding-1B` + `Qwen2.5-VL-7B-Instruct` 4-bit NF4) mimari, gündelik sohbette web'e düşmeyen akıllı 5 niyetli router, `+` dosya/görsel ekleme akışı, Highlight.js + canlı HTML/CSS/JS önizleme ve token gerektirmeyen Cloudflare Quick Tunnel tek repoda birleştirildi.
+- **Sınırlılıklar:** Tam 1B embedding + 7B 4-bit VLM eşzamanlı GPU çalıştırımı için Colab T4 (15 GB VRAM) önerilir; düşük VRAM'li yerel cihazlarda sistem otomatik olarak yerel hızlı moda geçer. Taranmış görüntü PDF'leri için OCR ayrıca eklenmemiştir.
 
 ---
 
 ## 7. Yapay Zekâ Desteği ve Kaynakça
 
 ### Yapay Zekâ Desteği Bildirimi
-Bu projenin mimari tasarımı, FastAPI arka uç ve modern web arayüzü geliştirilmesi, otomatik test paketinin oluşturulması ve teknik dokümantasyonun hazırlanması aşamalarında yapay zekâ geliştirme asistanından destek alınmıştır. Tüm kodlar ve uç noktalar yerel ortamda gerçek test senaryolarıyla doğrulanmış, tespit edilen hatalar giderilerek son hâline getirilmiştir.
+Bu projenin mimari tasarımı, FastAPI multimodal arka uç ve modern web arayüzü geliştirilmesi, otomatik test paketinin oluşturulması ve dokümantasyonun hazırlanması aşamalarında yapay zekâ geliştirme asistanından destek alınmıştır. Tüm kodlar, API uçları ve test senaryoları yerel ortamda gerçek çalıştırmalarla doğrulanmış, bulunan hatalar düzeltilmiştir.
 
 ### Kaynakça
 - TÜBİTAK BİLGEM — [BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B)
-- YTÜ CE COSMOS — [ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1](https://huggingface.co/ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1)
-- [FastAPI](https://fastapi.tiangolo.com/) · [Sentence-Transformers](https://www.sbert.net/) · [Hugging Face Transformers](https://huggingface.co/docs/transformers/) · [PyPDF](https://pypdf.readthedocs.io/) · [python-docx](https://python-docx.readthedocs.io/) · [Türkçe Wikipedia API](https://tr.wikipedia.org/w/api.php)
+- Alibaba Qwen — [Qwen/Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)
+- [FastAPI](https://fastapi.tiangolo.com/) · [Sentence-Transformers](https://www.sbert.net/) · [Hugging Face Transformers](https://huggingface.co/docs/transformers/) · [Highlight.js](https://highlightjs.org/) · [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) · [PyPDF](https://pypdf.readthedocs.io/) · [python-docx](https://python-docx.readthedocs.io/)

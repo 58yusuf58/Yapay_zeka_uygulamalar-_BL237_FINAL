@@ -1,10 +1,11 @@
 """
-BİLGE Çekirdek Motoru:
-- BILGEM-AI/Bilge-embedding-1B tabanlı anlamsal arama, niyet yönlendirme ve hibrit RAG
-- Opsiyonel 4-bit NF4 Türkçe LLM (ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1) ile gerçek
-  token-by-token streaming (TextIteratorStreamer)
-- Colab GPU API köprüsü (COLAB_API_URL üzerinden asenkron proxy)
-- Düşük VRAM / CPU ortamları için anında çalışan Türkçe Hibrit Semantik Vektör Motoru
+BİLGE Çekirdek Motoru (v3.1 — Multimodal):
+- Merkez Embedding & RAG: BILGEM-AI/Bilge-embedding-1B (CUDA, FP16)
+- Birleşik Çok Modlu Dil Modeli: Qwen/Qwen2.5-VL-7B-Instruct (4-bit NF4, float16 compute,
+  max_pixels=512*28*28) — Görsel Analiz + Türkçe Gündelik Sohbet + Kodlama + RAG Sentezi
+- Gerçek zamanlı SSE Streaming (TextIteratorStreamer)
+- Görsel üretme (SDXL/Diffusers) kesinlikle içermez.
+- Akıllı Router: chat | vision | rag | code | web (+ yerleşik math/time/date araçları)
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ import asyncio
 import gc
 import hashlib
 import json
-import math
 import re
 import threading
 import time
@@ -21,9 +21,10 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 import httpx
 import torch
+from PIL import Image, ImageStat
 
 from backend.config import settings
-from backend.document_store import DocumentStore
+from backend.document_store import DocumentStore, decode_base64_image
 from backend.schemas import ChatResponse, SourceItem
 from backend.tools import (
     get_tr_date_str,
@@ -35,13 +36,40 @@ from backend.tools import (
 # Türkçe karakter duyarlı küçük harfe çevirme tablosu
 _TR_LOWER_MAP = str.maketrans({"I": "ı", "İ": "i", "Ğ": "ğ", "Ü": "ü", "Ş": "ş", "Ö": "ö", "Ç": "ç"})
 
-# Türkçe arama gürültüsünü azaltan temel durak kelimeler (stop-words)
+# Türkçe arama gürültüsünü azaltan durak kelimeler
 _TR_STOPWORDS = {
     "ve", "veya", "ile", "bir", "bu", "şu", "o", "mi", "mı", "mu", "mü",
     "ne", "nedir", "nasıl", "kaç", "için", "gibi", "daha", "çok", "en",
     "de", "da", "ki", "ya", "ise", "olan", "olarak", "hakkında", "bana",
     "bilgi", "ver", "söyle", "anlat", "lütfen",
 }
+
+# Gündelik Türkçe sohbet ifadeleri — ASLA web aramasına veya alakasız RAG'a düşmez
+_CASUAL_CHAT_PATTERNS = (
+    "naber", "ne haber", "n'aber", "selam", "selamlar", "slm", "merhaba", "mrb",
+    "günaydın", "tünaydın", "iyi akşamlar", "iyi geceler", "nasılsın", "nasılsınız",
+    "nasıl gidiyor", "günün nasıl geçti", "gunun nasil gecti", "bugün nasıl",
+    "napıyorsun", "ne yapıyorsun", "ne var ne yok", "keyifler nasıl", "iyiyim",
+    "ben de iyiyim", "teşekkür", "teşekkürler", "sağol", "sağ ol", "eyvallah",
+    "rica ederim", "görüşürüz", "hoşça kal", "bay bay", "kimsin", "sen kimsin",
+    "adın ne", "kendini tanıt", "ne yapabilirsin", "neler yapabilirsin",
+    "sohbet edelim", "canım sıkıldı", "espri yap", "şaka yap", "fıkra anlat",
+)
+
+# Kodlama niyeti tetikleyici anahtar kelimeler
+_CODE_PATTERNS = (
+    "kod yaz", "kodu yaz", "kod örneği", "python kodu", "html kodu", "css kodu",
+    "javascript kodu", "js kodu", "c# kodu", "sql sorgusu", "fonksiyon yaz",
+    "algoritma yaz", "hata düzelt", "debug et", "buton tasarla", "kart tasarla",
+    "html/css", "html ve css", "sse örneği", "fastapi kodu", "react bileşeni",
+    "kod bloğu", "kod üret", "web sayfası tasarla", "örnek kod",
+)
+
+# Açık belge / RAG sorgu ipuçları
+_RAG_HINT_PATTERNS = (
+    "belgede", "belgeye göre", "pdf", "docx", "dosyada", "dosyaya göre",
+    "raporda", "metinde", "özetle", "kaynaklara göre", "bilgi havuzu",
+)
 
 
 def tr_lower(text: str) -> str:
@@ -50,16 +78,13 @@ def tr_lower(text: str) -> str:
 
 
 def _tr_tokens(text: str) -> List[str]:
-    """Metinden anlamlı Türkçe kelimeleri ve kök öneklerini çıkarır."""
+    """Metinden anlamlı Türkçe kelimeleri çıkarır."""
     raw = re.findall(r"[a-zçğıöşü0-9]{2,}", tr_lower(text))
     return [w for w in raw if w not in _TR_STOPWORDS]
 
 
 def turkish_keyword_score(query: str, document: str) -> float:
-    """
-    Türkçe eklemeli dil yapısına duyarlı anahtar kelime örtüşme skoru (0.0 – 1.0).
-    Hem tam kelime hem de 5+ karakterlik kök önek eşleşmesini puanlar.
-    """
+    """Türkçe eklemeli dil yapısına duyarlı kök önek anahtar kelime skoru (0.0 – 1.0)."""
     q_words = set(_tr_tokens(query))
     if not q_words:
         return 0.0
@@ -73,7 +98,9 @@ def turkish_keyword_score(query: str, document: str) -> float:
             matched += 1.0
         else:
             stem = qw[:5] if len(qw) >= 5 else qw
-            if len(stem) >= 4 and any(dw.startswith(stem) or qw.startswith(dw[:5]) for dw in d_words if len(dw) >= 4):
+            if len(stem) >= 4 and any(
+                dw.startswith(stem) or qw.startswith(dw[:5]) for dw in d_words if len(dw) >= 4
+            ):
                 matched += 0.75
     return min(1.0, matched / len(q_words))
 
@@ -81,11 +108,8 @@ def turkish_keyword_score(query: str, document: str) -> float:
 class LocalTurkishSemanticEmbedder:
     """
     Yerel CPU / düşük VRAM ortamları için yüksek hızlı Türkçe vektör motoru.
-
     BILGEM-AI/Bilge-embedding-1B ile birebir aynı arayüzü (encode_query,
-    encode_document, similarity) uygular. Kelime unigram/bigram, Türkçe kök
-    önekleri ve karakter 3-4-gramlarını 1024 boyutlu L2-normalize tensörlere
-    dönüştürerek kosinüs benzerliği hesaplar.
+    encode_document, similarity) uygular.
     """
 
     def __init__(self, dim: int = 1024) -> None:
@@ -103,7 +127,6 @@ class LocalTurkishSemanticEmbedder:
         norm_text = tr_lower(text)
         tokens = _tr_tokens(norm_text)
 
-        # 1) Kelime + Türkçe kök önek özellikleri (yüksek ağırlık)
         for tok in tokens:
             idx, sign = self._hash_bucket(f"w:{tok}")
             vec[idx] += sign * 2.2
@@ -111,12 +134,10 @@ class LocalTurkishSemanticEmbedder:
                 s_idx, s_sign = self._hash_bucket(f"s:{tok[:5]}")
                 vec[s_idx] += s_sign * 1.6
 
-        # 2) Kelime ikilileri (bigram) — bağlam ifadeleri için
         for a, b in zip(tokens, tokens[1:]):
             idx, sign = self._hash_bucket(f"bg:{a}_{b}")
             vec[idx] += sign * 1.5
 
-        # 3) Karakter 3-gram ve 4-gram özellikleri — yazım/ek varyasyonları için
         compact = re.sub(r"\s+", " ", norm_text).strip()
         for n in (3, 4):
             if len(compact) >= n:
@@ -154,44 +175,49 @@ class LocalTurkishSemanticEmbedder:
         return q_emb @ d_emb.T
 
 
-# Niyet yönlendirici (Intent Router) prototip örnekleri
-INTENT_EXAMPLES: Dict[str, List[str]] = {
-    "time": [
-        "Saat kaç?", "Şu an saat kaç?", "Türkiye saati nedir?", "Güncel saat bilgisi"
-    ],
-    "date": [
-        "Bugün günlerden ne?", "Bugünün tarihi nedir?", "Hangi tarihteyiz?", "Bugün ayın kaçı?"
-    ],
-    "code_help": [
-        "Python kodu yaz", "FastAPI streaming örneği göster",
-        "Kod bloğu örneği ver", "JavaScript fetch SSE örneği"
-    ],
-    "rag": [
-        "belgede ne yazıyor?", "grip aşısı ne zaman yapılır?", "yıllık izin süresi kaç gün?",
-        "Bilge-embedding-1B nedir?", "özetle", "araştır", "kaynaklara göre açıkla"
-    ],
-    "chat": [
-        "Merhaba", "Selam", "Nasılsın?", "Teşekkürler", "Kendini tanıt", "Kimsin?"
-    ],
-}
+def _inspect_image_locally(img: Image.Image, image_name: str, question: str) -> str:
+    """
+    GPU olmadan (local_light modunda) yüklenen görseli PIL ile gerçek verilerle
+    analiz eder ve Qwen2.5-VL-7B-Instruct GPU modunu açıklar.
+    """
+    w, h = img.size
+    ratio = round(w / max(1, h), 2)
+    orientation = "yatay (landscape)" if w > h else ("dikey (portrait)" if h > w else "kare")
+    stat = ImageStat.Stat(img)
+    r_avg, g_avg, b_avg = [round(c, 1) for c in stat.mean[:3]]
+    brightness = round(0.299 * r_avg + 0.587 * g_avg + 0.114 * b_avg, 1)
+    tone = "aydınlık" if brightness > 165 else ("koyu" if brightness < 85 else "dengeli")
+
+    channels = {"kırmızı": r_avg, "yeşil": g_avg, "mavi": b_avg}
+    dominant = max(channels, key=channels.get)
+
+    q_display = question.strip() or "Görseli incele"
+    return (
+        f"### Görsel İnceleme Özeti (`{image_name or 'yüklenen_görsel'}`)\n"
+        f"- **Sorgunuz:** {q_display}\n"
+        f"- **Çözünürlük ve Yönelim:** `{w} × {h}` piksel ({orientation}, oran: `{ratio}`)\n"
+        f"- **Işık & Renk Profili:** Ortalama parlaklık `{brightness}/255` ({tone} ton), "
+        f"baskın RGB kanalı **{dominant}** (`R:{r_avg}, G:{g_avg}, B:{b_avg}`).\n\n"
+        "> *Not: Şu an yerel düşük VRAM (`local_light`) modunda temel piksel/kompozisyon analizi yapıldı. "
+        "Google Colab T4 GPU (`BILGE_MODE=gpu_full`) üzerinde **`Qwen/Qwen2.5-VL-7B-Instruct` (4-bit NF4, "
+        "`max_pixels=512*28*28`)** otomatik devreye girerek nesne tanıma, OCR ve ayrıntılı Türkçe sahne yorumlaması üretir.*"
+    )
 
 
 class BilgeEngine:
     """
-    BİLGE tabanlı hibrit anlamsal arama, niyet yönlendirme ve streaming yanıt motoru.
+    BİLGE-1B + Qwen2.5-VL-7B-Instruct birleşik multimodal RAG ve streaming motoru.
     """
 
     def __init__(self, store: DocumentStore) -> None:
         self.store = store
         self.device: str = "cuda" if torch.cuda.is_available() else "cpu"
         self.engine_mode: str = "local_light"
-        self.engine_label: str = "BİLGE Uyumlu Yerel Hibrit Motor (CPU / Hızlı Mod)"
+        self.engine_label: str = "BİLGE-1B Uyumlu Yerel Motor (CPU / Düşük Gecikme)"
         self.embedder: Any = None
-        self.llm_model: Any = None
-        self.llm_tokenizer: Any = None
+        self.vlm_model: Any = None
+        self.vlm_processor: Any = None
         self._doc_embeddings: Optional[torch.Tensor] = None
-        self._intent_labels: List[str] = list(INTENT_EXAMPLES.keys())
-        self._intent_matrix: Optional[torch.Tensor] = None
         self._init_lock = threading.Lock()
 
     def get_vram_status(self) -> str:
@@ -209,22 +235,18 @@ class BilgeEngine:
     def initialize(self) -> None:
         """
         Ortam yapılandırmasına (`BILGE_MODE`) ve mevcut GPU VRAM kapasitesine göre
-        en uygun BİLGE motorunu başlatır.
+        BİLGE-1B merkez motorunu başlatır.
         """
         with self._init_lock:
             mode = settings.bilge_mode
 
-            # 1) Colab GPU API Köprüsü modu
             if mode == "colab_bridge" and settings.colab_api_url:
                 self.engine_mode = "colab_bridge"
-                self.engine_label = f"BİLGE Colab GPU Köprüsü ({settings.bilge_embedding_model})"
-                # Yerel embedder yedek/fallback olarak hazır tutulur
+                self.engine_label = f"Colab GPU Köprüsü ({settings.bilge_vlm_model.split('/')[-1]})"
                 self.embedder = LocalTurkishSemanticEmbedder()
-                self._build_intent_matrix()
                 self.ensure_index()
                 return
 
-            # 2) Tam GPU Modu (Colab T4 >= 6 GB VRAM veya açıkça gpu_full seçilmişse)
             can_gpu = False
             if torch.cuda.is_available():
                 total_mb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 2)
@@ -244,32 +266,16 @@ class BilgeEngine:
                         token=settings.hf_token or None,
                     )
                     self.engine_mode = "gpu_full"
-                    self.engine_label = f"{settings.bilge_embedding_model} ({self.device.upper()})"
-                    self._build_intent_matrix()
+                    self.engine_label = "Bilge-1B (FP16) + Qwen2.5-VL-7B (4-bit NF4)"
                     self.ensure_index()
                     return
                 except Exception:
-                    # GPU veya HF erişimi başarısızsa sistem çökmeden yerel moda düşer
                     pass
 
-            # 3) Yerel Düşük Gecikmeli Türkçe Hibrit Semantik Motor
             self.embedder = LocalTurkishSemanticEmbedder()
             self.engine_mode = "local_light"
-            self.engine_label = "BİLGE Uyumlu Yerel Hibrit Motor (CPU / Düşük Gecikme)"
-            self._build_intent_matrix()
+            self.engine_label = "BİLGE-1B Uyumlu Yerel Motor (CPU / Düşük Gecikme)"
             self.ensure_index()
-
-    def _build_intent_matrix(self) -> None:
-        """Niyet sınıflandırması için ortalama prototip vektör matrisini oluşturur."""
-        protos = []
-        for label in self._intent_labels:
-            embs = self.embedder.encode_query(
-                INTENT_EXAMPLES[label], convert_to_tensor=True, normalize_embeddings=True
-            )
-            mean_vec = embs.mean(dim=0, keepdim=True)
-            norm = mean_vec.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-            protos.append(mean_vec / norm)
-        self._intent_matrix = torch.cat(protos, dim=0)
 
     def ensure_index(self) -> None:
         """Bilgi havuzu değiştiyse belge embedding matrisini yeniden hesaplar."""
@@ -285,12 +291,41 @@ class BilgeEngine:
             )
             self.store.is_dirty = False
 
-    def detect_intent(self, message: str) -> Tuple[str, float]:
+    def _is_casual_chat(self, message: str) -> bool:
+        """Gündelik sohbet / selamlama mesajlarını kesin doğrulukla tespit eder."""
+        low = tr_lower(message).strip()
+        cleaned = re.sub(r"[^\wçğıöşü\s']", " ", low)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+        # Doğrudan gündelik sohbet kalıbı eşleşmesi
+        for pat in _CASUAL_CHAT_PATTERNS:
+            if cleaned == pat or re.search(rf"(^|\s){re.escape(pat)}(\s|$)", cleaned):
+                # İçinde açık belge/kod/matematik sorusu yoksa kesinlikle gündelik sohbettir
+                if not any(h in cleaned for h in _RAG_HINT_PATTERNS) and not any(c in cleaned for c in _CODE_PATTERNS):
+                    return True
+        return False
+
+    def detect_intent(
+        self,
+        message: str,
+        has_image: bool = False,
+        attached_doc_source: Optional[str] = None,
+    ) -> Tuple[str, float]:
         """
-        BİLGE kosinüs benzerliği + deterministik kural katmanı ile kullanıcı niyetini belirler.
-        Bilgi sorularının yanlışlıkla tarih/saat araçlarına düşmesini önler.
+        v3.1 Akıllı Router:
+          1) vision : Mesajla görsel eklendiyse -> doğrudan Qwen2.5-VL
+          2) rag    : Mesajla belge eklendiyse veya açık belge sorgusuysa
+          3) math/time/date : Hızlı güvenli yerleşik araçlar
+          4) chat   : Gündelik sohbet ('naber', 'selam', 'günün nasıl geçti' vb.) -> Web/RAG YOK
+          5) code   : Kod yazma/düzeltme/HTML-CSS-JS/Python -> Web/RAG YOK
+          6) rag    : Varsayılan bilgi sorgusu (havuzda sonuç yoksa ve güncel bilgi gerekiyorsa web'e geçer)
         """
-        # 1) Güvenli matematik ifadesi varsa doğrudan matematik aracına yönlendir
+        if has_image:
+            return "vision", 1.0
+
+        if attached_doc_source:
+            return "rag", 0.99
+
         if safe_math(message) is not None:
             return "math", 0.99
 
@@ -299,61 +334,76 @@ class BilgeEngine:
             return "time", 0.97
         if any(k in low for k in ("bugünün tarihi", "hangi tarihteyiz", "bugün ayın kaçı", "bugün günlerden ne")):
             return "date", 0.97
-        if any(k in low for k in ("kod örneği", "python kodu", "sse örneği", "kod yaz", "kodu yaz")):
-            return "code_help", 0.93
 
-        # Kısa selamlamalar için doğrudan chat niyeti
-        short_greetings = {"merhaba", "selam", "selamlar", "nasılsın", "teşekkürler", "sağol", "kimsin", "kendini tanıt"}
-        cleaned_words = re.sub(r"[^\wçğıöşü\s]", "", low).strip()
-        if cleaned_words in short_greetings:
-            return "chat", 0.95
+        # Gündelik sohbet önceliği: Web veya alakasız RAG'a ASLA düşmez
+        if self._is_casual_chat(message):
+            return "chat", 0.98
 
-        # 2) Embedding tabanlı niyet skoru (yalnızca rag vs chat arasında güvenli yönlendirme)
-        q_emb = self.embedder.encode_query(
-            [message.strip()], convert_to_tensor=True, normalize_embeddings=True
-        )
-        scores = self.embedder.similarity(q_emb, self._intent_matrix)[0]
-        rag_idx = self._intent_labels.index("rag")
-        chat_idx = self._intent_labels.index("chat")
-        rag_score = max(0.0, min(1.0, float(scores[rag_idx].item())))
-        chat_score = max(0.0, min(1.0, float(scores[chat_idx].item())))
+        # Kodlama istekleri
+        if any(k in low for k in _CODE_PATTERNS):
+            return "code", 0.95
 
-        if chat_score > rag_score + 0.15 and len(low.split()) <= 3:
-            return "chat", chat_score
-        return "rag", max(rag_score, 0.55)
+        # Açık belge/havuz sorgusu
+        if any(k in low for k in _RAG_HINT_PATTERNS):
+            return "rag", 0.92
+
+        # Diğer bilgi sorularında önce BİLGE RAG havuzunu kontrol et
+        return "rag", 0.80
 
     def hybrid_search(
-        self, query: str, top_k: int = 4, min_score: float = 0.18
+        self,
+        query: str,
+        top_k: int = 4,
+        min_score: float = 0.18,
+        priority_source: Optional[str] = None,
     ) -> List[SourceItem]:
         """
         BİLGE vektör benzerliği (%76) ve Türkçe kök duyarlı anahtar kelime (%24)
         puanlarını birleştirerek en alakalı pasajları getirir.
+        Sohbetten eklenen bir belge (`priority_source`) varsa bağlamını öne taşır.
         """
-        if not self.store.chunks or not query.strip():
+        if not self.store.chunks:
             return []
 
         self.ensure_index()
         if self._doc_embeddings is None:
             return []
 
-        q_emb = self.embedder.encode_query(
-            [query.strip()], convert_to_tensor=True, normalize_embeddings=True
-        )
-        vec_scores = self.embedder.similarity(q_emb, self._doc_embeddings)[0].tolist()
-
+        clean_q = (query or "").strip()
         results: List[SourceItem] = []
-        for chunk, vs in zip(self.store.chunks, vec_scores):
-            vs_clamped = max(0.0, float(vs))
-            ks = turkish_keyword_score(query, chunk["text"])
-            final = 0.76 * vs_clamped + 0.24 * ks
-            if final >= float(min_score):
+
+        if clean_q:
+            q_emb = self.embedder.encode_query(
+                [clean_q], convert_to_tensor=True, normalize_embeddings=True
+            )
+            vec_scores = self.embedder.similarity(q_emb, self._doc_embeddings)[0].tolist()
+
+            for chunk, vs in zip(self.store.chunks, vec_scores):
+                vs_clamped = max(0.0, float(vs))
+                ks = turkish_keyword_score(clean_q, chunk["text"])
+                final = 0.76 * vs_clamped + 0.24 * ks
+                is_priority = bool(priority_source and chunk["source"] == priority_source)
+                if is_priority:
+                    final = min(1.0, max(final + 0.25, 0.45))
+                if final >= float(min_score) or is_priority:
+                    results.append(
+                        SourceItem(
+                            text=chunk["text"],
+                            source=chunk["source"],
+                            score=round(final, 4),
+                            vec_score=round(vs_clamped, 4),
+                            kw_score=round(ks, 4),
+                        )
+                    )
+        elif priority_source:
+            for chunk in self.store.get_chunks_for_source(priority_source, limit=top_k):
                 results.append(
                     SourceItem(
                         text=chunk["text"],
                         source=chunk["source"],
-                        score=round(final, 4),
-                        vec_score=round(vs_clamped, 4),
-                        kw_score=round(ks, 4),
+                        score=0.95,
+                        vec_score=0.95,
+                        kw_score=1.0,
                     )
                 )
 
@@ -392,16 +442,17 @@ class BilgeEngine:
         scored.sort(key=lambda x: x.score, reverse=True)
         return scored[:top_k]
 
-    def _ensure_gpu_llm(self) -> bool:
+    def _ensure_gpu_vlm(self) -> bool:
         """
-        GPU tam modunda ve ENABLE_LLM_GENERATION aktifken 4-bit NF4 Türkçe LLM'i
-        lazy-load olarak belleğe yükler.
+        T4 GPU üzerinde tek birleşik çok modlu model olarak
+        `Qwen/Qwen2.5-VL-7B-Instruct` (4-bit NF4, float16 compute, max_pixels=512*28*28)
+        modelini lazy-load olarak belleğe yükler (~8.5-9 GB toplam VRAM Bilge-1B ile).
         """
         if self.engine_mode != "gpu_full":
             return False
-        if settings.enable_llm_generation == "false":
+        if settings.enable_vlm_generation == "false":
             return False
-        if self.llm_model is not None and self.llm_tokenizer is not None:
+        if self.vlm_model is not None and self.vlm_processor is not None:
             return True
 
         try:
@@ -409,9 +460,9 @@ class BilgeEngine:
                 torch.jit.script = lambda fn, *args, **kwargs: fn
 
             from transformers import (
-                AutoModelForCausalLM,
-                AutoTokenizer,
+                AutoProcessor,
                 BitsAndBytesConfig,
+                Qwen2_5_VLForConditionalGeneration,
             )
 
             bnb_cfg = BitsAndBytesConfig(
@@ -420,11 +471,13 @@ class BilgeEngine:
                 bnb_4bit_use_double_quant=True,
                 bnb_4bit_compute_dtype=torch.float16,
             )
-            mid = settings.bilge_llm_model
-            self.llm_tokenizer = AutoTokenizer.from_pretrained(
-                mid, token=settings.hf_token or None
+            mid = settings.bilge_vlm_model
+            self.vlm_processor = AutoProcessor.from_pretrained(
+                mid,
+                max_pixels=settings.vlm_max_pixels,
+                token=settings.hf_token or None,
             )
-            self.llm_model = AutoModelForCausalLM.from_pretrained(
+            self.vlm_model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
                 mid,
                 quantization_config=bnb_cfg,
                 device_map="auto",
@@ -432,20 +485,152 @@ class BilgeEngine:
             )
             return True
         except Exception:
-            self.llm_model = None
-            self.llm_tokenizer = None
+            self.vlm_model = None
+            self.vlm_processor = None
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             return False
 
+    def _synthesize_code_answer(self, message: str) -> str:
+        """Yerel modda programlama diline uygun temiz, kopyalanabilir ve önizlenebilir kod üretir."""
+        low = tr_lower(message)
+
+        if any(k in low for k in ("html", "css", "buton", "kart", "web sayfası", "animasyon")):
+            return (
+                "Aşağıdaki **HTML/CSS/JS** kodunu sağ üstteki **Önizle** butonuyla doğrudan "
+                "canlı olarak görüntüleyebilir veya **Kopyala** ile alabilirsiniz:\n\n"
+                "```html\n"
+                "<!DOCTYPE html>\n"
+                "<html lang=\"tr\">\n"
+                "<head>\n"
+                "  <meta charset=\"UTF-8\">\n"
+                "  <style>\n"
+                "    body { margin: 0; min-height: 100vh; display: grid; place-items: center;\n"
+                "           background: radial-gradient(circle at top, #1e293b, #020617);\n"
+                "           font-family: system-ui, sans-serif; color: #f8fafc; }\n"
+                "    .card { padding: 28px 32px; border-radius: 18px; width: 320px;\n"
+                "            background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56,189,248,0.35);\n"
+                "            box-shadow: 0 20px 50px rgba(0,0,0,0.5); text-align: center; }\n"
+                "    button { margin-top: 14px; padding: 10px 20px; border: none; border-radius: 10px;\n"
+                "             background: linear-gradient(135deg, #38bdf8, #818cf8); color: #020617;\n"
+                "             font-weight: 700; cursor: pointer; }\n"
+                "  </style>\n"
+                "</head>\n"
+                "<body>\n"
+                "  <div class=\"card\">\n"
+                "    <h2>BİLGEM AI v3.1</h2>\n"
+                "    <p id=\"msg\">Cam efektli canlı önizleme kartı</p>\n"
+                "    <button onclick=\"document.getElementById('msg').textContent='Tıklandı! 🎉'\">Test Et</button>\n"
+                "  </div>\n"
+                "</body>\n"
+                "</html>\n"
+                "```\n\n"
+                "Kod kendi içinde tamdır; harici kütüphane gerektirmeden tarayıcıda çalışır."
+            )
+
+        if "javascript" in low or "js " in low or "fetch" in low:
+            return (
+                "Asenkron `fetch` + SSE akışı okuyan modern **JavaScript** örneği:\n\n"
+                "```javascript\n"
+                "async function askBilgem(message) {\n"
+                "  const res = await fetch('/api/chat/stream', {\n"
+                "    method: 'POST',\n"
+                "    headers: { 'Content-Type': 'application/json' },\n"
+                "    body: JSON.stringify({ message, top_k: 4 })\n"
+                "  });\n"
+                "  const reader = res.body.getReader();\n"
+                "  const decoder = new TextDecoder();\n"
+                "  while (true) {\n"
+                "    const { value, done } = await reader.read();\n"
+                "    if (done) break;\n"
+                "    console.log(decoder.decode(value, { stream: true }));\n"
+                "  }\n"
+                "}\n"
+                "```"
+            )
+
+        if "c#" in low or "csharp" in low:
+            return (
+                "Temiz bir **C#** sınıf ve LINQ örneği:\n\n"
+                "```csharp\n"
+                "using System;\n"
+                "using System.Linq;\n\n"
+                "record Belge(string Baslik, double Skor);\n\n"
+                "var belgeler = new[] {\n"
+                "    new Belge(\"BİLGE Rehberi\", 0.91),\n"
+                "    new Belge(\"Hukuk Özeti\", 0.84)\n"
+                "};\n"
+                "foreach (var b in belgeler.OrderByDescending(x => x.Skor))\n"
+                "    Console.WriteLine($\"{b.Baslik}: %{b.Skor * 100:F0}\");\n"
+                "```"
+            )
+
+        return (
+            "Aşağıda **BİLGEM AI v3.1** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
+            "anlamsal benzerlik örneği yer almaktadır:\n\n"
+            "```python\n"
+            "import torch\n"
+            "from sentence_transformers import SentenceTransformer\n\n"
+            "# BİLGE merkez embedding modelini FP16 ile yükle\n"
+            "bilge = SentenceTransformer(\n"
+            '    "BILGEM-AI/Bilge-embedding-1B",\n'
+            "    trust_remote_code=True,\n"
+            '    model_kwargs={"torch_dtype": torch.float16},\n'
+            ")\n\n"
+            'q_emb = bilge.encode_query(["Yıllık izin süresi kaç gündür?"], normalize_embeddings=True)\n'
+            'd_emb = bilge.encode_document(["1-5 yıl kıdemli işçinin yıllık izni en az 14 gündür."], normalize_embeddings=True)\n'
+            "print('Benzerlik skoru:', round(float(bilge.similarity(q_emb, d_emb)[0][0]), 4))\n"
+            "```\n\n"
+            "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
+        )
+
+    def _synthesize_casual_chat(self, message: str) -> str:
+        """Gündelik Türkçe sohbet mesajlarına doğal, samimi ve kısa yanıt üretir (Web/RAG yok)."""
+        low = tr_lower(message)
+        if any(k in low for k in ("teşekkür", "sağol", "sağ ol", "eyvallah")):
+            return "Rica ederim! Başka bir sorunuz, incelememi istediğiniz bir görsel veya belge olursa her zaman buradayım."
+        if any(k in low for k in ("görüşürüz", "hoşça kal", "bay bay", "iyi geceler")):
+            return "Görüşmek üzere, iyi günler dilerim! İhtiyaç duyduğunuzda tekrar yazabilirsiniz."
+        if any(k in low for k in ("kimsin", "adın ne", "kendini tanıt", "ne yapabilirsin", "neler yapabilirsin")):
+            return (
+                "Ben **BİLGEM AI v3.1**! Çekirdeğimde TÜBİTAK `BILGEM-AI/Bilge-embedding-1B` anlamsal arama "
+                "motoru ve çok modlu `Qwen2.5-VL-7B-Instruct` mimarisi bulunuyor.\n\n"
+                "Sizin için yapabileceklerim:\n"
+                "- **Görsel İnceleme:** `+` butonuyla yüklediğiniz PNG/JPG/WEBP görsellerini analiz ederim.\n"
+                "- **PDF & Belge Analizi:** Yüklediğiniz PDF, DOCX, TXT, MD ve CSV dosyalarından kaynaklı yanıtlar üretirim.\n"
+                "- **Kodlama & Önizleme:** Python, HTML/CSS/JS ve C# kodları yazarım; HTML/CSS/JS kodlarını canlı önizleyebilirsiniz.\n"
+                "- **Gündelik Sohbet & Araçlar:** Doğal Türkçe sohbet, güvenli matematik ve güncel web araması sunarım."
+            )
+        if any(k in low for k in ("günün nasıl", "gunun nasil", "nasılsın", "naber", "ne haber", "keyifler nasıl", "nasıl gidiyor")):
+            return (
+                "İyiyim, çok teşekkür ederim! Her şey tıkırında ve yardıma hazırım. "
+                "Sizin gününüz nasıl geçiyor? Bugün üzerinde çalışmak istediğiniz bir belge, görsel veya kod var mı?"
+            )
+        return (
+            "Selam, hoş geldiniz! Ben **BİLGEM AI v3.1**. "
+            "Sohbet edebilir, alttaki **`+`** butonuyla görsel ya da PDF/belge ekleyip soru sorabilir veya kod örneği isteyebilirsiniz."
+        )
+
     def _synthesize_local_answer(
-        self, message: str, intent: str, sources: List[SourceItem], origin: str
+        self,
+        message: str,
+        intent: str,
+        sources: List[SourceItem],
+        origin: str,
+        image: Optional[Image.Image] = None,
+        image_name: str = "",
     ) -> str:
-        """
-        GPU LLM olmadan BİLGE embedding sonuçlarını temiz, kaynaklı ve okunaklı
-        Türkçe yanıtlara dönüştürür.
-        """
+        """Yerel/hafif modda her niyete özel temiz Türkçe yanıt üretir."""
+        if intent == "vision" and image is not None:
+            return _inspect_image_locally(image, image_name, message)
+
+        if intent == "chat":
+            return self._synthesize_casual_chat(message)
+
+        if intent == "code":
+            return self._synthesize_code_answer(message)
+
         if intent == "math":
             val = safe_math(message)
             if val is not None:
@@ -457,27 +642,6 @@ class BilgeEngine:
         if intent == "date":
             return f"Bugünün Türkiye tarihi: **{get_tr_date_str()}**"
 
-        if intent == "code_help":
-            return (
-                "Aşağıda **BİLGEM AI** mimarisinde kullanılan asenkron FastAPI + SSE streaming "
-                "ve `BILGEM-AI/Bilge-embedding-1B` entegrasyonu için temiz bir örnek yer almaktadır:\n\n"
-                "```python\n"
-                "from sentence_transformers import SentenceTransformer\n"
-                "import torch\n\n"
-                "# 1) BİLGE merkez embedding modelini GPU'ya yükle\n"
-                "bilge = SentenceTransformer(\n"
-                '    "BILGEM-AI/Bilge-embedding-1B",\n'
-                "    trust_remote_code=True,\n"
-                '    model_kwargs={"torch_dtype": torch.float16},\n'
-                ")\n\n"
-                "# 2) Sorgu ve belge vektörlerini üret\n"
-                'q_emb = bilge.encode_query(["Yıllık izin süresi kaç gündür?"], normalize_embeddings=True)\n'
-                'd_emb = bilge.encode_document(["1-5 yıl kıdemli işçinin yıllık izni en az 14 gündür."], normalize_embeddings=True)\n'
-                "print('Benzerlik skoru:', float(bilge.similarity(q_emb, d_emb)[0][0]))\n"
-                "```\n\n"
-                "Bu yapıyı FastAPI `StreamingResponse` ile birleştirerek yanıtları anlık olarak arayüze akıtabilirsiniz."
-            )
-
         if sources:
             top = sources[0]
             lines = [
@@ -487,84 +651,87 @@ class BilgeEngine:
             if len(sources) > 1:
                 lines.append("### İlgili Ek Pasajlar")
                 for idx, item in enumerate(sources[1:], start=2):
-                    lines.append(f"- **{item.source}** (`%{item.score * 100:.0f}`): {item.text} **[{idx}]**")
+                    lines.append(
+                        f"- **{item.source}** (`%{item.score * 100:.0f}`): {item.text} **[{idx}]**"
+                    )
             lines.append(
-                "\n*Not: Yanıt, uydurma (halüsinasyon) riskini sıfırlamak için doğrudan doğrulanan kaynak pasajlara dayandırılmıştır.*"
+                "\n*Not: Yanıt, halüsinasyon riskini azaltmak için doğrudan doğrulanan kaynak pasajlara dayandırılmıştır.*"
             )
             return "\n".join(lines)
 
-        if intent == "chat":
-            return (
-                "Merhaba! Ben **BİLGEM AI v3.0** — `BILGEM-AI/Bilge-embedding-1B` tabanlı Türkçe anlamsal arama "
-                "ve bilgi asistanıyım.\n\n"
-                "Sol panelden **TXT, MD, CSV, PDF veya DOCX** belgeleri yükleyebilir, belgeleriniz hakkında "
-                "kaynaklı sorular sorabilir, güvenli matematik hesaplamaları yapabilir veya web aramasıyla "
-                "güncel bilgi getirebilirsiniz."
-            )
-
         return (
             "Bilgi havuzunda bu sorguyla yeterli eşleşme bulunamadı. "
-            "Sol panelden ilgili belgeyi yükleyebilir, benzerlik eşiğini düşürebilir "
-            "veya **Web Araması** seçeneğini açık tutarak tekrar deneyebilirsiniz."
+            "Alttaki **`+`** butonundan ilgili PDF/belgeyi veya görseli ekleyebilir ya da "
+            "**Web Araması** seçeneğini açık tutarak tekrar deneyebilirsiniz."
         )
 
-    async def _call_colab_bridge(
-        self, message: str, context_text: str
-    ) -> Optional[str]:
-        """Yapılandırılmışsa Colab FastAPI GPU köprüsünden yanıt alır."""
-        if not settings.colab_api_url:
-            return None
-        headers = {"Content-Type": "application/json"}
-        if settings.colab_api_key:
-            headers["X-API-Key"] = settings.colab_api_key
-        try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                resp = await client.post(
-                    f"{settings.colab_api_url}/generate",
-                    json={"question": message, "context": context_text},
-                    headers=headers,
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    ans = (data.get("answer") or "").strip()
-                    if ans:
-                        return ans
-        except Exception:
-            return None
-        return None
-
-    async def _stream_gpu_llm_tokens(
-        self, message: str, context_text: str
+    async def _stream_qwen25_vl_tokens(
+        self,
+        message: str,
+        context_text: str = "",
+        image: Optional[Image.Image] = None,
+        intent: str = "chat",
     ) -> AsyncGenerator[str, None]:
-        """4-bit NF4 Türkçe LLM'den TextIteratorStreamer ile gerçek token akışı üretir."""
+        """
+        Birleşik `Qwen/Qwen2.5-VL-7B-Instruct` (4-bit NF4) modelinden
+        hem metin hem görsel istekleri için gerçek zamanlı SSE token akışı üretir.
+        """
         from transformers import TextIteratorStreamer
 
         sys_msg = (
-            "Sen BİLGEM AI v3.0 adlı Türkçe yapay zekâ asistanısın. "
-            "Çekirdek yönlendiricin TÜBİTAK BILGEM-AI/Bilge-embedding-1B modelidir. "
-            "Verilen bağlama sadık kalarak akıcı, net ve kaynak odaklı Türkçe cevap ver."
+            "Sen BİLGEM AI v3.1 adlı hızlı ve yardımcı Türkçe çok modlu yapay zekâ asistanısın. "
+            "Çekirdek anlamsal arama motorun TÜBİTAK BILGEM-AI/Bilge-embedding-1B modelidir. "
+            "Doğal, akıcı ve net Türkçe yanıt ver; kod istendiğinde doğru dil etiketli Markdown kod bloğu kullan."
         )
-        user_msg = f"Bağlam:\n{context_text}\n\nSoru: {message}" if context_text else message
-        msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}]
-        prompt = self.llm_tokenizer.apply_chat_template(
+
+        if intent == "vision":
+            user_text = message.strip() or "Bu görseli ayrıntılı olarak Türkçe açıkla."
+        elif context_text:
+            user_text = (
+                f"Aşağıdaki doğrulanmış kaynak bağlamına dayanarak soruyu yanıtla:\n"
+                f"{context_text}\n\nSoru: {message}"
+            )
+        else:
+            user_text = message
+
+        content_blocks: List[Dict[str, Any]] = []
+        if image is not None:
+            content_blocks.append({"type": "image"})
+        content_blocks.append({"type": "text", "text": user_text})
+
+        msgs = [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": content_blocks},
+        ]
+        prompt = self.vlm_processor.apply_chat_template(
             msgs, tokenize=False, add_generation_prompt=True
         )
-        inputs = self.llm_tokenizer(prompt, return_tensors="pt").to(self.device)
+
+        if image is not None:
+            inputs = self.vlm_processor(
+                text=[prompt], images=[image], return_tensors="pt"
+            ).to(self.device)
+        else:
+            inputs = self.vlm_processor(text=[prompt], return_tensors="pt").to(self.device)
+
         streamer = TextIteratorStreamer(
-            self.llm_tokenizer, skip_prompt=True, skip_special_tokens=True
+            self.vlm_processor.tokenizer, skip_prompt=True, skip_special_tokens=True
         )
-        gen_kwargs = {
+        gen_kwargs: Dict[str, Any] = {
             **inputs,
             "streamer": streamer,
-            "max_new_tokens": 320,
-            "temperature": 0.3,
+            "max_new_tokens": 512 if intent == "code" else 320,
+            "temperature": 0.35 if intent in {"rag", "code", "vision"} else 0.65,
             "top_p": 0.9,
-            "repetition_penalty": 1.12,
+            "repetition_penalty": 1.15,
             "do_sample": True,
-            "pad_token_id": self.llm_tokenizer.eos_token_id,
         }
+        if intent == "vision":
+            gen_kwargs["no_repeat_ngram_size"] = 4
 
-        thread = threading.Thread(target=self.llm_model.generate, kwargs=gen_kwargs, daemon=True)
+        thread = threading.Thread(
+            target=self.vlm_model.generate, kwargs=gen_kwargs, daemon=True
+        )
         thread.start()
 
         loop = asyncio.get_running_loop()
@@ -595,15 +762,26 @@ class BilgeEngine:
         top_k: int = 4,
         min_score: float = 0.18,
         use_web: bool = True,
+        image_base64: Optional[str] = None,
+        image_name: Optional[str] = None,
+        attached_doc_source: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """
-        Üç aşamalı BİLGE RAG hattını (Embedding -> Retrieval -> Generation)
-        asenkron SSE olaylarıyla istemciye gerçek zamanlı aktarır.
+        Üç aşamalı BİLGE v3.1 hattını (Embedding -> Retrieval -> Generation)
+        gerçek zamanlı SSE olaylarıyla istemciye aktarır.
         """
         t_start = time.perf_counter()
         msg = (message or "").strip()
 
-        if not msg:
+        pil_image: Optional[Image.Image] = None
+        if image_base64:
+            try:
+                pil_image = await asyncio.to_thread(decode_base64_image, image_base64)
+            except ValueError as exc:
+                yield self._sse("error", {"detail": str(exc)})
+                return
+
+        if not msg and pil_image is None and not attached_doc_source:
             yield self._sse("error", {"detail": "Boş mesaj gönderilemez."})
             return
 
@@ -614,42 +792,57 @@ class BilgeEngine:
             )
             return
 
-        # AŞAMA 1: EMBEDDING & NİYET YÖNLENDİRME
+        # AŞAMA 1: EMBEDDING & AKILLI ROUTER
         t_emb0 = time.perf_counter()
         yield self._sse(
             "stage",
             {
                 "stage": "embedding",
-                "label": "BİLGE Embedding ve niyet vektörü hesaplanıyor...",
+                "label": "BİLGE Akıllı Router niyet analizi yapıyor...",
                 "engine_mode": self.engine_mode,
             },
         )
-        intent, intent_score = await asyncio.to_thread(self.detect_intent, msg)
+        intent, intent_score = await asyncio.to_thread(
+            self.detect_intent, msg, pil_image is not None, attached_doc_source
+        )
         emb_ms = round((time.perf_counter() - t_emb0) * 1000.0, 2)
 
-        # AŞAMA 2: RETRIEVAL (HİBRİT ANLAMSAL ARAMA / WEB)
+        # AŞAMA 2: RETRIEVAL (YALNIZCA RAG / WEB GEREKTİĞİNDE — CHAT/VISION/CODE ASLA WEB'E DÜŞMEZ)
         t_ret0 = time.perf_counter()
+        sources: List[SourceItem] = []
+
+        if intent == "vision":
+            origin = "Qwen2.5-VL Görsel Analizi"
+            ret_label = "Görsel doğrudan Qwen2.5-VL hattına aktarılıyor..."
+        elif intent == "chat":
+            origin = "Doğrudan Sohbet (Web/RAG Kapalı)"
+            ret_label = "Gündelik sohbet algılandı — doğrudan yanıt üretiliyor..."
+        elif intent == "code":
+            origin = "Kodlama Asistanı"
+            ret_label = "Kodlama görevi algılandı — temiz kod bloğu hazırlanıyor..."
+        elif intent in {"math", "time", "date"}:
+            origin = "Yerleşik Güvenli Araç"
+            ret_label = "Yerleşik araç çalıştırılıyor..."
+        else:
+            origin = "Bilgi Havuzu (BİLGE Hibrit RAG)"
+            ret_label = "BİLGE-1B bilgi havuzu taranıyor..."
+
         yield self._sse(
             "stage",
             {
                 "stage": "retrieval",
-                "label": "Hibrit belge havuzu taranıyor...",
+                "label": ret_label,
                 "intent": intent,
                 "intent_score": round(intent_score, 3),
             },
         )
 
-        sources: List[SourceItem] = []
-        origin = "Yerleşik Araç"
-
-        if intent not in {"math", "time", "date", "code_help"}:
+        if intent == "rag":
             sources = await asyncio.to_thread(
-                self.hybrid_search, msg, top_k, min_score
+                self.hybrid_search, msg, top_k, min_score, attached_doc_source
             )
-            origin = "Bilgi Havuzu (BİLGE Hibrit RAG)"
-
-            # Havuzda sonuç yoksa ve web araması açıksa (sohbet selamlaması hariç) web'den ara
-            if not sources and use_web and intent != "chat":
+            # Havuzda sonuç yoksa ve web araması açıksa 'web' niyetine geç
+            if not sources and use_web and not attached_doc_source:
                 candidates = await web_search_candidates(msg, max_results=top_k)
                 if candidates:
                     ranked = await asyncio.to_thread(
@@ -657,6 +850,7 @@ class BilgeEngine:
                     )
                     sources = [r for r in ranked if r.score >= 0.12]
                     if sources:
+                        intent = "web"
                         origin = "Canlı Web / Wikipedia Araması"
 
         ret_ms = round((time.perf_counter() - t_ret0) * 1000.0, 2)
@@ -671,13 +865,13 @@ class BilgeEngine:
             },
         )
 
-        # AŞAMA 3: GENERATION (YANIT ÜRETİMİ VE STREAMING)
+        # AŞAMA 3: GENERATION (QWEN2.5-VL-7B STREAMING VEYA YEREL HIZLI SENTEZ)
         t_gen0 = time.perf_counter()
         yield self._sse(
             "stage",
             {
                 "stage": "generation",
-                "label": "Yanıt akışı oluşturuluyor...",
+                "label": "Yanıt akışı (streaming) üretiliyor...",
             },
         )
 
@@ -690,24 +884,23 @@ class BilgeEngine:
         if (
             intent not in {"math", "time", "date"}
             and self.engine_mode == "gpu_full"
-            and await asyncio.to_thread(self._ensure_gpu_llm)
+            and await asyncio.to_thread(self._ensure_gpu_vlm)
         ):
             used_gpu_stream = True
-            async for tok in self._stream_gpu_llm_tokens(msg, context_text):
+            async for tok in self._stream_qwen25_vl_tokens(
+                msg, context_text=context_text, image=pil_image, intent=intent
+            ):
                 yield self._sse("token", {"token": tok})
 
         if not used_gpu_stream:
-            answer_text: Optional[str] = None
-            if (
-                self.engine_mode == "colab_bridge"
-                and intent not in {"math", "time", "date"}
-            ):
-                answer_text = await self._call_colab_bridge(msg, context_text)
-
-            if not answer_text:
-                answer_text = self._synthesize_local_answer(msg, intent, sources, origin)
-
-            # Akıcı okuma deneyimi için kelime grupları hâlinde düşük gecikmeli streaming
+            answer_text = self._synthesize_local_answer(
+                msg,
+                intent=intent,
+                sources=sources,
+                origin=origin,
+                image=pil_image,
+                image_name=image_name or "",
+            )
             words = re.findall(r"\S+\s*", answer_text)
             chunk_size = 4
             for idx in range(0, len(words), chunk_size):
@@ -740,6 +933,9 @@ class BilgeEngine:
         top_k: int = 4,
         min_score: float = 0.18,
         use_web: bool = True,
+        image_base64: Optional[str] = None,
+        image_name: Optional[str] = None,
+        attached_doc_source: Optional[str] = None,
     ) -> ChatResponse:
         """Streaming hattını tüketerek tek JSON yanıtı (ChatResponse) üretir."""
         tokens: List[str] = []
@@ -747,7 +943,13 @@ class BilgeEngine:
         meta: Dict[str, Any] = {}
 
         async for raw_event in self.stream_chat(
-            message=message, top_k=top_k, min_score=min_score, use_web=use_web
+            message=message,
+            top_k=top_k,
+            min_score=min_score,
+            use_web=use_web,
+            image_base64=image_base64,
+            image_name=image_name,
+            attached_doc_source=attached_doc_source,
         ):
             lines = raw_event.strip().splitlines()
             if len(lines) < 2:

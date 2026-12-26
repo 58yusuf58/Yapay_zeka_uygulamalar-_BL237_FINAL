@@ -3,10 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BİLGEM AI v3.0 — BİLGE Semantik Asistan</title>
+  <title>BİLGEM AI v3.1 — Multimodal BİLGE Asistan</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <!-- Highlight.js sözdizimi renklendirme (çevrimdışında dahili fallback devreye girer) -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/tokyo-night-dark.min.css" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -27,11 +29,11 @@
         </div>
         <div>
           <h1>BİLGEM AI</h1>
-          <span class="brand-sub">BİLGE-1B Semantik RAG · v3.0</span>
+          <span class="brand-sub">BİLGE-1B + Qwen2.5-VL · v3.1</span>
         </div>
       </div>
 
-      <!-- Dosya Yükleme Alanı -->
+      <!-- Bilgi Havuzu Belge Yükleme Alanı -->
       <section class="panel-section">
         <div class="section-header">
           <h2>Bilgi Havuzu</h2>
@@ -45,7 +47,7 @@
             <polyline points="17 8 12 3 7 8"/>
             <line x1="12" y1="3" x2="12" y2="15"/>
           </svg>
-          <span class="dropzone-title">Belge Yükle veya Sürükle</span>
+          <span class="dropzone-title">Havuz için Belge Yükle</span>
           <span class="dropzone-sub">TXT, MD, CSV, PDF, DOCX (maks. 10 MB)</span>
         </label>
 
@@ -84,7 +86,7 @@
         <input type="range" id="minScoreSlider" min="0.05" max="0.70" step="0.01" value="0.18" />
 
         <label class="toggle-row">
-          <span>Havuzda yoksa Web'de ara</span>
+          <span>Güncel sorularda Web'de ara</span>
           <input type="checkbox" id="useWebToggle" checked />
           <span class="toggle-switch"></span>
         </label>
@@ -106,7 +108,7 @@
             <span class="pulse-dot" id="healthDot"></span>
             <span id="healthText">Bağlanıyor...</span>
           </div>
-          <span class="engine-chip" id="engineChip" title="Aktif BİLGE çalışma modu">BİLGE Motoru</span>
+          <span class="engine-chip" id="engineChip" title="Aktif BİLGE v3.1 motoru">BİLGE-1B + Qwen2.5-VL</span>
         </div>
 
         <!-- 3 Aşamalı BİLGE Pipeline Göstergesi -->
@@ -139,28 +141,29 @@
       <section class="chat-scroll" id="chatScroll">
         <!-- Hoş Geldin Ekranı -->
         <div class="welcome-card glass-panel" id="welcomeCard">
-          <div class="welcome-badge">TÜBİTAK BILGEM-AI/Bilge-embedding-1B · FastAPI SSE</div>
-          <h2>Türkçe Anlamsal Arama &amp; Yapay Zekâ Asistanı</h2>
+          <div class="welcome-badge">BILGEM-AI/Bilge-embedding-1B · Qwen2.5-VL-7B (4-bit NF4)</div>
+          <h2>Çok Modlu Türkçe Yapay Zekâ &amp; Semantik Asistan</h2>
           <p>
-            Belgelerinizi sol panelden yükleyin; <strong>BİLGE</strong> hibrit vektör araması ile
-            en alakalı pasajları kaynaklarıyla anlık akış (streaming) hâlinde getirelim.
+            Alttaki <strong>+</strong> butonundan doğrudan <strong>görsel (PNG/JPG/WEBP)</strong> veya
+            <strong>belge (PDF/DOCX/TXT/CSV)</strong> ekleyin; gündelik sohbet edin, kaynaklı belge
+            analizi yapın veya canlı önizlenebilir kod üretin.
           </p>
           <div class="quick-prompts">
-            <button type="button" class="prompt-chip" data-prompt="Bilge-embedding-1B modeli nedir ve nasıl çalışır?">
-              <span class="chip-title">BİLGE Mimarisi</span>
-              <span class="chip-desc">Bilge-embedding-1B modeli nedir ve nasıl çalışır?</span>
+            <button type="button" class="prompt-chip" data-prompt="Naber, günün nasıl geçti?">
+              <span class="chip-title">Doğal Sohbet (Chat)</span>
+              <span class="chip-desc">Naber, günün nasıl geçti?</span>
             </button>
-            <button type="button" class="prompt-chip" data-prompt="1-5 yıl arası çalışan işçinin yıllık ücretli izin süresi kaç gündür?">
-              <span class="chip-title">Kaynaklı Belge Sorgusu</span>
+            <button type="button" class="prompt-chip" data-prompt="1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?">
+              <span class="chip-title">BİLGE-1B Kaynaklı RAG</span>
               <span class="chip-desc">Yıllık ücretli izin süresi kaç gündür?</span>
             </button>
-            <button type="button" class="prompt-chip" data-prompt="Python ile Bilge-embedding-1B kod örneği yaz">
-              <span class="chip-title">Kod &amp; Kopyalama</span>
-              <span class="chip-desc">Python ile Bilge-embedding-1B kod örneği yaz</span>
+            <button type="button" class="prompt-chip" data-prompt="Cam efektli modern bir HTML ve CSS kart kodu yaz">
+              <span class="chip-title">HTML/CSS Kod &amp; Canlı Önizle</span>
+              <span class="chip-desc">Cam efektli modern bir HTML ve CSS kart kodu yaz</span>
             </button>
-            <button type="button" class="prompt-chip" data-prompt="15 çarpı 24 artı 40 kaç eder?">
-              <span class="chip-title">Güvenli AST Matematik</span>
-              <span class="chip-desc">15 çarpı 24 artı 40 kaç eder?</span>
+            <button type="button" class="prompt-chip" data-prompt="Python ile Bilge-embedding-1B kod örneği yaz">
+              <span class="chip-title">Python &amp; Highlight.js</span>
+              <span class="chip-desc">Python ile Bilge-embedding-1B kod örneği yaz</span>
             </button>
           </div>
         </div>
@@ -169,16 +172,40 @@
         <div class="messages-list" id="messagesList"></div>
       </section>
 
-      <!-- MESAJ YAZMA ALANI -->
+      <!-- MESAJ YAZMA ALANI (+ BUTONU VE EKLENTİ ÖNİZLEME ÇİPİ) -->
       <footer class="composer-wrap">
+        <!-- Seçilen Görsel Thumbnail veya PDF/Belge Kapatılabilir Çipi -->
+        <div class="attachment-strip hidden" id="attachmentStrip" role="status" aria-live="polite"></div>
+
         <form class="composer glass-panel" id="chatForm">
+          <!-- Modern Yuvarlak '+' Görsel / Belge Ekleme Butonu -->
+          <input
+            type="file"
+            id="chatAttachInput"
+            accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.md,.csv"
+            hidden
+          />
+          <button
+            type="button"
+            class="btn-attach"
+            id="attachBtn"
+            title="Görsel (PNG/JPG/WEBP) veya Belge (PDF/DOCX/TXT/CSV) ekle"
+            aria-label="Görsel veya belge ekle"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+          </button>
+
           <textarea
             id="messageInput"
             rows="1"
             maxlength="4000"
-            placeholder="Bir soru sorun, belgelerinizde arama yapın veya hesaplama isteyin..."
+            placeholder="Bir mesaj yazın veya soldaki + ile görsel / PDF ekleyin..."
             autocomplete="off"
           ></textarea>
+
           <div class="composer-actions">
             <button type="button" class="btn-stop hidden" id="stopBtn" title="Akışı durdur">Durdur</button>
             <button type="submit" class="btn-send" id="sendBtn" aria-label="Gönder">
@@ -191,13 +218,33 @@
           </div>
         </form>
         <div class="composer-hint">
-          <span id="stageHintText">Hazır · Enter ile gönder, Shift+Enter ile yeni satır</span>
+          <span id="stageHintText">Hazır · + ile görsel/belge ekle · Enter gönder</span>
           <span id="vramHintText"></span>
         </div>
       </footer>
     </main>
   </div>
 
+  <!-- HTML/CSS/JS CANLI KOD ÖNİZLEME PENCERESİ -->
+  <div class="preview-modal hidden" id="previewModal" role="dialog" aria-modal="true" aria-label="Canlı Kod Önizleme">
+    <div class="preview-dialog glass-panel">
+      <div class="preview-header">
+        <div class="preview-title-wrap">
+          <span class="preview-dot"></span>
+          <span id="previewTitle">Canlı HTML/CSS/JS Önizleme</span>
+        </div>
+        <button type="button" class="preview-close-btn" id="previewCloseBtn" aria-label="Önizlemeyi kapat">✕</button>
+      </div>
+      <iframe
+        id="previewFrame"
+        class="preview-frame"
+        sandbox="allow-scripts"
+        title="Kod Önizleme Çerçevesi"
+      ></iframe>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

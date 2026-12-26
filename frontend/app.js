@@ -1,21 +1,20 @@
 /**
- * BİLGEM AI v3.0 — Modern Karanlık Tema İstemci Mantığı
+ * BİLGEM AI v3.1 — Multimodal İstemci Mantığı
  *
  * Özellikler:
- * - FastAPI /api/chat/stream üzerinden gerçek zamanlı SSE streaming
- * - 3 aşamalı canlı BİLGE durum çubuğu (Embedding -> Retrieval -> Generation)
- * - Yanıt süresi (ms) ve aşama bazlı süre ölçümü
- * - Sözdizimi renklendirmeli Markdown ve tek tıkla kod kopyalama
- * - Çoklu belge yükleme (TXT/MD/CSV/PDF/DOCX) ve kaynak kartları
+ * - Yuvarlak '+' butonu ile tek seferde Görsel (PNG/JPG/WEBP) veya Belge (PDF/DOCX/TXT/CSV) ekleme
+ * - Yazma kutusunun hemen üstünde thumbnail veya dosya adı gösteren kapatılabilir (x) çip
+ * - Highlight.js sözdizimi renklendirme, dil etiketi, 'Kopyala' ve HTML/CSS/JS için 'Önizle' penceresi
+ * - FastAPI /api/chat/stream üzerinden gerçek zamanlı SSE streaming ve 3 aşamalı BİLGE durum çubuğu
  */
 
 const state = {
   history: [],
   isStreaming: false,
   abortController: null,
+  pendingAttachment: null, // { kind: 'image'|'document', filename, image_base64?, width?, height?, source_name?, chunks_added? }
 };
 
-// DOM Elemanları
 const el = {
   sidebar: document.getElementById("sidebar"),
   mobileMenuBtn: document.getElementById("mobileMenuBtn"),
@@ -44,10 +43,17 @@ const el = {
   welcomeCard: document.getElementById("welcomeCard"),
   messagesList: document.getElementById("messagesList"),
   chatForm: document.getElementById("chatForm"),
+  attachBtn: document.getElementById("attachBtn"),
+  chatAttachInput: document.getElementById("chatAttachInput"),
+  attachmentStrip: document.getElementById("attachmentStrip"),
   messageInput: document.getElementById("messageInput"),
   sendBtn: document.getElementById("sendBtn"),
   stopBtn: document.getElementById("stopBtn"),
   stepPills: Array.from(document.querySelectorAll(".step-pill")),
+  previewModal: document.getElementById("previewModal"),
+  previewTitle: document.getElementById("previewTitle"),
+  previewFrame: document.getElementById("previewFrame"),
+  previewCloseBtn: document.getElementById("previewCloseBtn"),
 };
 
 // =========================== YARDIMCI FONKSİYONLAR ===========================
@@ -61,9 +67,20 @@ function escapeHtml(str) {
 }
 
 /**
- * Çevrimdışı çalışan hafif sözdizimi renklendirici (Python/JS/JSON/Bash uyumlu).
+ * Highlight.js varsa onu kullanır, çevrimdışı ortamda dahili sözdizimi renklendiriciye düşer.
  */
-function highlightCode(rawCode) {
+function highlightCode(rawCode, lang) {
+  if (window.hljs) {
+    try {
+      if (lang && window.hljs.getLanguage(lang)) {
+        return window.hljs.highlight(rawCode, { language: lang, ignoreIllegals: true }).value;
+      }
+      return window.hljs.highlightAuto(rawCode).value;
+    } catch {
+      // Dahili fallback'e geç
+    }
+  }
+
   let html = escapeHtml(rawCode);
   const placeholders = [];
   const stash = (cls, match) => {
@@ -71,30 +88,26 @@ function highlightCode(rawCode) {
     placeholders.push(`<span class="${cls}">${match}</span>`);
     return id;
   };
-
-  // Yorum satırları ve dizgeler önce maskelenir ki içindeki kelimeler bozulmasın
   html = html.replace(/(#[^\n]*|\/\/[^\n]*)/g, (m) => stash("tok-com", m));
   html = html.replace(/(&quot;[^&]*?&quot;|'[^']*?')/g, (m) => stash("tok-str", m));
-
-  // Anahtar kelimeler, fonksiyon çağrıları ve sayılar
-  const kw = /\b(def|class|return|import|from|as|if|elif|else|for|while|try|except|with|async|await|yield|const|let|var|function|true|false|True|False|None|null|in|not|and|or)\b/g;
+  const kw = /\b(def|class|return|import|from|as|if|elif|else|for|while|try|except|with|async|await|yield|const|let|var|function|true|false|True|False|None|null|in|not|and|or|using|record|foreach)\b/g;
   html = html.replace(kw, '<span class="tok-kw">$1</span>');
   html = html.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\s*\()/g, '<span class="tok-fn">$1</span>');
   html = html.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
-
-  placeholders.forEach((snippet, i) => {
-    html = html.replace(`@@TOK_${i}@@`, snippet);
-  });
+  placeholders.forEach((snippet, i) => { html = html.replace(`@@TOK_${i}@@`, snippet); });
   return html;
 }
 
+const PREVIEWABLE_LANGS = new Set(["html", "htm", "css", "js", "javascript"]);
+
 /**
- * Markdown metnini güvenli HTML'e çevirir; kod bloklarına kopyalama butonu ekler.
+ * Markdown metnini güvenli HTML'e çevirir; kod bloklarına dil etiketi,
+ * 'Kopyala' ve HTML/CSS/JS için 'Önizle' butonu ekler.
  */
 function renderMarkdown(markdownText) {
   const codeBlocks = [];
-  let text = String(markdownText || "").replace(
-    /```(\w*)\n([\s\S]*?)```/g,
+  const text = String(markdownText || "").replace(
+    /```([\w#+-]*)\n([\s\S]*?)```/g,
     (_, lang, code) => {
       const idx = codeBlocks.length;
       const cleanLang = (lang || "kod").toLowerCase();
@@ -103,7 +116,6 @@ function renderMarkdown(markdownText) {
     }
   );
 
-  // Satır satır HTML üretimi
   const lines = escapeHtml(text).split("\n");
   const out = [];
   let inList = false;
@@ -111,18 +123,11 @@ function renderMarkdown(markdownText) {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
+      if (inList) { out.push("</ul>"); inList = false; }
       continue;
     }
-
     if (/^@@CODEBLOCK_\d+@@$/.test(line)) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
+      if (inList) { out.push("</ul>"); inList = false; }
       out.push(line);
       continue;
     }
@@ -155,15 +160,19 @@ function renderMarkdown(markdownText) {
   let rendered = out.join("\n");
   codeBlocks.forEach((blk, idx) => {
     const encodedRaw = encodeURIComponent(blk.code);
+    const previewBtn = PREVIEWABLE_LANGS.has(blk.lang)
+      ? `<button type="button" class="preview-code-btn" data-lang="${escapeHtml(blk.lang)}" data-code="${encodedRaw}">Önizle</button>`
+      : "";
     const blockHtml = `
       <div class="code-block">
         <div class="code-header">
-          <span>${escapeHtml(blk.lang)}</span>
-          <button type="button" class="copy-code-btn" data-code="${encodedRaw}">
-            Kopyala
-          </button>
+          <span class="code-lang-badge">${escapeHtml(blk.lang)}</span>
+          <div class="code-actions">
+            ${previewBtn}
+            <button type="button" class="copy-code-btn" data-code="${encodedRaw}">Kopyala</button>
+          </div>
         </div>
-        <pre><code>${highlightCode(blk.code)}</code></pre>
+        <pre><code class="hljs language-${escapeHtml(blk.lang)}">${highlightCode(blk.code, blk.lang)}</code></pre>
       </div>`;
     rendered = rendered.replace(`@@CODEBLOCK_${idx}@@`, blockHtml);
   });
@@ -172,8 +181,25 @@ function renderMarkdown(markdownText) {
 }
 
 /**
- * 3 aşamalı BİLGE pipeline durum çubuğunu günceller.
+ * HTML, CSS veya JS kod bloğunu sandboxed iframe içinde canlı önizler.
  */
+function openCodePreview(lang, rawCode) {
+  let srcdoc = rawCode;
+  if (lang === "css") {
+    srcdoc = `<!DOCTYPE html><html><head><style>${rawCode}</style></head><body style="padding:24px;font-family:system-ui;"><h2>CSS Önizleme</h2><div class="card box demo">Örnek öğe</div><button>Örnek Buton</button></body></html>`;
+  } else if (lang === "js" || lang === "javascript") {
+    srcdoc = `<!DOCTYPE html><html><body style="background:#0f172a;color:#e2e8f0;font-family:monospace;padding:16px;"><pre id="out">Konsol çıktısı:\n</pre><script>const log=(...a)=>{document.getElementById('out').textContent+=a.join(' ')+'\\n';};console.log=log;try{${rawCode}}catch(e){log('Hata:',e.message);}<\/script></body></html>`;
+  }
+  el.previewTitle.textContent = `Canlı Kod Önizleme (${lang.toUpperCase()})`;
+  el.previewFrame.srcdoc = srcdoc;
+  el.previewModal.classList.remove("hidden");
+}
+
+function closeCodePreview() {
+  el.previewModal.classList.add("hidden");
+  el.previewFrame.srcdoc = "";
+}
+
 function setPipelineStage(activeStage) {
   const order = ["embedding", "retrieval", "generation"];
   const activeIdx = order.indexOf(activeStage);
@@ -194,6 +220,80 @@ function setPipelineStage(activeStage) {
 
 function scrollToBottom() {
   el.chatScroll.scrollTo({ top: el.chatScroll.scrollHeight, behavior: "smooth" });
+}
+
+// =========================== '+' EKLENTİ YÖNETİMİ ===========================
+
+function renderAttachmentChip() {
+  const att = state.pendingAttachment;
+  if (!att) {
+    el.attachmentStrip.innerHTML = "";
+    el.attachmentStrip.classList.add("hidden");
+    return;
+  }
+
+  el.attachmentStrip.classList.remove("hidden");
+  if (att.kind === "image") {
+    el.attachmentStrip.innerHTML = `
+      <div class="attach-chip">
+        <img class="attach-chip-thumb" src="data:image/png;base64,${att.image_base64}" alt="${escapeHtml(att.filename)}" />
+        <div class="attach-chip-info">
+          <span class="attach-chip-name" title="${escapeHtml(att.filename)}">${escapeHtml(att.filename)}</span>
+          <span class="attach-chip-sub">Görsel · ${att.width}×${att.height} · Qwen2.5-VL</span>
+        </div>
+        <button type="button" class="attach-chip-remove" id="removeAttachBtn" title="Kaldır">✕</button>
+      </div>`;
+  } else {
+    const ext = (att.filename.split(".").pop() || "DOC").toUpperCase();
+    el.attachmentStrip.innerHTML = `
+      <div class="attach-chip">
+        <div class="attach-chip-icon">${escapeHtml(ext)}</div>
+        <div class="attach-chip-info">
+          <span class="attach-chip-name" title="${escapeHtml(att.filename)}">${escapeHtml(att.filename)}</span>
+          <span class="attach-chip-sub">Bilge-1B'ye eklendi (+${att.chunks_added} parça)</span>
+        </div>
+        <button type="button" class="attach-chip-remove" id="removeAttachBtn" title="Kaldır">✕</button>
+      </div>`;
+  }
+
+  const rmBtn = document.getElementById("removeAttachBtn");
+  if (rmBtn) {
+    rmBtn.addEventListener("click", () => {
+      state.pendingAttachment = null;
+      renderAttachmentChip();
+    });
+  }
+}
+
+async function handleChatAttachmentFile(file) {
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+
+  el.attachBtn.disabled = true;
+  el.stageHintText.textContent = `"${file.name}" hazırlanıyor...`;
+  try {
+    const res = await fetch("/api/attachments/prepare", { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Dosya işlenemedi.");
+
+    state.pendingAttachment = data;
+    renderAttachmentChip();
+    el.stageHintText.textContent =
+      data.kind === "image"
+        ? `Görsel hazır (${data.width}×${data.height}) — sorunuzu yazıp gönderin.`
+        : `"${data.filename}" indekslendi (+${data.chunks_added} parça) — belgeniz hakkında soru sorabilirsiniz.`;
+
+    if (data.kind === "document") {
+      await refreshDocuments();
+    }
+    el.messageInput.focus();
+  } catch (err) {
+    setUploadFeedback(err.message, true);
+    el.stageHintText.textContent = `Eklenti hatası: ${err.message}`;
+  } finally {
+    el.attachBtn.disabled = false;
+  }
 }
 
 // =========================== API İŞLEMLERİ ===========================
@@ -271,9 +371,7 @@ async function uploadSelectedFiles(fileList) {
       return;
     }
     let msg = `${data.processed.length} dosya indekslendi (+${data.total_added_chunks} parça).`;
-    if (data.errors && data.errors.length) {
-      msg += ` Uyarı: ${data.errors.join("; ")}`;
-    }
+    if (data.errors && data.errors.length) msg += ` Uyarı: ${data.errors.join("; ")}`;
     setUploadFeedback(msg, false);
     await refreshDocuments();
   } catch {
@@ -283,11 +381,29 @@ async function uploadSelectedFiles(fileList) {
 
 // =========================== SOHBET & SSE STREAMING ===========================
 
-function appendUserMessage(text) {
+function appendUserMessage(text, attachment) {
   el.welcomeCard.classList.add("hidden");
   const row = document.createElement("div");
   row.className = "msg-row user";
-  row.innerHTML = `<div class="msg-bubble">${escapeHtml(text).replace(/\n/g, "<br>")}</div>`;
+
+  let attachHtml = "";
+  if (attachment) {
+    if (attachment.kind === "image") {
+      attachHtml = `
+        <div class="user-attach-preview">
+          <img src="data:image/png;base64,${attachment.image_base64}" alt="${escapeHtml(attachment.filename)}" />
+          <span>${escapeHtml(attachment.filename)} (${attachment.width}×${attachment.height})</span>
+        </div>`;
+    } else {
+      attachHtml = `
+        <div class="user-attach-preview">
+          <span>📄 ${escapeHtml(attachment.filename)} (+${attachment.chunks_added} parça)</span>
+        </div>`;
+    }
+  }
+
+  const displayText = text || (attachment?.kind === "image" ? "Bu görseli incele." : "Bu belgeyi özetle.");
+  row.innerHTML = `<div class="msg-bubble">${attachHtml}${escapeHtml(displayText).replace(/\n/g, "<br>")}</div>`;
   el.messagesList.appendChild(row);
   scrollToBottom();
 }
@@ -339,35 +455,45 @@ function renderSourcesBox(sourcesEl, sources, origin) {
 
 async function sendMessage(rawText) {
   const text = rawText.trim();
-  if (!text || state.isStreaming) return;
+  const attachment = state.pendingAttachment;
+  if ((!text && !attachment) || state.isStreaming) return;
 
   state.isStreaming = true;
   state.abortController = new AbortController();
+  state.pendingAttachment = null;
+  renderAttachmentChip();
+
   el.sendBtn.disabled = true;
+  el.attachBtn.disabled = true;
   el.stopBtn.classList.remove("hidden");
   el.messageInput.value = "";
   el.messageInput.style.height = "auto";
 
-  appendUserMessage(text);
+  appendUserMessage(text, attachment);
   const assistant = createAssistantMessageShell();
   setPipelineStage("embedding");
-  el.stageHintText.textContent = "BİLGE Embedding hesaplanıyor...";
+  el.stageHintText.textContent = "BİLGE Akıllı Router analiz yapıyor...";
 
   let fullText = "";
   const startClient = performance.now();
 
   try {
+    const bodyPayload = {
+      message: text,
+      history: state.history.slice(-8),
+      top_k: Number(el.topKSlider.value),
+      min_score: Number(el.minScoreSlider.value),
+      use_web: Boolean(el.useWebToggle.checked),
+      image_base64: attachment?.kind === "image" ? attachment.image_base64 : null,
+      image_name: attachment?.kind === "image" ? attachment.filename : null,
+      attached_doc_source: attachment?.kind === "document" ? attachment.source_name : null,
+    };
+
     const response = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: state.abortController.signal,
-      body: JSON.stringify({
-        message: text,
-        history: state.history.slice(-8),
-        top_k: Number(el.topKSlider.value),
-        min_score: Number(el.minScoreSlider.value),
-        use_web: Boolean(el.useWebToggle.checked),
-      }),
+      body: JSON.stringify(bodyPayload),
     });
 
     if (!response.ok) {
@@ -426,7 +552,7 @@ async function sendMessage(rawText) {
 
     if (fullText) {
       assistant.bodyEl.innerHTML = renderMarkdown(fullText);
-      state.history.push({ role: "user", content: text });
+      state.history.push({ role: "user", content: text || `[Ekli dosya: ${attachment?.filename}]` });
       state.history.push({ role: "assistant", content: fullText });
     }
   } catch (err) {
@@ -442,6 +568,7 @@ async function sendMessage(rawText) {
     state.isStreaming = false;
     state.abortController = null;
     el.sendBtn.disabled = false;
+    el.attachBtn.disabled = false;
     el.stopBtn.classList.add("hidden");
     scrollToBottom();
   }
@@ -449,25 +576,63 @@ async function sendMessage(rawText) {
 
 // =========================== OLAY DİNLEYİCİLERİ ===========================
 
-// Tek tıkla kod bloğu kopyalama (Event delegation)
+// Kod bloğu 'Kopyala' ve 'Önizle' butonları (Event delegation)
 el.messagesList.addEventListener("click", async (ev) => {
-  const btn = ev.target.closest(".copy-code-btn");
-  if (!btn) return;
-  const raw = decodeURIComponent(btn.dataset.code || "");
-  try {
-    await navigator.clipboard.writeText(raw);
-    btn.textContent = "✓ Kopyalandı";
-    btn.classList.add("copied");
-    setTimeout(() => {
-      btn.textContent = "Kopyala";
-      btn.classList.remove("copied");
-    }, 1800);
-  } catch {
-    btn.textContent = "Kopyalanamadı";
+  const copyBtn = ev.target.closest(".copy-code-btn");
+  if (copyBtn) {
+    const raw = decodeURIComponent(copyBtn.dataset.code || "");
+    try {
+      await navigator.clipboard.writeText(raw);
+      copyBtn.textContent = "✓ Kopyalandı";
+      copyBtn.classList.add("copied");
+      setTimeout(() => {
+        copyBtn.textContent = "Kopyala";
+        copyBtn.classList.remove("copied");
+      }, 1800);
+    } catch {
+      copyBtn.textContent = "Kopyalanamadı";
+    }
+    return;
+  }
+
+  const prevBtn = ev.target.closest(".preview-code-btn");
+  if (prevBtn) {
+    const lang = prevBtn.dataset.lang || "html";
+    const raw = decodeURIComponent(prevBtn.dataset.code || "");
+    openCodePreview(lang, raw);
   }
 });
 
-// Form gönderimi & Enter tuşu
+// Önizleme penceresini kapatma
+el.previewCloseBtn.addEventListener("click", closeCodePreview);
+el.previewModal.addEventListener("click", (ev) => {
+  if (ev.target === el.previewModal) closeCodePreview();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !el.previewModal.classList.contains("hidden")) closeCodePreview();
+});
+
+// '+' butonu dosya/görsel seçici ve panodan görsel yapıştırma
+el.attachBtn.addEventListener("click", () => el.chatAttachInput.click());
+el.chatAttachInput.addEventListener("change", () => {
+  const file = el.chatAttachInput.files?.[0];
+  if (file) handleChatAttachmentFile(file);
+  el.chatAttachInput.value = "";
+});
+el.messageInput.addEventListener("paste", (ev) => {
+  const items = ev.clipboardData?.items || [];
+  for (const item of items) {
+    if (item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (file) {
+        ev.preventDefault();
+        handleChatAttachmentFile(file);
+        break;
+      }
+    }
+  }
+});
+
 el.chatForm.addEventListener("submit", (ev) => {
   ev.preventDefault();
   sendMessage(el.messageInput.value);
@@ -480,27 +645,22 @@ el.messageInput.addEventListener("keydown", (ev) => {
   }
 });
 
-// Otomatik textarea yüksekliği
 el.messageInput.addEventListener("input", () => {
   el.messageInput.style.height = "auto";
   el.messageInput.style.height = `${Math.min(el.messageInput.scrollHeight, 150)}px`;
 });
 
-// Akışı durdur
 el.stopBtn.addEventListener("click", () => {
   if (state.abortController) state.abortController.abort();
 });
 
-// Hızlı başlangıç soruları
 document.querySelectorAll(".prompt-chip").forEach((chip) => {
   chip.addEventListener("click", () => sendMessage(chip.dataset.prompt || ""));
 });
 
-// Slider değer güncelleme
 el.topKSlider.addEventListener("input", () => { el.topKVal.textContent = el.topKSlider.value; });
 el.minScoreSlider.addEventListener("input", () => { el.minScoreVal.textContent = Number(el.minScoreSlider.value).toFixed(2); });
 
-// Dosya yükleme (Tıkla & Sürükle-Bırak)
 el.fileInput.addEventListener("change", () => {
   uploadSelectedFiles(el.fileInput.files);
   el.fileInput.value = "";
@@ -520,7 +680,6 @@ el.fileInput.addEventListener("change", () => {
 );
 el.dropzone.addEventListener("drop", (e) => uploadSelectedFiles(e.dataTransfer.files));
 
-// Elle metin ekleme
 el.addTextBtn.addEventListener("click", async () => {
   const text = el.manualText.value.trim();
   const source = el.manualSource.value.trim() || "Kullanıcı Metni";
@@ -545,7 +704,6 @@ el.addTextBtn.addEventListener("click", async () => {
   }
 });
 
-// Havuzu sıfırla & Sohbeti temizle
 el.resetDocsBtn.addEventListener("click", async () => {
   await fetch("/api/documents/reset", { method: "POST" });
   setUploadFeedback("Bilgi havuzu varsayılan belgelere sıfırlandı.", false);
@@ -554,6 +712,8 @@ el.resetDocsBtn.addEventListener("click", async () => {
 
 el.clearChatBtn.addEventListener("click", () => {
   state.history = [];
+  state.pendingAttachment = null;
+  renderAttachmentChip();
   el.messagesList.innerHTML = "";
   el.welcomeCard.classList.remove("hidden");
   setPipelineStage("idle");
@@ -561,10 +721,8 @@ el.clearChatBtn.addEventListener("click", () => {
   el.stageHintText.textContent = "Sohbet temizlendi · Yeni soru sorabilirsiniz";
 });
 
-// Mobil kenar çubuğu
 el.mobileMenuBtn.addEventListener("click", () => el.sidebar.classList.toggle("open"));
 
-// Başlangıç verilerini çek
 refreshHealth();
 refreshDocuments();
 setInterval(refreshHealth, 20000);

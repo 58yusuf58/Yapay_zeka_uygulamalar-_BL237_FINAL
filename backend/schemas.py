@@ -1,4 +1,4 @@
-"""FastAPI istek ve yanıt şemaları (Pydantic v2)."""
+"""FastAPI istek ve yanıt şemaları (Pydantic v2 — v3.1 Multimodal)."""
 
 from __future__ import annotations
 
@@ -15,13 +15,17 @@ class HistoryMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """Sohbet ve akış (streaming) uç noktaları için giriş şeması."""
+    """Sohbet, görsel analiz ve akış (streaming) uç noktaları için giriş şeması."""
 
-    message: str = Field(..., description="Kullanıcının Türkçe veya teknik sorgusu.")
+    message: str = Field(default="", description="Kullanıcının Türkçe veya teknik sorgusu.")
     history: List[HistoryMessage] = Field(default_factory=list)
     top_k: int = Field(default=4, ge=1, le=10)
     min_score: float = Field(default=0.18, ge=0.0, le=0.95)
-    use_web: bool = Field(default=True, description="Havuzda sonuç yoksa web araması yap.")
+    use_web: bool = Field(default=True, description="Güncel bilgi gerektiğinde web araması yap.")
+    # + butonuyla eklenen görsel veya belge bağlamı
+    image_base64: Optional[str] = Field(default=None, description="Base64 kodlu PNG/JPG/WEBP görseli.")
+    image_name: Optional[str] = Field(default=None, max_length=160)
+    attached_doc_source: Optional[str] = Field(default=None, max_length=160)
 
 
 class SourceItem(BaseModel):
@@ -45,6 +49,24 @@ class ChatResponse(BaseModel):
     latency_ms: float
     stage_timings: Dict[str, float] = Field(default_factory=dict)
     engine_mode: str
+
+
+class AttachmentPrepareResponse(BaseModel):
+    """Sohbet içi '+' butonuyla yüklenen görsel veya belgenin ön işleme sonucu."""
+
+    status: str
+    kind: str  # "image" | "document"
+    filename: str
+    # Görsel alanları
+    image_base64: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    image_format: Optional[str] = None
+    # Belge alanları
+    source_name: Optional[str] = None
+    chunks_added: int = 0
+    total_chunks: int = 0
+    preview: Optional[str] = None
 
 
 class AddTextRequest(BaseModel):

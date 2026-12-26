@@ -1,9 +1,9 @@
-# BİLGEM AI v3.0 — Otomatik Test ve Değerlendirme Raporu
+# BİLGEM AI v3.1 — Otomatik Test ve Değerlendirme Raporu
 
-- **Rapor Tarihi:** 26.12.2026 14:30:17 (TR / UTC+3)
+- **Rapor Tarihi:** 26.12.2026 14:45:08 (TR / UTC+3)
 - **Çalışma Ortamı:** Windows-10-10.0.26300-SP0 · Python 3.11.9
 - **Test Modu:** `BILGE_MODE=local_light` (FastAPI `TestClient` üzerinden uçtan uca)
-- **Özet Sonuç:** **12/12 BAŞARILI** (`0` başarısız)
+- **Özet Sonuç:** **16/16 BAŞARILI** (`0` başarısız)
 
 > Bu rapor [`tests/run_and_report.py`](../tests/run_and_report.py) betiği tarafından gerçek API çağrılarıyla otomatik olarak üretilmiştir.
 
@@ -11,26 +11,30 @@
 
 | ID | Senaryo | Süre (ms) | Durum | Not |
 | :--- | :--- | :---: | :---: | :--- |
-| `T01` | Sağlık, Frontend Servisi & Gizlilik Kontrolü | 34.26 | **BAŞARILI** | Sorun yok |
-| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 336.53 | **BAŞARILI** | Sorun yok |
-| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 252.05 | **BAŞARILI** | Sorun yok |
-| `T04` | Uzun Metin Parçalama (4000+ krk) & Derin Arama | 392.51 | **BAŞARILI** | Sorun yok |
-| `T05` | Çoklu Belge Yükleme (TXT, MD, CSV, PDF, DOCX) | 316.98 | **BAŞARILI** | Sorun yok |
-| `T06` | Desteklenmeyen ve Boş Dosya Yükleme Koruması | 2.05 | **BAŞARILI** | Sorun yok |
-| `T07` | Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi | 4.1 | **BAŞARILI** | Sorun yok |
-| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 57.5 | **BAŞARILI** | Sorun yok |
-| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 47.59 | **BAŞARILI** | Sorun yok |
-| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 11.12 | **BAŞARILI** | Sorun yok |
-| `T11` | Canlı Web / Wikipedia Araması Fallback | 1545.56 | **BAŞARILI** | Wikipedia/Web canlı erişimi doğrulandı |
-| `T12` | Performans ve Gecikme (Latency) Benchmark — 10 Ardışık Sorgu | 1977.58 | **BAŞARILI** | Sorun yok |
+| `T01` | Sağlık, Frontend Servisi & Gizlilik Kontrolü | 37.68 | **BAŞARILI** | Sorun yok |
+| `T02` | Normal Türkçe Belge Sorgusu (RAG) | 338.1 | **BAŞARILI** | Sorun yok |
+| `T03` | Karmaşık Türkçe Bağlam & Özel Metin İndeksleme | 248.63 | **BAŞARILI** | Sorun yok |
+| `T04` | Uzun Metin Parçalama (4000+ krk) & Derin Arama | 525.64 | **BAŞARILI** | Sorun yok |
+| `T05` | Çoklu Belge Yükleme (TXT, MD, CSV, PDF, DOCX) | 312.07 | **BAŞARILI** | Sorun yok |
+| `T06` | Desteklenmeyen ve Boş Dosya Yükleme Koruması | 2.49 | **BAŞARILI** | Sorun yok |
+| `T07` | Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi | 3.64 | **BAŞARILI** | Sorun yok |
+| `T08` | Güvenli AST Matematik & Kod Enjeksiyonu Koruması | 55.04 | **BAŞARILI** | Sorun yok |
+| `T09` | Türkiye Yerel Tarih ve Saat (UTC+3) | 46.18 | **BAŞARILI** | Sorun yok |
+| `T10` | SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi | 11.49 | **BAŞARILI** | Sorun yok |
+| `T11` | Canlı Web / Wikipedia Araması Fallback | 1861.46 | **BAŞARILI** | Wikipedia/Web canlı erişimi doğrulandı |
+| `T12` | Performans ve Gecikme (Latency) Benchmark — 10 Ardışık Sorgu | 2125.82 | **BAŞARILI** | Sorun yok |
+| `T13` | Akıllı Router — Gündelik Sohbet (Web/RAG Tetiklenmeme Testi) | 423.84 | **BAŞARILI** | Sorun yok |
+| `T14` | Görsel Yükleme (PNG) & Multimodal Vision Analizi | 313.05 | **BAŞARILI** | Sorun yok |
+| `T15` | Sohbet İçi '+' PDF Eklentisi (Otomatik İndeks + Bağlam) | 516.12 | **BAŞARILI** | Sorun yok |
+| `T16` | Kodlama Niyeti (code) — Python & Önizlenebilir HTML/CSS Çıktısı | 782.62 | **BAŞARILI** | Sorun yok |
 
 ## Detaylı Girdi / Beklenen Çıktı / Gerçek Çıktı Kayıtları
 
 ### T01 — Sağlık, Frontend Servisi & Gizlilik Kontrolü
 - **Girdi (Input):** GET /api/health ve GET /
 - **Beklenen Çıktı:** HTTP 200, status='ok', ham token/anahtar sızıntısı olmaması
-- **Gerçek Çıktı:** HTTP 200/200, mode=local_light, chunks=5, secret_leak=False
-- **Süre:** `34.26 ms`
+- **Gerçek Çıktı:** HTTP 200/200, mode=local_light, chunks=6, secret_leak=False
+- **Süre:** `37.68 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -38,7 +42,7 @@
 - **Girdi (Input):** 1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?
 - **Beklenen Çıktı:** İş Hukuku Özeti kaynağından '14 gün' bilgisini getirme
 - **Gerçek Çıktı:** Kaynak: İş Hukuku Özeti (skor=0.43) | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu: > 4...
-- **Süre:** `336.53 ms`
+- **Süre:** `338.1 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -46,7 +50,7 @@
 - **Girdi (Input):** Özel PQC metni ekleme + çok yan tümceli teknik soru
 - **Beklenen Çıktı:** PQC Güvenlik Notu kaynağından ML-KEM / ML-DSA bilgisini döndürme
 - **Gerçek Çıktı:** Kaynak sayısı: 1 | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu: > P...
-- **Süre:** `252.05 ms`
+- **Süre:** `248.63 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -54,7 +58,7 @@
 - **Girdi (Input):** 4990 karakterlik belge + metin sonundaki kural sorgusu
 - **Beklenen Çıktı:** En az 4 parçaya bölünme ve '.env' bilgisini doğru geri getirme
 - **Gerçek Çıktı:** Oluşan parça: 10 | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu: > r...
-- **Süre:** `392.51 ms`
+- **Süre:** `525.64 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -62,7 +66,7 @@
 - **Girdi (Input):** 5 farklı formatta gerçek belge yükleme + DOCX içeriğinden sorgu
 - **Beklenen Çıktı:** 5/5 dosya indekslenmeli, sorgu 'kloroplast' yanıtını bulmalı
 - **Gerçek Çıktı:** İşlenen: 5 dosya (+5 parça) | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakal...
-- **Süre:** `316.98 ms`
+- **Süre:** `312.07 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -70,7 +74,7 @@
 - **Girdi (Input):** zararli.xyz + 0 baytlık bos.txt yükleme
 - **Beklenen Çıktı:** Sunucu çökmeden HTTP 400 ve anlaşılır Türkçe hata mesajı
 - **Gerçek Çıktı:** HTTP 400: zararli.xyz: Desteklenmeyen dosya türü '.xyz'. İzin verilenler: .csv, .docx, .md, .pdf, .txt \| bos.txt: Yüklenen dos...
-- **Süre:** `2.05 ms`
+- **Süre:** `2.49 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -78,7 +82,7 @@
 - **Girdi (Input):** '' , '   ' ve 4500 karakterlik metin
 - **Beklenen Çıktı:** Tümünde HTTP 422 doğrulama yanıtı
 - **Gerçek Çıktı:** HTTP kodları: boş=422, boşluk=422, 4500krk=422
-- **Süre:** `4.1 ms`
+- **Süre:** `3.64 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -86,23 +90,23 @@
 - **Girdi (Input):** 15 çarpı 24 artı 40 | (3,5+1,5)*2 | __import__('os') | 9**999999
 - **Beklenen Çıktı:** 400.0, 10.0 hesaplanmalı; zararlı/DoS ifadeleri None dönmeli
 - **Gerçek Çıktı:** Sonuçlar: v1=400.0, v2=10.0, injection=None, pow_dos=None
-- **Süre:** `57.5 ms`
+- **Süre:** `55.04 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T09 — Türkiye Yerel Tarih ve Saat (UTC+3)
 - **Girdi (Input):** 'Şu an Türkiye saati kaç?' ve 'Bugünün tarihi nedir?'
 - **Beklenen Çıktı:** Geçerli HH:MM:SS ve DD.MM.YYYY Türkiye zamanı
-- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **14:30:13** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
-- **Süre:** `47.59 ms`
+- **Gerçek Çıktı:** Saat: Güncel Türkiye saati (UTC+3): **14:45:02** | Tarih: Bugünün Türkiye tarihi: **26.12.2026**
+- **Süre:** `46.18 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
 ### T10 — SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi
 - **Girdi (Input):** POST /api/chat/stream -> 'Bilge-embedding-1B modeli nedir?'
 - **Beklenen Çıktı:** Sırasıyla embedding -> retrieval -> generation olayları, token akışı ve latency_ms
-- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Token paketi: 23 | Süreler: {'embedding_ms': 1.8, 'retrieval_ms': 2.0, 'generation_ms': 4.76}
-- **Süre:** `11.12 ms`
+- **Gerçek Çıktı:** Aşamalar: embedding -> retrieval -> generation | Token paketi: 35 | Süreler: {'embedding_ms': 1.09, 'retrieval_ms': 2.08, 'generation_ms': 5.9}
+- **Süre:** `11.49 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -110,15 +114,47 @@
 - **Girdi (Input):** Havuz dışı sorgu: 'Göbeklitepe arkeolojik alanı nerededir?' (use_web=True)
 - **Beklenen Çıktı:** Havuzda eşleşme olmadığında Wikipedia/Web aramasından kaynak getirme
 - **Gerçek Çıktı:** Kaynak: Canlı Web / Wikipedia Araması (3 sonuç: ['Web: Göbeklitepe - ktb.gov.tr', 'Web: GÖBEKLİTEPE - Kültür Portalı']) | Yanıt: **Canlı Web / Wikipedia Araması** üzerinden BİLGE hibrit anlamsal arama ile en ala...
-- **Süre:** `1545.56 ms`
+- **Süre:** `1861.46 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Wikipedia/Web canlı erişimi doğrulandı
 
 ### T12 — Performans ve Gecikme (Latency) Benchmark — 10 Ardışık Sorgu
 - **Girdi (Input):** 10 farklı RAG, kod, tarih/saat ve matematik sorgusu
 - **Beklenen Çıktı:** Ortalama yanıt süresi < 500 ms ve %100 HTTP 200 başarısı
-- **Gerçek Çıktı:** Ortalama: 197.76 ms | Min: 15.43 ms | P95: 330.97 ms | Maks: 344.26 ms
-- **Süre:** `1977.58 ms`
+- **Gerçek Çıktı:** Ortalama: 212.58 ms | Min: 16.15 ms | P95: 332.34 ms | Maks: 505.63 ms
+- **Süre:** `2125.82 ms`
+- **Durum:** `BAŞARILI`
+- **Karşılaşılan Sorun / Not:** Sorun yok
+
+### T13 — Akıllı Router — Gündelik Sohbet (Web/RAG Tetiklenmeme Testi)
+- **Girdi (Input):** 'naber', 'selam', 'günün nasıl geçti', 'nasılsın?' (use_web=True)
+- **Beklenen Çıktı:** Tümünde intent='chat' ve sources=[] (asla web veya alakasız RAG yok)
+- **Gerçek Çıktı:** 'naber'->chat(src=0) | 'selam'->chat(src=0) | 'günün nasıl geçti'->chat(src=0) | 'nasılsın?'->chat(src=0)
+- **Süre:** `423.84 ms`
+- **Durum:** `BAŞARILI`
+- **Karşılaşılan Sorun / Not:** Sorun yok
+
+### T14 — Görsel Yükleme (PNG) & Multimodal Vision Analizi
+- **Girdi (Input):** 320x200 PNG (/api/attachments/prepare) + 'Bu görselde neler var?'
+- **Beklenen Çıktı:** intent='vision', web/RAG kapalı, boyut ve Qwen2.5-VL analiz çıktısı
+- **Gerçek Çıktı:** intent=vision, src=0 | Yanıt: ### Görsel İnceleme Özeti (`ornek_sahne.png`) - **Sorgunuz:** Bu görselde neler var? - **Çözünürlük ve Yönelim:*...
+- **Süre:** `313.05 ms`
+- **Durum:** `BAŞARILI`
+- **Karşılaşılan Sorun / Not:** Sorun yok
+
+### T15 — Sohbet İçi '+' PDF Eklentisi (Otomatik İndeks + Bağlam)
+- **Girdi (Input):** proje_ozeti.pdf -> /api/attachments/prepare + bağlı RAG sorusu
+- **Beklenen Çıktı:** Bilge-1B'ye otomatik indekslenmeli ve '4-bit NF4' bilgisini kaynaklı döndürmeli
+- **Gerçek Çıktı:** chunks_added=1 | intent=rag | Yanıt: **Bilgi Havuzu (BİLGE Hibrit RAG)** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bu...
+- **Süre:** `516.12 ms`
+- **Durum:** `BAŞARILI`
+- **Karşılaşılan Sorun / Not:** Sorun yok
+
+### T16 — Kodlama Niyeti (code) — Python & Önizlenebilir HTML/CSS Çıktısı
+- **Girdi (Input):** Python Bilge-1B kodu + Cam efektli HTML/CSS kart kodu (use_web=True)
+- **Beklenen Çıktı:** Her ikisinde intent='code', sources=[], dil etiketli kod blokları
+- **Gerçek Çıktı:** Python: intent=code (```python=True) | HTML: intent=code (```html=True)
+- **Süre:** `782.62 ms`
 - **Durum:** `BAŞARILI`
 - **Karşılaşılan Sorun / Not:** Sorun yok
 
@@ -126,4 +162,4 @@
 
 1. **Windows `tzdata` bağımlılığı:** `ZoneInfo('Europe/Istanbul')` çağrısının `tzdata` bulunmayan Windows kurulumlarında hata vermemesi için `timezone(timedelta(hours=3))` yedeği eklendi.
 2. **AST Matematik Güvenliği:** Kullanıcı girdisinde `__import__`, `eval` veya `9 ** 999999` gibi zararlı/DoS ifadeleri test edilerek AST beyaz listesiyle kesin olarak engellendi.
-3. **Düşük VRAM & Colab Esnekliği:** 4 GB VRAM'li dizüstü GPU'larda OOM yaşanmaması için `BILGE_MODE=auto` otomatik olarak yerel hibrit motoru seçerken, Colab T4 (15 GB VRAM) ortamında `BILGEM-AI/Bilge-embedding-1B` + 4-bit NF4 `Turkish-Llama-8b-DPO-v0.1` otomatik devreye girer.
+3. **Düşük VRAM & Colab Esnekliği:** 4 GB VRAM'li dizüstü GPU'larda OOM yaşanmaması için `BILGE_MODE=auto` otomatik olarak yerel hibrit motoru seçerken, Colab T4 (15 GB VRAM) ortamında `BILGEM-AI/Bilge-embedding-1B` (FP16) + 4-bit NF4 `Qwen/Qwen2.5-VL-7B-Instruct` (`max_pixels=512*28*28`) toplam ~8.5–9 GB VRAM ile otomatik devreye girer.
