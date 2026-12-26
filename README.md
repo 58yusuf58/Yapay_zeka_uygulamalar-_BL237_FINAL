@@ -107,6 +107,29 @@ flowchart LR
 </details>
 
 <details>
+<summary><strong>⚡ Çok Modlu Gradio Defteri: BİLGEM AI v3.0 (A100 Ultra Boost + Otomatik T4 Uyumlu · <code>bilgem_v1.ipynb</code>)</strong></summary>
+
+<br />
+
+Görsel inceleme (VLM) ve görsel üretme (SDXL) özelliklerini tek defterde isteyen kullanıcılar için kök dizindeki [`bilgem_v1.ipynb`](bilgem_v1.ipynb) defteri **A100 Ultra Boost + Otomatik T4 Uyumlu** Auto-Tiering mimarisiyle çalışır:
+
+<p>
+  <a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1.ipynb">
+    <img src="https://img.shields.io/badge/Google%20Colab-bilgem__v1.ipynb%20(A100%20%2F%20T4)-D98245?style=flat-square&labelColor=17181C&logo=googlecolab&logoColor=D98245" alt="Open bilgem_v1.ipynb In Colab" />
+  </a>
+</p>
+
+| Özellik | ⚡ A100 Ultra Boost (`VRAM ≥ 35 GB`) | 🟢 Otomatik T4 Uyumlu (`VRAM < 35 GB`) |
+| :--- | :--- | :--- |
+| **Donanım & Hassasiyet** | `TF32` + `BF16`, 4 model eşzamanlı VRAM'de (~25 GB, 0 sn geçiş) | `FP16`, Tek Aktif Eklenti (`clear_vram` ile OOM korumalı) |
+| **Merkez Router & RAG** | `BILGEM-AI/Bilge-embedding-1B` (`top_k=6`) | `BILGEM-AI/Bilge-embedding-1B` (`top_k=3`) |
+| **Türkçe LLM (Streaming)** | `Qwen/Qwen2.5-14B-Instruct` (4-bit NF4, `sdpa`, `768` token, `TextIteratorStreamer`) | `ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1` (4-bit NF4, `250` token, `TextIteratorStreamer`) |
+| **Görsel İnceleme (VLM)** | `Qwen/Qwen2-VL-7B-Instruct` (4-bit NF4, `1024×1024`, `384` token) | `Qwen/Qwen2-VL-7B-Instruct` (4-bit NF4, `512×512`, `256` token) |
+| **Görsel Üretme** | `stabilityai/stable-diffusion-xl-base-1.0` (`1024×1024`, 25 adım, CFG `7.5`) | `stabilityai/sdxl-turbo` (`512×512`, 2 adım, CFG `0.0`) |
+
+</details>
+
+<details>
 <summary><strong>Kullanılan Modeller &amp; Teknoloji Tablosu</strong></summary>
 
 <br />
@@ -193,6 +216,7 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 ├── CHANGELOG.md
 ├── LICENSE
 ├── README.md
+├── bilgem_v1.ipynb                      # v3.0 Çok Modlu Gradio (A100 Ultra Boost + Otomatik T4 Uyumlu)
 └── requirements.txt
 ```
 
