@@ -1,5 +1,5 @@
 """
-Uygulama yapılandırma modülü (v3.1).
+Uygulama yapılandırma modülü (v3.2 — %100 BİLGE).
 
 Tüm gizli anahtarlar (HF_TOKEN, COLAB_API_KEY vb.) yalnızca `.env` dosyası veya
 işletim sistemi ortam değişkenlerinden okunur; kaynak kod içine kesinlikle yazılmaz.
@@ -36,23 +36,21 @@ def _get_env_int(key: str, default: int) -> int:
 class Settings:
     """Merkezi uygulama ayarları (salt okunur)."""
 
-    app_name: str = "BİLGEM AI v3.1 — Multimodal BİLGE Asistan"
-    app_version: str = "3.1.0"
+    app_name: str = "BİLGEM AI v3.2 (%100 BİLGE)"
+    app_version: str = "3.2.0"
 
     # Çalışma modu: auto | gpu_full | local_light | colab_bridge
     bilge_mode: str = os.getenv("BILGE_MODE", "auto").strip().lower()
 
-    # Çekirdek modeller: Bilge-embedding-1B (FP16) + Qwen2.5-VL-7B-Instruct (4-bit NF4)
+    # %100 BİLGE modelleri: Bilge-embedding-1B (FP16) + Tigin-9B-Instruct (4-bit NF4)
     bilge_embedding_model: str = os.getenv(
         "BILGE_EMBEDDING_MODEL", "BILGEM-AI/Bilge-embedding-1B"
     ).strip()
-    bilge_vlm_model: str = os.getenv(
-        "BILGE_VLM_MODEL", "Qwen/Qwen2.5-VL-7B-Instruct"
+    bilge_llm_model: str = os.getenv(
+        "BILGE_LLM_MODEL", "OrkhonAI/Tigin-9B-Instruct"
     ).strip()
-    enable_vlm_generation: str = os.getenv("ENABLE_VLM_GENERATION", "auto").strip().lower()
-
-    # Hız ve VRAM optimizasyonu: Qwen2.5-VL görsel üst piksel sınırı (512 * 28 * 28)
-    vlm_max_pixels: int = _get_env_int("VLM_MAX_PIXELS", 512 * 28 * 28)
+    enable_llm_generation: str = os.getenv("ENABLE_LLM_GENERATION", "auto").strip().lower()
+    embed_batch_size: int = _get_env_int("EMBED_BATCH_SIZE", 64)
 
     # Gizli erişim anahtarları — yalnızca ortam değişkeninden okunur
     hf_token: str = os.getenv("HF_TOKEN", "").strip()
@@ -65,7 +63,7 @@ class Settings:
     cors_origins: str = os.getenv("CORS_ORIGINS", "*").strip()
     default_top_k: int = _get_env_int("DEFAULT_TOP_K", 4)
     default_min_score: float = _get_env_float("DEFAULT_MIN_SCORE", 0.18)
-    max_upload_mb: int = _get_env_int("MAX_UPLOAD_MB", 10)
+    max_upload_mb: int = _get_env_int("MAX_UPLOAD_MB", 20)
     max_message_chars: int = _get_env_int("MAX_MESSAGE_CHARS", 4000)
 
     def safe_public_dict(self) -> dict:
@@ -75,9 +73,8 @@ class Settings:
             "app_version": self.app_version,
             "configured_mode": self.bilge_mode,
             "embedding_model": self.bilge_embedding_model,
-            "multimodal_model": self.bilge_vlm_model,
-            "vlm_max_pixels": self.vlm_max_pixels,
-            "image_generation_enabled": False,
+            "llm_model": self.bilge_llm_model,
+            "embed_batch_size": self.embed_batch_size,
             "huggingface_auth_ready": bool(self.hf_token),
             "colab_bridge_configured": bool(self.colab_api_url),
             "default_top_k": self.default_top_k,

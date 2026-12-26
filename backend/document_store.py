@@ -1,28 +1,35 @@
 """
-Belge okuma, Türkçe cümle duyarlı parçalama (chunking), görsel doğrulama
-ve bilgi havuzu yönetimi (v3.1).
+Ultra hızlı belge okuma (PyMuPDF / fitz öncelikli), Türkçe cümle duyarlı
+parçalama (chunking) ve bilgi havuzu yönetimi (v3.2 — %100 BİLGE).
 
-Desteklenen belgeler : TXT, MD, CSV, PDF (metin katmanı), DOCX
-Desteklenen görseller: PNG, JPG, JPEG, WEBP
+Desteklenen formatlar (yalnızca metin & belge): PDF, DOCX, TXT, MD, CSV.
 """
 
 from __future__ import annotations
 
-import base64
 import io
 import re
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 from docx import Document as DocxDocument
-from PIL import Image
+
+# En hızlı C++ PDF motoru: PyMuPDF (fitz), kurulu değilse pypdf yedeği
+try:
+    import fitz  # type: ignore
+
+    PDF_ENGINE = "pymupdf"
+except Exception:
+    fitz = None
+    PDF_ENGINE = "pypdf"
+
 from pypdf import PdfReader
 
 SUPPORTED_EXTENSIONS = {".txt", ".md", ".csv", ".pdf", ".docx"}
-SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
-# Başlangıç örnek bilgi havuzu — sistem açılır açılmaz anlamsal arama test edilebilir
+# Başlangıç örnek bilgi havuzu — sistem açılır açılmaz BİLGE RAG test edilebilir
 DEFAULT_KNOWLEDGE_CHUNKS: List[Dict[str, str]] = [
     {
         "text": (
@@ -35,10 +42,11 @@ DEFAULT_KNOWLEDGE_CHUNKS: List[Dict[str, str]] = [
     },
     {
         "text": (
-            "BİLGEM AI v3.1 mimarisinde merkez RAG motoru olarak Bilge-embedding-1B (FP16), "
-            "çok modlu yanıt üretici olarak ise 4-bit NF4 nicemlenmiş Qwen2.5-VL-7B-Instruct "
-            "modeli birlikte çalışır; böylece T4 15 GB GPU üzerinde yaklaşık 8.5-9 GB VRAM ile "
-            "görsel inceleme, gündelik Türkçe sohbet ve kodlama akıcı biçimde sunulur."
+            "BİLGEM AI v3.2 (%100 BİLGE) mimarisinde merkez anlamsal arama motoru olarak "
+            "BILGEM-AI/Bilge-embedding-1B (FP16), sohbet ve yanıt üretimi için ise BİLGE-9B "
+            "tabanlı OrkhonAI/Tigin-9B-Instruct (4-bit NF4) modeli sunucu açılışında belleğe "
+            "ön yüklemeli (pre-load) olarak alınır. PDF dosyaları PyMuPDF (fitz) ile milisaniyeler "
+            "içinde okunup toplu (batch) olarak vektörleştirilir."
         ),
         "source": "BİLGEM Teknik Özeti",
     },
@@ -108,8 +116,20 @@ def split_into_chunks(text: str, max_chars: int = 800, overlap: int = 120) -> Li
     return chunks
 
 
+def _extract_pdf_fast(raw_bytes: bytes) -> str:
+    """Önce PyMuPDF (fitz), erişilemezse pypdf ile hızlı PDF metin çıkarımı yapar."""
+    if fitz is not None:
+        with fitz.open(stream=raw_bytes, filetype="pdf") as pdf_doc:
+            pages = [page.get_text("text") or "" for page in pdf_doc]
+        return "\n".join(pages).strip()
+
+    reader = PdfReader(io.BytesIO(raw_bytes))
+    pages = [page.extract_text() or "" for page in reader.pages]
+    return "\n".join(pages).strip()
+
+
 def extract_text_from_bytes(filename: str, raw_bytes: bytes) -> str:
-    """Yüklenen belge baytlarından uzantıya göre metin çıkarır."""
+    """Yüklenen belge baytlarından uzantıya göre metin çıkarır (yalnızca PDF/DOCX/TXT/MD/CSV)."""
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED_EXTENSIONS:
         allowed = ", ".join(sorted(SUPPORTED_EXTENSIONS))
@@ -122,9 +142,7 @@ def extract_text_from_bytes(filename: str, raw_bytes: bytes) -> str:
         return raw_bytes.decode("utf-8", errors="ignore")
 
     if suffix == ".pdf":
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        pages = [page.extract_text() or "" for page in reader.pages]
-        return "\n".join(pages).strip()
+        return _extract_pdf_fast(raw_bytes)
 
     if suffix == ".docx":
         doc = DocxDocument(io.BytesIO(raw_bytes))
@@ -134,44 +152,8 @@ def extract_text_from_bytes(filename: str, raw_bytes: bytes) -> str:
     raise ValueError(f"İşlenemeyen dosya türü: {suffix}")
 
 
-def decode_and_prepare_image(raw_bytes: bytes, max_side: int = 1024) -> Tuple[Image.Image, str, str]:
-    """
-    Görsel baytlarını PIL ile doğrular, hız/VRAM için güvenli boyuta ölçekler
-    ve RGB PIL Image + format + base64 PNG önizlemesi döndürür.
-    """
-    if not raw_bytes:
-        raise ValueError("Yüklenen görsel dosyası boş.")
-    try:
-        img = Image.open(io.BytesIO(raw_bytes))
-        img_format = (img.format or "PNG").upper()
-        rgb = img.convert("RGB")
-    except Exception as exc:
-        raise ValueError(f"Geçersiz veya bozuk görsel dosyası: {exc}")
-
-    # Hız ve VRAM koruması için aşırı yüksek çözünürlüklü görselleri orantılı küçült
-    if max(rgb.size) > max_side:
-        rgb.thumbnail((max_side, max_side))
-
-    buf = io.BytesIO()
-    rgb.save(buf, format="PNG", optimize=True)
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return rgb, img_format, b64
-
-
-def decode_base64_image(image_base64: str) -> Image.Image:
-    """İstemciden gelen base64 (veya data URL) görseli PIL RGB Image nesnesine çevirir."""
-    raw_str = (image_base64 or "").strip()
-    if "," in raw_str and raw_str.lower().startswith("data:"):
-        raw_str = raw_str.split(",", 1)[1]
-    try:
-        raw_bytes = base64.b64decode(raw_str, validate=True)
-        return Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-    except Exception as exc:
-        raise ValueError(f"Base64 görsel çözümlenemedi: {exc}")
-
-
 class DocumentStore:
-    """Bellek içi belge deposu; yeni belge eklendiğinde embedding indeksini günceller."""
+    """Bellek içi belge deposu; yeni belge eklendiğinde toplu embedding indeksini işaretler."""
 
     def __init__(self) -> None:
         self._chunks: List[Dict[str, str]] = [dict(c) for c in DEFAULT_KNOWLEDGE_CHUNKS]
@@ -191,15 +173,20 @@ class DocumentStore:
         self.is_dirty = True
         return len(parts)
 
-    def add_file_bytes(self, filename: str, raw_bytes: bytes) -> Tuple[str, int, str]:
-        """Dosya içeriğini okur, parçalar, havuza ekler ve kısa önizleme döndürür."""
+    def add_file_bytes(self, filename: str, raw_bytes: bytes) -> Tuple[str, int, str, float]:
+        """
+        Dosya içeriğini okur, parçalar, havuza ekler ve
+        (dosya_adı, parça_sayısı, önizleme, okuma_süresi_ms) döndürür.
+        """
+        t0 = time.perf_counter()
         text = extract_text_from_bytes(filename, raw_bytes)
         if not text.strip():
             raise ValueError(f"'{filename}' dosyasından okunabilir metin çıkarılamadı.")
         clean_name = Path(filename).name
         count = self.add_text(text, source_name=clean_name)
+        read_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         preview = re.sub(r"\s+", " ", text).strip()[:220]
-        return clean_name, count, preview
+        return clean_name, count, preview, read_ms
 
     def get_chunks_for_source(self, source_name: str, limit: int = 3) -> List[Dict[str, str]]:
         """Belirli bir kaynak adına ait ilk N parçayı döndürür."""

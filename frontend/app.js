@@ -1,10 +1,10 @@
 /**
- * BİLGEM AI v3.1 — Multimodal İstemci Mantığı
+ * BİLGEM AI v3.2 (%100 BİLGE) — Hızlı Belge Tarama & Streaming İstemcisi
  *
  * Özellikler:
- * - Yuvarlak '+' butonu ile tek seferde Görsel (PNG/JPG/WEBP) veya Belge (PDF/DOCX/TXT/CSV) ekleme
- * - Yazma kutusunun hemen üstünde thumbnail veya dosya adı gösteren kapatılabilir (x) çip
- * - Highlight.js sözdizimi renklendirme, dil etiketi, 'Kopyala' ve HTML/CSS/JS için 'Önizle' penceresi
+ * - Yuvarlak '+' butonu ile yalnızca belge (PDF, DOCX, TXT, MD, CSV) ekleme
+ * - Yüklenen belgenin okuma & indeksleme süresini (ms) kapatılabilir (x) çipte gösterme
+ * - Highlight.js sözdizimi renklendirme, dil etiketi, 'Kopyala' ve HTML/CSS/JS için 'Önizle'
  * - FastAPI /api/chat/stream üzerinden gerçek zamanlı SSE streaming ve 3 aşamalı BİLGE durum çubuğu
  */
 
@@ -12,7 +12,7 @@ const state = {
   history: [],
   isStreaming: false,
   abortController: null,
-  pendingAttachment: null, // { kind: 'image'|'document', filename, image_base64?, width?, height?, source_name?, chunks_added? }
+  pendingDoc: null, // { filename, source_name, chunks_added, read_ms, index_ms, total_ms, pdf_engine }
 };
 
 const el = {
@@ -66,9 +66,6 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-/**
- * Highlight.js varsa onu kullanır, çevrimdışı ortamda dahili sözdizimi renklendiriciye düşer.
- */
 function highlightCode(rawCode, lang) {
   if (window.hljs) {
     try {
@@ -100,10 +97,6 @@ function highlightCode(rawCode, lang) {
 
 const PREVIEWABLE_LANGS = new Set(["html", "htm", "css", "js", "javascript"]);
 
-/**
- * Markdown metnini güvenli HTML'e çevirir; kod bloklarına dil etiketi,
- * 'Kopyala' ve HTML/CSS/JS için 'Önizle' butonu ekler.
- */
 function renderMarkdown(markdownText) {
   const codeBlocks = [];
   const text = String(markdownText || "").replace(
@@ -180,9 +173,6 @@ function renderMarkdown(markdownText) {
   return rendered;
 }
 
-/**
- * HTML, CSS veya JS kod bloğunu sandboxed iframe içinde canlı önizler.
- */
 function openCodePreview(lang, rawCode) {
   let srcdoc = rawCode;
   if (lang === "css") {
@@ -222,75 +212,59 @@ function scrollToBottom() {
   el.chatScroll.scrollTo({ top: el.chatScroll.scrollHeight, behavior: "smooth" });
 }
 
-// =========================== '+' EKLENTİ YÖNETİMİ ===========================
+// =========================== '+' BELGE EKLENTİ YÖNETİMİ ===========================
 
 function renderAttachmentChip() {
-  const att = state.pendingAttachment;
-  if (!att) {
+  const doc = state.pendingDoc;
+  if (!doc) {
     el.attachmentStrip.innerHTML = "";
     el.attachmentStrip.classList.add("hidden");
     return;
   }
 
   el.attachmentStrip.classList.remove("hidden");
-  if (att.kind === "image") {
-    el.attachmentStrip.innerHTML = `
-      <div class="attach-chip">
-        <img class="attach-chip-thumb" src="data:image/png;base64,${att.image_base64}" alt="${escapeHtml(att.filename)}" />
-        <div class="attach-chip-info">
-          <span class="attach-chip-name" title="${escapeHtml(att.filename)}">${escapeHtml(att.filename)}</span>
-          <span class="attach-chip-sub">Görsel · ${att.width}×${att.height} · Qwen2.5-VL</span>
-        </div>
-        <button type="button" class="attach-chip-remove" id="removeAttachBtn" title="Kaldır">✕</button>
-      </div>`;
-  } else {
-    const ext = (att.filename.split(".").pop() || "DOC").toUpperCase();
-    el.attachmentStrip.innerHTML = `
-      <div class="attach-chip">
-        <div class="attach-chip-icon">${escapeHtml(ext)}</div>
-        <div class="attach-chip-info">
-          <span class="attach-chip-name" title="${escapeHtml(att.filename)}">${escapeHtml(att.filename)}</span>
-          <span class="attach-chip-sub">Bilge-1B'ye eklendi (+${att.chunks_added} parça)</span>
-        </div>
-        <button type="button" class="attach-chip-remove" id="removeAttachBtn" title="Kaldır">✕</button>
-      </div>`;
-  }
+  const ext = (doc.filename.split(".").pop() || "DOC").toUpperCase();
+  el.attachmentStrip.innerHTML = `
+    <div class="attach-chip">
+      <div class="attach-chip-icon">${escapeHtml(ext)}</div>
+      <div class="attach-chip-info">
+        <span class="attach-chip-name" title="${escapeHtml(doc.filename)}">${escapeHtml(doc.filename)}</span>
+        <span class="attach-chip-sub">+${doc.chunks_added} parça · Okuma ${doc.read_ms}ms · İndeks ${doc.index_ms}ms (⚡ ${doc.total_ms}ms)</span>
+      </div>
+      <button type="button" class="attach-chip-remove" id="removeAttachBtn" title="Kaldır">✕</button>
+    </div>`;
 
   const rmBtn = document.getElementById("removeAttachBtn");
   if (rmBtn) {
     rmBtn.addEventListener("click", () => {
-      state.pendingAttachment = null;
+      state.pendingDoc = null;
       renderAttachmentChip();
     });
   }
 }
 
-async function handleChatAttachmentFile(file) {
+async function handleChatDocumentFile(file) {
   if (!file) return;
   const form = new FormData();
   form.append("file", file);
 
   el.attachBtn.disabled = true;
-  el.stageHintText.textContent = `"${file.name}" hazırlanıyor...`;
+  el.stageHintText.textContent = `"${file.name}" okunuyor ve Bilge-1B ile vektörleştiriliyor...`;
   try {
     const res = await fetch("/api/attachments/prepare", { method: "POST", body: form });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Dosya işlenemedi.");
+    if (!res.ok) throw new Error(data.detail || "Belge işlenemedi.");
 
-    state.pendingAttachment = data;
+    state.pendingDoc = data;
     renderAttachmentChip();
-    el.stageHintText.textContent =
-      data.kind === "image"
-        ? `Görsel hazır (${data.width}×${data.height}) — sorunuzu yazıp gönderin.`
-        : `"${data.filename}" indekslendi (+${data.chunks_added} parça) — belgeniz hakkında soru sorabilirsiniz.`;
-
-    if (data.kind === "document") {
-      await refreshDocuments();
-    }
+    const timingMsg = `"${data.filename}" (+${data.chunks_added} parça) · Okuma: ${data.read_ms} ms · İndeks: ${data.index_ms} ms (Toplam: ${data.total_ms} ms)`;
+    setUploadFeedback(timingMsg, false);
+    el.stageHintText.textContent = `Belge hazır · ${timingMsg}`;
+    await refreshDocuments();
     el.messageInput.focus();
   } catch (err) {
     setUploadFeedback(err.message, true);
-    el.stageHintText.textContent = `Eklenti hatası: ${err.message}`;
+    el.stageHintText.textContent = `Belge hatası: ${err.message}`;
   } finally {
     el.attachBtn.disabled = false;
   }
@@ -304,10 +278,10 @@ async function refreshHealth() {
     if (!res.ok) throw new Error("API yanıt vermedi");
     const data = await res.json();
     el.healthDot.className = "pulse-dot online";
-    el.healthText.textContent = "Çevrimiçi";
+    el.healthText.textContent = data.models_ready ? "Çevrimiçi" : "Yükleniyor...";
     el.engineChip.textContent = data.engine_label || data.engine_mode;
     el.chunkBadge.textContent = `${data.total_chunks} parça`;
-    el.vramHintText.textContent = data.vram_status || "";
+    el.vramHintText.textContent = `${data.vram_status || ""} · PDF: ${data.pdf_engine || "pymupdf"}`;
   } catch {
     el.healthDot.className = "pulse-dot offline";
     el.healthText.textContent = "Bağlantı Yok";
@@ -362,7 +336,7 @@ async function uploadSelectedFiles(fileList) {
   const form = new FormData();
   for (const file of fileList) form.append("files", file);
 
-  setUploadFeedback("Belgeler okunuyor ve indeksleniyor...", false);
+  setUploadFeedback("Belgeler PyMuPDF + Bilge-1B ile taranıyor...", false);
   try {
     const res = await fetch("/api/documents/upload", { method: "POST", body: form });
     const data = await res.json();
@@ -370,39 +344,27 @@ async function uploadSelectedFiles(fileList) {
       setUploadFeedback(data.detail || "Yükleme başarısız.", true);
       return;
     }
-    let msg = `${data.processed.length} dosya indekslendi (+${data.total_added_chunks} parça).`;
+    let msg = `${data.processed.length} belge indekslendi (+${data.total_added_chunks} parça) · Okuma: ${data.read_ms} ms · İndeks: ${data.index_ms} ms (Toplam: ${data.total_ms} ms).`;
     if (data.errors && data.errors.length) msg += ` Uyarı: ${data.errors.join("; ")}`;
     setUploadFeedback(msg, false);
     await refreshDocuments();
   } catch {
-    setUploadFeedback("Sunucuya dosya yüklenemedi.", true);
+    setUploadFeedback("Sunucuya belge yüklenemedi.", true);
   }
 }
 
 // =========================== SOHBET & SSE STREAMING ===========================
 
-function appendUserMessage(text, attachment) {
+function appendUserMessage(text, doc) {
   el.welcomeCard.classList.add("hidden");
   const row = document.createElement("div");
   row.className = "msg-row user";
 
-  let attachHtml = "";
-  if (attachment) {
-    if (attachment.kind === "image") {
-      attachHtml = `
-        <div class="user-attach-preview">
-          <img src="data:image/png;base64,${attachment.image_base64}" alt="${escapeHtml(attachment.filename)}" />
-          <span>${escapeHtml(attachment.filename)} (${attachment.width}×${attachment.height})</span>
-        </div>`;
-    } else {
-      attachHtml = `
-        <div class="user-attach-preview">
-          <span>📄 ${escapeHtml(attachment.filename)} (+${attachment.chunks_added} parça)</span>
-        </div>`;
-    }
-  }
+  const attachHtml = doc
+    ? `<div class="user-attach-preview"><span>📄 ${escapeHtml(doc.filename)} (+${doc.chunks_added} parça · ${doc.total_ms} ms)</span></div>`
+    : "";
 
-  const displayText = text || (attachment?.kind === "image" ? "Bu görseli incele." : "Bu belgeyi özetle.");
+  const displayText = text || "Bu belgeyi özetle.";
   row.innerHTML = `<div class="msg-bubble">${attachHtml}${escapeHtml(displayText).replace(/\n/g, "<br>")}</div>`;
   el.messagesList.appendChild(row);
   scrollToBottom();
@@ -455,12 +417,12 @@ function renderSourcesBox(sourcesEl, sources, origin) {
 
 async function sendMessage(rawText) {
   const text = rawText.trim();
-  const attachment = state.pendingAttachment;
-  if ((!text && !attachment) || state.isStreaming) return;
+  const doc = state.pendingDoc;
+  if ((!text && !doc) || state.isStreaming) return;
 
   state.isStreaming = true;
   state.abortController = new AbortController();
-  state.pendingAttachment = null;
+  state.pendingDoc = null;
   renderAttachmentChip();
 
   el.sendBtn.disabled = true;
@@ -469,7 +431,7 @@ async function sendMessage(rawText) {
   el.messageInput.value = "";
   el.messageInput.style.height = "auto";
 
-  appendUserMessage(text, attachment);
+  appendUserMessage(text, doc);
   const assistant = createAssistantMessageShell();
   setPipelineStage("embedding");
   el.stageHintText.textContent = "BİLGE Akıllı Router analiz yapıyor...";
@@ -484,9 +446,7 @@ async function sendMessage(rawText) {
       top_k: Number(el.topKSlider.value),
       min_score: Number(el.minScoreSlider.value),
       use_web: Boolean(el.useWebToggle.checked),
-      image_base64: attachment?.kind === "image" ? attachment.image_base64 : null,
-      image_name: attachment?.kind === "image" ? attachment.filename : null,
-      attached_doc_source: attachment?.kind === "document" ? attachment.source_name : null,
+      attached_doc_source: doc ? doc.source_name : null,
     };
 
     const response = await fetch("/api/chat/stream", {
@@ -552,7 +512,7 @@ async function sendMessage(rawText) {
 
     if (fullText) {
       assistant.bodyEl.innerHTML = renderMarkdown(fullText);
-      state.history.push({ role: "user", content: text || `[Ekli dosya: ${attachment?.filename}]` });
+      state.history.push({ role: "user", content: text || `[Ekli belge: ${doc?.filename}]` });
       state.history.push({ role: "assistant", content: fullText });
     }
   } catch (err) {
@@ -576,7 +536,6 @@ async function sendMessage(rawText) {
 
 // =========================== OLAY DİNLEYİCİLERİ ===========================
 
-// Kod bloğu 'Kopyala' ve 'Önizle' butonları (Event delegation)
 el.messagesList.addEventListener("click", async (ev) => {
   const copyBtn = ev.target.closest(".copy-code-btn");
   if (copyBtn) {
@@ -603,7 +562,6 @@ el.messagesList.addEventListener("click", async (ev) => {
   }
 });
 
-// Önizleme penceresini kapatma
 el.previewCloseBtn.addEventListener("click", closeCodePreview);
 el.previewModal.addEventListener("click", (ev) => {
   if (ev.target === el.previewModal) closeCodePreview();
@@ -612,25 +570,12 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && !el.previewModal.classList.contains("hidden")) closeCodePreview();
 });
 
-// '+' butonu dosya/görsel seçici ve panodan görsel yapıştırma
+// '+' butonu belge seçici (yalnızca PDF/DOCX/TXT/MD/CSV)
 el.attachBtn.addEventListener("click", () => el.chatAttachInput.click());
 el.chatAttachInput.addEventListener("change", () => {
   const file = el.chatAttachInput.files?.[0];
-  if (file) handleChatAttachmentFile(file);
+  if (file) handleChatDocumentFile(file);
   el.chatAttachInput.value = "";
-});
-el.messageInput.addEventListener("paste", (ev) => {
-  const items = ev.clipboardData?.items || [];
-  for (const item of items) {
-    if (item.type.startsWith("image/")) {
-      const file = item.getAsFile();
-      if (file) {
-        ev.preventDefault();
-        handleChatAttachmentFile(file);
-        break;
-      }
-    }
-  }
 });
 
 el.chatForm.addEventListener("submit", (ev) => {
@@ -697,7 +642,7 @@ el.addTextBtn.addEventListener("click", async () => {
     if (!res.ok) throw new Error(data.detail || "Ekleme başarısız.");
     el.manualText.value = "";
     el.manualSource.value = "";
-    setUploadFeedback(`"${data.source}" eklendi (+${data.added_chunks} parça).`, false);
+    setUploadFeedback(`"${data.source}" eklendi (+${data.added_chunks} parça · ${data.total_ms} ms).`, false);
     await refreshDocuments();
   } catch (err) {
     setUploadFeedback(err.message, true);
@@ -712,7 +657,7 @@ el.resetDocsBtn.addEventListener("click", async () => {
 
 el.clearChatBtn.addEventListener("click", () => {
   state.history = [];
-  state.pendingAttachment = null;
+  state.pendingDoc = null;
   renderAttachmentChip();
   el.messagesList.innerHTML = "";
   el.welcomeCard.classList.remove("hidden");

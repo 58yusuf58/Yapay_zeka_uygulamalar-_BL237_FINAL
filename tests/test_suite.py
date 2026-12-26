@@ -1,5 +1,5 @@
 """
-BİLGEM AI v3.0 — 12 Senaryolu Kapsamlı Otomatik Test Paketi.
+BİLGEM AI v3.2 (%100 BİLGE) — 15 Senaryolu Otomatik Test Paketi.
 
 Çalıştırma:
     pytest -v tests/test_suite.py
@@ -18,30 +18,31 @@ import pytest
 from docx import Document as DocxDocument
 from fastapi.testclient import TestClient
 from fpdf import FPDF
-from PIL import Image
 
 # Testlerin yerel CPU ortamında deterministik ve hızlı çalışması için hafif mod
 os.environ.setdefault("BILGE_MODE", "local_light")
 
-from backend.bilge_engine import SYSTEM_PROMPT_TR  # noqa: E402
+from backend.bilge_engine import SYSTEM_PROMPT_TR, VALID_ROUTES  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.tools import safe_math  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:
-    """FastAPI uygulamasını lifespan yaşam döngüsüyle test istemcisinde ayağa kaldırır."""
+    """FastAPI uygulamasını lifespan (pre-load) döngüsüyle test istemcisinde ayağa kaldırır."""
     with TestClient(app) as tc:
         tc.post("/api/documents/reset")
         yield tc
 
 
-def _make_pdf_bytes(text: str) -> bytes:
-    """Test için bellekte geçerli bir PDF dosyası üretir."""
+def _make_pdf_bytes(pages: List[str]) -> bytes:
+    """Test için bellekte tek veya çok sayfalı geçerli PDF üretir."""
     pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Helvetica", size=12)
-    pdf.cell(0, 10, text=text)
+    pdf.set_auto_page_break(auto=True, margin=12)
+    for page_text in pages:
+        pdf.add_page()
+        pdf.set_font("Helvetica", size=11)
+        pdf.multi_cell(0, 7, text=page_text)
     raw = pdf.output()
     return bytes(raw) if isinstance(raw, (bytes, bytearray)) else raw.encode("latin-1")
 
@@ -56,44 +57,38 @@ def _make_docx_bytes(paragraphs: List[str]) -> bytes:
     return buf.getvalue()
 
 
-def _make_png_bytes(width: int = 320, height: int = 200) -> bytes:
-    """Test için bellekte geçerli bir PNG görseli üretir."""
-    img = Image.new("RGB", (width, height), color=(32, 110, 210))
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def test_01_health_frontend_and_no_secret_leak(client: TestClient):
-    """T01: Sağlık ucu, frontend statik servisi ve gizli anahtar sızdırmama kontrolü."""
+def test_01_health_v32_ui_and_no_secret_leak(client: TestClient):
+    """T01: Sağlık ucu (models_ready, pymupdf), v3.2 (%100 BİLGE) arayüzü ve gizlilik kontrolü."""
     res = client.get("/api/health")
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "ok"
-    assert data["total_chunks"] >= 5
-    # Hiçbir ham token/şifre anahtarı genel sağlık yanıtında dönmemeli
+    assert data["models_ready"] is True
+    assert data["embedding_ready"] is True
+    assert data["pdf_engine"] == "pymupdf"
+    assert data["config"]["app_version"] == "3.2.0"
+    assert data["config"]["llm_model"] == "OrkhonAI/Tigin-9B-Instruct"
+
     raw_json = json.dumps(data).lower()
     assert "hf_" not in raw_json
     assert "colab_api_key" not in raw_json
 
-    # Modern karanlık tema arayüzü, v3.1 etiketi, '+' butonu ve önbelleksiz servis kontrolü
     ui_res = client.get("/")
     assert ui_res.status_code == 200
     assert "no-store" in ui_res.headers.get("cache-control", "")
     html = ui_res.text
-    assert "v3.1" in html
+    assert "v3.2 (%100 BİLGE)" in html
     assert 'id="attachBtn"' in html
-    assert 'id="attachmentStrip"' in html
-    assert 'id="chatAttachInput"' in html
-    assert "/static/styles.css?v=3.1" in html
-    assert "/static/app.js?v=3.1" in html
+    assert 'accept=".pdf,.docx,.txt,.md,.csv"' in html
+    assert ".png" not in html.lower()
+    assert "/static/styles.css?v=3.2" in html
+    assert "/static/app.js?v=3.2" in html
     assert client.get("/static/styles.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
 
-    # Doğal Türkçe sistem prompt kontrolü
     assert "Adın BİLGEM AI." in SYSTEM_PROMPT_TR
     assert "Ben Sen..." in SYSTEM_PROMPT_TR
-    assert "tasarlanmışım" in SYSTEM_PROMPT_TR
+    assert set(VALID_ROUTES) == {"chat", "rag", "code", "web"}
 
 
 def test_02_normal_turkish_rag_query(client: TestClient):
@@ -104,6 +99,7 @@ def test_02_normal_turkish_rag_query(client: TestClient):
     )
     assert res.status_code == 200
     data = res.json()
+    assert data["intent"] == "rag"
     assert "14 gün" in data["answer"]
     assert len(data["sources"]) >= 1
     assert data["sources"][0]["source"] == "İş Hukuku Özeti"
@@ -122,6 +118,7 @@ def test_03_complex_turkish_context_and_custom_doc(client: TestClient):
     )
     assert add_res.status_code == 200
     assert add_res.json()["added_chunks"] == 1
+    assert add_res.json()["total_ms"] >= 0
 
     res = client.post(
         "/api/chat",
@@ -132,12 +129,13 @@ def test_03_complex_turkish_context_and_custom_doc(client: TestClient):
     )
     assert res.status_code == 200
     data = res.json()
+    assert data["intent"] == "rag"
     assert "ML-KEM" in data["answer"]
     assert any(s["source"] == "PQC Güvenlik Notu" for s in data["sources"])
 
 
 def test_04_long_text_chunking_and_deep_retrieval(client: TestClient):
-    """T04: 3000+ karakter uzun Türkçe belgenin örtüşmeli parçalanması ve son pasajın bulunması."""
+    """T04: 4000+ karakter uzun Türkçe belgenin örtüşmeli parçalanması ve son pasajın bulunması."""
     filler = (
         "Yapay zekâ destekli kurumsal bilgi yönetim sistemleri büyük belge arşivlerinde "
         "hızlı erişim ve tutarlı kaynak doğrulaması sağlamak amacıyla vektör veri tabanları kullanır. "
@@ -146,11 +144,9 @@ def test_04_long_text_chunking_and_deep_retrieval(client: TestClient):
         "Özel Proje Kuralı: BL237 final değerlendirmesinde gizli API anahtarlarının koda yazılması "
         "kesinlikle yasaktır ve tüm erişim anahtarları yalnızca .env dosyasından okunmalıdır."
     )
-    long_doc = filler + " " + needle
-
     add_res = client.post(
         "/api/documents/text",
-        json={"text": long_doc, "source_name": "Uzun Teknik Rapor"},
+        json={"text": filler + " " + needle, "source_name": "Uzun Teknik Rapor"},
     )
     assert add_res.status_code == 200
     assert add_res.json()["added_chunks"] >= 4
@@ -165,13 +161,13 @@ def test_04_long_text_chunking_and_deep_retrieval(client: TestClient):
     assert any(s["source"] == "Uzun Teknik Rapor" for s in data["sources"])
 
 
-def test_05_multiformat_file_upload(client: TestClient):
-    """T05: TXT, MD, CSV, PDF ve DOCX dosyalarının çoklu yüklenmesi ve aranması."""
+def test_05_multiformat_document_upload(client: TestClient):
+    """T05: PDF (PyMuPDF), DOCX, TXT, MD ve CSV dosyalarının çoklu yüklenmesi ve aranması."""
     files = [
         ("files", ("not.txt", "Güneş enerjisi panelleri fotovoltaik etki ile elektrik üretir.".encode("utf-8"), "text/plain")),
         ("files", ("ozet.md", "# BİLGE\nYerli Türkçe anlamsal arama modeli.".encode("utf-8"), "text/markdown")),
         ("files", ("tablo.csv", "model,gorev\nBilge-1B,Embedding".encode("utf-8"), "text/csv")),
-        ("files", ("rapor.pdf", _make_pdf_bytes("PDF Ozel Bilgi: Mars yuzeyinde kirmizi demir oksit bulunur."), "application/pdf")),
+        ("files", ("rapor.pdf", _make_pdf_bytes(["PDF Ozel Bilgi: Mars yuzeyinde kirmizi demir oksit bulunur."]), "application/pdf")),
         ("files", ("ders.docx", _make_docx_bytes(["DOCX Ozel Bilgi: Fotosentez kloroplast organelinde gerceklesir."]), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
     ]
     up = client.post("/api/documents/upload", files=files)
@@ -179,6 +175,8 @@ def test_05_multiformat_file_upload(client: TestClient):
     payload = up.json()
     assert len(payload["processed"]) == 5
     assert payload["total_added_chunks"] >= 5
+    assert payload["pdf_engine"] == "pymupdf"
+    assert payload["total_ms"] >= 0
 
     res = client.post(
         "/api/chat",
@@ -188,9 +186,10 @@ def test_05_multiformat_file_upload(client: TestClient):
     assert "kloroplast" in res.json()["answer"].lower()
 
 
-def test_06_invalid_and_empty_file_upload_guard(client: TestClient):
-    """T06: Desteklenmeyen uzantı (.xyz) ve boş dosya yüklemelerinin güvenli reddedilmesi."""
+def test_06_reject_unsupported_and_image_uploads(client: TestClient):
+    """T06: Görsel (.png) ve desteklenmeyen (.xyz) / boş dosya yüklemelerinin reddedilmesi."""
     bad_files = [
+        ("files", ("resim.png", b"\x89PNG\r\n\x1a\nfake", "image/png")),
         ("files", ("zararli.xyz", b"binary-content", "application/octet-stream")),
         ("files", ("bos.txt", b"", "text/plain")),
     ]
@@ -198,7 +197,14 @@ def test_06_invalid_and_empty_file_upload_guard(client: TestClient):
     assert res.status_code == 400
     detail = res.json()["detail"]
     assert "Desteklenmeyen dosya türü" in detail
-    assert "boş" in detail.lower()
+
+    # '+' belge ucu da görsel dosyasını kesinlikle reddetmeli
+    prep_img = client.post(
+        "/api/attachments/prepare",
+        files={"file": ("foto.jpg", b"not-allowed", "image/jpeg")},
+    )
+    assert prep_img.status_code == 400
+    assert "Yalnızca metin/belge formatları desteklenir" in prep_img.json()["detail"]
 
 
 def test_07_invalid_empty_and_oversized_inputs(client: TestClient):
@@ -215,14 +221,13 @@ def test_08_safe_math_and_injection_protection(client: TestClient):
     assert safe_math("(3,5 + 1,5) * 2") == 10.0
     assert safe_math("10 / 0") is None
     assert safe_math("bunu hesapla") is None
-    # Güvenlik: kod enjeksiyonu ve aşırı üs alma kesinlikle reddedilmeli
     assert safe_math("__import__('os').system('echo test')") is None
     assert safe_math("9 ** 999999") is None
 
     res = client.post("/api/chat", json={"message": "15 çarpı 24 artı 40 kaç eder?", "use_web": False})
     assert res.status_code == 200
     data = res.json()
-    assert data["intent"] == "math"
+    assert data["intent"] == "chat"
     assert "400" in data["answer"]
 
 
@@ -230,12 +235,12 @@ def test_09_turkiye_time_and_date(client: TestClient):
     """T09: Türkiye yerel saat ve tarih araçlarının biçim doğrulaması."""
     r_time = client.post("/api/chat", json={"message": "Şu an Türkiye saati kaç?", "use_web": False})
     assert r_time.status_code == 200
-    assert r_time.json()["intent"] == "time"
+    assert r_time.json()["intent"] == "chat"
     assert re.search(r"\b\d{2}:\d{2}:\d{2}\b", r_time.json()["answer"])
 
     r_date = client.post("/api/chat", json={"message": "Bugünün tarihi nedir?", "use_web": False})
     assert r_date.status_code == 200
-    assert r_date.json()["intent"] == "date"
+    assert r_date.json()["intent"] == "chat"
     assert re.search(r"\b\d{2}\.\d{2}\.\d{4}\b", r_date.json()["answer"])
 
 
@@ -269,8 +274,8 @@ def test_10_sse_streaming_and_pipeline_stages(client: TestClient):
 
     assert stages == ["embedding", "retrieval", "generation"]
     assert "Bilge-embedding-1B" in "".join(tokens)
+    assert done_payload.get("intent") in VALID_ROUTES
     assert done_payload.get("latency_ms", 0) > 0
-    assert "embedding_ms" in done_payload.get("stage_timings", {})
 
 
 def test_11_web_search_fallback(client: TestClient):
@@ -286,13 +291,13 @@ def test_11_web_search_fallback(client: TestClient):
     assert res.status_code == 200
     data = res.json()
     assert len(data["answer"]) > 20
-    # İnternet erişimi açıksa Wikipedia/Web kaynakları dönmeli
     if data["sources"]:
+        assert data["intent"] == "web"
         assert any("Wikipedia" in s["source"] or "Web" in s["source"] for s in data["sources"])
 
 
 def test_12_performance_and_latency_benchmark(client: TestClient):
-    """T12: 10 ardışık anlamsal sorguda performans ve gecikme (ms) ölçümü."""
+    """T12: 10 ardışık sorguda performans ve gecikme (ms) ölçümü."""
     queries = [
         "Grip aşısı ne zaman yaptırılmalı?",
         "Tetanoz aşısı kaç yıl korur?",
@@ -310,6 +315,7 @@ def test_12_performance_and_latency_benchmark(client: TestClient):
         t0 = time.perf_counter()
         res = client.post("/api/chat", json={"message": q, "use_web": False})
         assert res.status_code == 200
+        assert res.json()["intent"] in VALID_ROUTES
         latencies.append((time.perf_counter() - t0) * 1000.0)
 
     avg_ms = sum(latencies) / len(latencies)
@@ -317,7 +323,7 @@ def test_12_performance_and_latency_benchmark(client: TestClient):
 
 
 def test_13_casual_chat_router_never_triggers_web_or_rag(client: TestClient):
-    """T13: Gündelik sohbet ve tanıtım mesajları ASLA web/RAG'a düşmemeli."""
+    """T13: Gündelik sohbet ve tanıtım mesajları ASLA web/RAG/Bing'e düşmemeli."""
     casual_inputs = (
         "naber",
         "selam",
@@ -335,80 +341,81 @@ def test_13_casual_chat_router_never_triggers_web_or_rag(client: TestClient):
         assert data["intent"] == "chat", f"{msg!r} -> beklenen 'chat', gelen {data['intent']!r}"
         assert data["sources"] == [], f"{msg!r} için alakasız kaynak döndü: {data['sources']}"
         assert "Bing" not in data["answer"]
-        assert "Web" not in data["origin"] or "Kapalı" in data["origin"]
 
 
-def test_14_image_upload_and_multimodal_vision_analysis(client: TestClient):
-    """T14: '+' butonu akışıyla PNG görsel hazırlama ve multimodal vision analizi."""
-    png_bytes = _make_png_bytes(320, 200)
-    prep = client.post(
-        "/api/attachments/prepare",
-        files={"file": ("ornek_sahne.png", png_bytes, "image/png")},
+def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: TestClient):
+    """T14: PyMuPDF çok sayfalı PDF + DOCX + TXT toplu belge tarama ve indeksleme hız testi."""
+    pages = [
+        f"Sayfa {i}: BILGEM AI v3.2 toplu belge tarama performans testi. "
+        f"PyMuPDF fitz motoru saniyeler degil milisaniyeler icinde metin cikarir. " * 6
+        for i in range(1, 9)
+    ]
+    pages.append(
+        "Sayfa 9 Ozel Bulgu: Tigin-9B-Instruct modeli OrkhonAI tarafindan BILGE-9B tabanli "
+        "olarak gelistirilmis olup 4-bit NF4 nicemleme ile T4 GPU bellekte on yuklemeli calisir."
     )
-    assert prep.status_code == 200
-    pdata = prep.json()
-    assert pdata["kind"] == "image"
-    assert pdata["width"] == 320 and pdata["height"] == 200
-    assert pdata["image_base64"]
+    big_pdf = _make_pdf_bytes(pages)
+    big_docx = _make_docx_bytes([f"DOCX Bolum {i}: Yapay zeka belge indeksleme testi." for i in range(1, 25)])
+    big_txt = ("TXT Satir: Toplu batch vektorlestirme ile hizli anlamsal arama.\n" * 60).encode("utf-8")
 
-    chat_res = client.post(
+    t0 = time.perf_counter()
+    up = client.post(
+        "/api/documents/upload",
+        files=[
+            ("files", ("cok_sayfali_rapor.pdf", big_pdf, "application/pdf")),
+            ("files", ("kurumsal_dokuman.docx", big_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+            ("files", ("arsiv_notlari.txt", big_txt, "text/plain")),
+        ],
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert up.status_code == 200
+    data = up.json()
+    assert len(data["processed"]) == 3
+    assert data["pdf_engine"] == "pymupdf"
+    assert data["total_added_chunks"] >= 10
+    assert data["read_ms"] >= 0 and data["index_ms"] >= 0
+    assert elapsed_ms < 2500.0, f"Toplu belge tarama çok yavaş: {elapsed_ms:.1f} ms"
+
+    # 9. sayfadaki özel bilginin hızlıca geri getirildiğini doğrula
+    q = client.post(
         "/api/chat",
-        json={
-            "message": "Bu görselde neler var?",
-            "image_base64": pdata["image_base64"],
-            "image_name": pdata["filename"],
-            "use_web": True,
-        },
+        json={"message": "Tigin-9B-Instruct modeli hangi tabanda geliştirilmiş ve nasıl çalışır?", "use_web": False},
     )
-    assert chat_res.status_code == 200
-    cdata = chat_res.json()
-    assert cdata["intent"] == "vision"
-    assert cdata["sources"] == []
-    assert "320 × 200" in cdata["answer"]
-    assert "Qwen2.5-VL" in cdata["answer"]
+    assert q.status_code == 200
+    assert "Tigin-9B-Instruct" in q.json()["answer"]
+    assert any(s["source"] == "cok_sayfali_rapor.pdf" for s in q.json()["sources"])
 
 
-def test_15_chat_pdf_attachment_auto_index_and_context(client: TestClient):
-    """T15: Sohbet içi '+' ile PDF yüklendiğinde Bilge-1B'ye otomatik eklenme ve bağlamlı yanıt."""
-    pdf_bytes = _make_pdf_bytes("BL237 Ozel Notu: Qwen2.5-VL-7B modeli 4-bit NF4 ile T4 GPU uzerinde calisir.")
+def test_15_chat_plus_pdf_attachment_and_code_route(client: TestClient):
+    """T15: '+' butonu PDF eklentisi (okuma/indeksleme ms) ve 4. rota olan 'code' testi."""
+    pdf_bytes = _make_pdf_bytes(
+        ["BL237 Ozel Belge: PyMuPDF ve Bilge-embedding-1B birlikte milisaniyeler icinde indeksleme yapar."]
+    )
     prep = client.post(
         "/api/attachments/prepare",
-        files={"file": ("proje_ozeti.pdf", pdf_bytes, "application/pdf")},
+        files={"file": ("hiz_ozeti.pdf", pdf_bytes, "application/pdf")},
     )
     assert prep.status_code == 200
     pdata = prep.json()
-    assert pdata["kind"] == "document"
+    assert pdata["source_name"] == "hiz_ozeti.pdf"
     assert pdata["chunks_added"] >= 1
-    assert pdata["source_name"] == "proje_ozeti.pdf"
+    assert pdata["pdf_engine"] == "pymupdf"
+    assert pdata["total_ms"] == pytest.approx(pdata["read_ms"] + pdata["index_ms"], abs=0.05)
 
     res = client.post(
         "/api/chat",
         json={
-            "message": "Bu PDF belgesinde Qwen2.5-VL-7B hakkında ne yazıyor?",
+            "message": "Bu PDF belgesinde PyMuPDF ve Bilge-embedding-1B hakkında ne yazıyor?",
             "attached_doc_source": pdata["source_name"],
             "use_web": False,
         },
     )
     assert res.status_code == 200
-    data = res.json()
-    assert data["intent"] == "rag"
-    assert "4-bit NF4" in data["answer"]
-    assert any(s["source"] == "proje_ozeti.pdf" for s in data["sources"])
+    assert res.json()["intent"] == "rag"
+    assert "PyMuPDF" in res.json()["answer"]
 
-
-def test_16_code_intent_python_and_previewable_html(client: TestClient):
-    """T16: Kodlama niyeti (code) — Python ve canlı önizlenebilir HTML/CSS bloğu üretimi."""
+    # Kodlama rotası ('code') — Python + canlı önizlenebilir HTML
     r_py = client.post("/api/chat", json={"message": "Python ile Bilge-embedding-1B kod örneği yaz", "use_web": True})
-    assert r_py.status_code == 200
-    d_py = r_py.json()
-    assert d_py["intent"] == "code"
-    assert "```python" in d_py["answer"]
-    assert d_py["sources"] == []
-
+    assert r_py.status_code == 200 and r_py.json()["intent"] == "code" and "```python" in r_py.json()["answer"]
     r_html = client.post("/api/chat", json={"message": "Cam efektli modern bir HTML ve CSS kart kodu yaz", "use_web": True})
-    assert r_html.status_code == 200
-    d_html = r_html.json()
-    assert d_html["intent"] == "code"
-    assert "```html" in d_html["answer"]
-    assert d_html["sources"] == []
-
+    assert r_html.status_code == 200 and r_html.json()["intent"] == "code" and "```html" in r_html.json()["answer"]

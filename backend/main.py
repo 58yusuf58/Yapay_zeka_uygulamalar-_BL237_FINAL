@@ -1,32 +1,28 @@
 """
-BİLGEM AI v3.1 — Asenkron Multimodal FastAPI Ana Uygulaması.
+BİLGEM AI v3.2 (%100 BİLGE) — Asenkron FastAPI Ana Uygulaması.
 
 Özellikler:
-- Bilge-embedding-1B (FP16) + Qwen/Qwen2.5-VL-7B-Instruct (4-bit NF4)
-- Sohbet içi '+' butonuyla tek seferde Görsel (PNG/JPG/WEBP) veya Belge (PDF/DOCX/TXT/MD/CSV) ekleme
-- Gerçek zamanlı SSE Streaming (`Embedding -> Retrieval -> Generation`)
-- Modern karanlık tema web arayüzünü doğrudan servis etme
+- Pre-Load Mimarisi: Bilge-embedding-1B (FP16) + OrkhonAI/Tigin-9B-Instruct (4-bit NF4)
+- PyMuPDF (fitz) öncelikli ultra hızlı belge okuma (PDF/DOCX/TXT/MD/CSV) ve toplu vektörleştirme
+- 4 rotalı akıllı router (chat | rag | code | web) — görsel/Vision kodları içermez
+- Gerçek zamanlı SSE Streaming + önbelleksiz modern karanlık tema web arayüzü
 """
 
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List, Optional
+from typing import List
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.bilge_engine import BilgeEngine
 from backend.config import PROJECT_ROOT, settings
-from backend.document_store import (
-    SUPPORTED_EXTENSIONS,
-    SUPPORTED_IMAGE_EXTENSIONS,
-    DocumentStore,
-    decode_and_prepare_image,
-)
+from backend.document_store import PDF_ENGINE, SUPPORTED_EXTENSIONS, DocumentStore
 from backend.schemas import (
     AddTextRequest,
     AttachmentPrepareResponse,
@@ -38,14 +34,14 @@ from backend.schemas import (
 )
 from backend.tools import get_tr_date_str, get_tr_time_str
 
-# Tekil belge deposu ve BİLGE v3.1 multimodal çekirdek motoru
+# Tekil belge deposu ve %100 BİLGE çekirdek motoru
 document_store = DocumentStore()
 bilge_engine = BilgeEngine(document_store)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Uygulama başlangıcında BİLGE motorunu ve başlangıç indeksini hazırlar."""
+    """Sunucu açılışında tüm BİLGE modellerini belleğe ön yükler (pre-load)."""
     bilge_engine.initialize()
     yield
 
@@ -53,7 +49,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="TÜBİTAK Bilge-embedding-1B + Qwen2.5-VL-7B-Instruct (4-bit NF4) Multimodal Asistan",
+    description="TÜBİTAK Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct (%100 BİLGE) Belge & Sohbet Asistanı",
     lifespan=lifespan,
 )
 
@@ -73,7 +69,7 @@ if FRONTEND_DIR.exists():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
-    """Ana sayfada modern karanlık tema arayüzünü önbelleksiz sunar (her zaman güncel v3.1)."""
+    """Ana sayfada modern karanlık tema arayüzünü önbelleksiz sunar (her zaman güncel v3.2)."""
     index_file = FRONTEND_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Frontend dosyası bulunamadı.")
@@ -88,12 +84,16 @@ async def serve_frontend():
 
 @app.get("/api/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
-    """Sistemin çalışma durumunu, aktif BİLGE v3.1 motorunu ve VRAM özetini döndürür."""
-    if bilge_engine.embedder is None:
+    """Sistemin çalışma durumunu, pre-load hazır bilgisini ve aktif BİLGE özetini döndürür."""
+    if not bilge_engine.models_ready:
         bilge_engine.initialize()
     sources = document_store.list_sources()
     return HealthResponse(
         status="ok",
+        models_ready=bilge_engine.models_ready,
+        embedding_ready=bilge_engine.embedder is not None,
+        llm_ready=bilge_engine.llm_model is not None,
+        pdf_engine=PDF_ENGINE,
         engine_mode=bilge_engine.engine_mode,
         engine_label=bilge_engine.engine_label,
         device=bilge_engine.device,
@@ -108,15 +108,13 @@ async def health_check() -> HealthResponse:
 @app.post("/api/attachments/prepare", response_model=AttachmentPrepareResponse)
 async def prepare_attachment(file: UploadFile = File(...)) -> AttachmentPrepareResponse:
     """
-    Sohbet kutusundaki '+' butonuyla seçilen tek bir görseli (PNG/JPG/JPEG/WEBP)
-    veya belgeyi (PDF/DOCX/TXT/MD/CSV) doğrular:
-      - Görselse: PIL ile doğrular, optimize eder ve base64 + boyut bilgisi döner.
-      - Belgeyse: Metnini çıkarır, Bilge-1B bilgi havuzuna indeksler ve kaynak adını döner.
+    Sohbet kutusundaki '+' butonuyla seçilen belgeyi (PDF, DOCX, TXT, MD, CSV)
+    PyMuPDF/fitz ile hızlıca okur, Bilge-1B ile toplu vektörleştirir ve ms sürelerini döndürür.
     """
-    if bilge_engine.embedder is None:
+    if not bilge_engine.models_ready:
         bilge_engine.initialize()
 
-    filename = Path(file.filename or "ek_dosya").name
+    filename = Path(file.filename or "belge.txt").name
     suffix = Path(filename).suffix.lower()
     raw = await file.read()
 
@@ -127,49 +125,37 @@ async def prepare_attachment(file: UploadFile = File(...)) -> AttachmentPrepareR
             detail=f"Dosya boyutu {settings.max_upload_mb} MB sınırını aşıyor.",
         )
 
-    if suffix in SUPPORTED_IMAGE_EXTENSIONS:
-        try:
-            rgb_img, img_fmt, b64 = decode_and_prepare_image(raw)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        return AttachmentPrepareResponse(
-            status="ok",
-            kind="image",
-            filename=filename,
-            image_base64=b64,
-            width=rgb_img.size[0],
-            height=rgb_img.size[1],
-            image_format=img_fmt,
-            total_chunks=len(document_store.chunks),
+    if suffix not in SUPPORTED_EXTENSIONS:
+        allowed = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Desteklenmeyen dosya türü '{suffix}'. Yalnızca metin/belge formatları desteklenir: {allowed}",
         )
 
-    if suffix in SUPPORTED_EXTENSIONS:
-        try:
-            clean_name, added, preview = document_store.add_file_bytes(filename, raw)
-            bilge_engine.ensure_index()
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        return AttachmentPrepareResponse(
-            status="ok",
-            kind="document",
-            filename=clean_name,
-            source_name=clean_name,
-            chunks_added=added,
-            total_chunks=len(document_store.chunks),
-            preview=preview,
-        )
+    try:
+        clean_name, added, preview, read_ms = document_store.add_file_bytes(filename, raw)
+        index_ms = bilge_engine.ensure_index()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
-    allowed = ", ".join(sorted(SUPPORTED_IMAGE_EXTENSIONS | SUPPORTED_EXTENSIONS))
-    raise HTTPException(
-        status_code=400,
-        detail=f"Desteklenmeyen dosya türü '{suffix}'. İzin verilenler: {allowed}",
+    return AttachmentPrepareResponse(
+        status="ok",
+        filename=clean_name,
+        source_name=clean_name,
+        chunks_added=added,
+        total_chunks=len(document_store.chunks),
+        read_ms=read_ms,
+        index_ms=index_ms,
+        total_ms=round(read_ms + index_ms, 2),
+        pdf_engine=PDF_ENGINE,
+        preview=preview,
     )
 
 
 def _validate_chat_request(req: ChatRequest) -> str:
     cleaned = (req.message or "").strip()
-    if not cleaned and not req.image_base64 and not req.attached_doc_source:
-        raise HTTPException(status_code=422, detail="Mesaj veya ekli dosya boş olamaz.")
+    if not cleaned and not req.attached_doc_source:
+        raise HTTPException(status_code=422, detail="Mesaj veya ekli belge boş olamaz.")
     if len(cleaned) > settings.max_message_chars:
         raise HTTPException(
             status_code=422,
@@ -180,8 +166,8 @@ def _validate_chat_request(req: ChatRequest) -> str:
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(req: ChatRequest) -> ChatResponse:
-    """Tek JSON yanıtı döndüren asenkron multimodal sohbet uç noktası."""
-    if bilge_engine.embedder is None:
+    """Tek JSON yanıtı döndüren asenkron %100 BİLGE sohbet uç noktası."""
+    if not bilge_engine.models_ready:
         bilge_engine.initialize()
     cleaned = _validate_chat_request(req)
     try:
@@ -190,8 +176,6 @@ async def chat_endpoint(req: ChatRequest) -> ChatResponse:
             top_k=req.top_k,
             min_score=req.min_score,
             use_web=req.use_web,
-            image_base64=req.image_base64,
-            image_name=req.image_name,
             attached_doc_source=req.attached_doc_source,
         )
     except ValueError as exc:
@@ -204,7 +188,7 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
     Aşama durumlarını (Embedding -> Retrieval -> Generation) ve yanıt token'larını
     gerçek zamanlı Server-Sent Events (SSE) akışı olarak iletir.
     """
-    if bilge_engine.embedder is None:
+    if not bilge_engine.models_ready:
         bilge_engine.initialize()
     cleaned = _validate_chat_request(req)
 
@@ -214,8 +198,6 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
             top_k=req.top_k,
             min_score=req.min_score,
             use_web=req.use_web,
-            image_base64=req.image_base64,
-            image_name=req.image_name,
             attached_doc_source=req.attached_doc_source,
         ),
         media_type="text/event-stream",
@@ -227,84 +209,55 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
     )
 
 
-@app.post("/api/chat/multimodal", response_model=ChatResponse)
-async def chat_multimodal_endpoint(
-    message: str = Form(default=""),
-    top_k: int = Form(default=4),
-    min_score: float = Form(default=0.18),
-    use_web: bool = Form(default=True),
-    file: Optional[UploadFile] = File(default=None),
-) -> ChatResponse:
-    """Tek multipart isteğiyle dosya (görsel veya belge) + mesaj gönderme ucu."""
-    if bilge_engine.embedder is None:
-        bilge_engine.initialize()
-
-    image_b64: Optional[str] = None
-    image_name: Optional[str] = None
-    doc_source: Optional[str] = None
-
-    if file is not None:
-        prep = await prepare_attachment(file)
-        if prep.kind == "image":
-            image_b64 = prep.image_base64
-            image_name = prep.filename
-        else:
-            doc_source = prep.source_name
-
-    req = ChatRequest(
-        message=message,
-        top_k=top_k,
-        min_score=min_score,
-        use_web=use_web,
-        image_base64=image_b64,
-        image_name=image_name,
-        attached_doc_source=doc_source,
-    )
-    return await chat_endpoint(req)
-
-
 @app.get("/api/documents", response_model=DocumentListResponse)
 async def list_documents() -> DocumentListResponse:
-    """Bilgi havuzunda indekslenmiş tüm kaynakları listeler."""
+    """Bilgi havuzunda indekslenmiş tüm belgeleri listeler."""
     raw = document_store.list_sources()
     return DocumentListResponse(
         total_sources=len(raw),
         total_chunks=len(document_store.chunks),
         sources=[DocumentSourceInfo(**item) for item in raw],
         embedding_ready=not document_store.is_dirty,
+        pdf_engine=PDF_ENGINE,
     )
 
 
 @app.post("/api/documents/text")
 async def add_document_text(req: AddTextRequest):
-    """Elle yapıştırılan metni parçalara bölerek bilgi havuzuna ekler."""
-    if bilge_engine.embedder is None:
+    """Elle yapıştırılan metni parçalara bölerek bilgi havuzuna ekler ve indeksler."""
+    if not bilge_engine.models_ready:
         bilge_engine.initialize()
+    t0 = time.perf_counter()
     added = document_store.add_text(req.text, source_name=req.source_name)
     if added == 0:
         raise HTTPException(status_code=422, detail="Eklenecek geçerli metin bulunamadı.")
-    bilge_engine.ensure_index()
+    read_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    index_ms = bilge_engine.ensure_index()
     return {
         "status": "ok",
         "source": req.source_name,
         "added_chunks": added,
         "total_chunks": len(document_store.chunks),
+        "read_ms": read_ms,
+        "index_ms": index_ms,
+        "total_ms": round(read_ms + index_ms, 2),
     }
 
 
 @app.post("/api/documents/upload")
 async def upload_documents(files: List[UploadFile] = File(...)):
-    """Birden fazla belgeyi (TXT, MD, CSV, PDF, DOCX) okur, parçalar ve indeksler."""
-    if bilge_engine.embedder is None:
+    """Birden fazla belgeyi (PDF, DOCX, TXT, MD, CSV) hızlıca okur ve toplu vektörleştirir."""
+    if not bilge_engine.models_ready:
         bilge_engine.initialize()
 
     if not files:
-        raise HTTPException(status_code=422, detail="En az bir dosya seçilmelidir.")
+        raise HTTPException(status_code=422, detail="En az bir belge seçilmelidir.")
 
     max_bytes = settings.max_upload_mb * 1024 * 1024
     processed = []
     errors = []
     total_added = 0
+    total_read_ms = 0.0
 
     for up in files:
         filename = up.filename or "adsiz.txt"
@@ -315,14 +268,15 @@ async def upload_documents(files: List[UploadFile] = File(...)):
             )
             continue
         try:
-            clean_name, count, _ = document_store.add_file_bytes(filename, raw)
-            processed.append({"file": clean_name, "chunks": count})
+            clean_name, count, _, r_ms = document_store.add_file_bytes(filename, raw)
+            processed.append({"file": clean_name, "chunks": count, "read_ms": r_ms})
             total_added += count
+            total_read_ms += r_ms
         except Exception as exc:
             errors.append(f"{filename}: {exc}")
 
-    if total_added > 0:
-        bilge_engine.ensure_index()
+    index_ms = bilge_engine.ensure_index() if total_added > 0 else 0.0
+    total_read_ms = round(total_read_ms, 2)
 
     if not processed and errors:
         raise HTTPException(status_code=400, detail=" | ".join(errors))
@@ -332,6 +286,10 @@ async def upload_documents(files: List[UploadFile] = File(...)):
         "processed": processed,
         "total_added_chunks": total_added,
         "total_chunks": len(document_store.chunks),
+        "read_ms": total_read_ms,
+        "index_ms": index_ms,
+        "total_ms": round(total_read_ms + index_ms, 2),
+        "pdf_engine": PDF_ENGINE,
         "errors": errors,
     }
 

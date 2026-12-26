@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BİLGEM AI v3.1 — Multimodal BİLGE Asistan</title>
+  <title>BİLGEM AI v3.2 (%100 BİLGE) — Hızlı Belge &amp; Sohbet Asistanı</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <!-- Highlight.js sözdizimi renklendirme (çevrimdışında dahili fallback devreye girer) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/tokyo-night-dark.min.css" />
-  <link rel="stylesheet" href="/static/styles.css?v=3.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.2" />
 </head>
 <body>
   <!-- Arka plan yumuşak ışık katmanları -->
@@ -18,7 +18,7 @@
   <div class="bg-orb orb-3" aria-hidden="true"></div>
 
   <div class="app-shell">
-    <!-- SOL PANEL: Bilgi Havuzu ve RAG Kontrolleri -->
+    <!-- SOL PANEL: Bilgi Havuzu ve Hızlı Belge Tarama -->
     <aside class="sidebar glass-panel" id="sidebar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
@@ -28,12 +28,12 @@
           </svg>
         </div>
         <div>
-          <h1>BİLGEM AI <span class="version-tag">v3.1</span></h1>
-          <span class="brand-sub">BİLGE-1B + Qwen2.5-VL</span>
+          <h1>BİLGEM AI <span class="version-tag">v3.2 (%100 BİLGE)</span></h1>
+          <span class="brand-sub">Bilge-1B + Tigin-9B-Instruct</span>
         </div>
       </div>
 
-      <!-- Bilgi Havuzu Belge Yükleme Alanı -->
+      <!-- Toplu Belge Yükleme Alanı -->
       <section class="panel-section">
         <div class="section-header">
           <h2>Bilgi Havuzu</h2>
@@ -41,14 +41,14 @@
         </div>
 
         <label class="dropzone" id="dropzone" for="fileInput">
-          <input type="file" id="fileInput" multiple accept=".txt,.md,.csv,.pdf,.docx" hidden />
+          <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv" hidden />
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="17 8 12 3 7 8"/>
             <line x1="12" y1="3" x2="12" y2="15"/>
           </svg>
-          <span class="dropzone-title">Havuz için Belge Yükle</span>
-          <span class="dropzone-sub">TXT, MD, CSV, PDF, DOCX (maks. 10 MB)</span>
+          <span class="dropzone-title">Toplu Belge Yükle veya Sürükle</span>
+          <span class="dropzone-sub">PDF (PyMuPDF), DOCX, TXT, MD, CSV</span>
         </label>
 
         <div class="upload-feedback" id="uploadFeedback" role="status" aria-live="polite"></div>
@@ -108,8 +108,8 @@
             <span class="pulse-dot" id="healthDot"></span>
             <span id="healthText">Bağlanıyor...</span>
           </div>
-          <span class="version-chip" title="Uygulama Sürümü">v3.1</span>
-          <span class="engine-chip" id="engineChip" title="Aktif BİLGE v3.1 motoru">BİLGE-1B + Qwen2.5-VL</span>
+          <span class="version-chip" title="Uygulama Sürümü">v3.2 (%100 BİLGE)</span>
+          <span class="engine-chip" id="engineChip" title="Aktif BİLGE motoru">Bilge-1B + Tigin-9B</span>
         </div>
 
         <!-- 3 Aşamalı BİLGE Pipeline Göstergesi -->
@@ -142,28 +142,28 @@
       <section class="chat-scroll" id="chatScroll">
         <!-- Hoş Geldin Ekranı -->
         <div class="welcome-card glass-panel" id="welcomeCard">
-          <div class="welcome-badge">BİLGEM AI v3.1 · Bilge-embedding-1B + Qwen2.5-VL-7B (4-bit NF4)</div>
-          <h2>Çok Modlu Türkçe Yapay Zekâ &amp; Semantik Asistan</h2>
+          <div class="welcome-badge">BİLGEM AI v3.2 (%100 BİLGE) · Bilge-embedding-1B + Tigin-9B-Instruct</div>
+          <h2>%100 BİLGE Tabanlı Ultra Hızlı Belge &amp; Sohbet Asistanı</h2>
           <p>
-            Alttaki <strong>+</strong> butonundan doğrudan <strong>görsel (PNG/JPG/WEBP)</strong> veya
-            <strong>belge (PDF/DOCX/TXT/CSV)</strong> ekleyin; gündelik sohbet edin, kaynaklı belge
-            analizi yapın veya canlı önizlenebilir kod üretin.
+            Alttaki <strong>+</strong> butonundan <strong>PDF, DOCX, TXT, MD veya CSV</strong> belgelerinizi
+            ekleyin; <strong>PyMuPDF + Bilge-1B</strong> ile milisaniyeler içinde tarayıp
+            <strong>Tigin-9B-Instruct</strong> ile doğal Türkçe yanıtlar alın.
           </p>
           <div class="quick-prompts">
-            <button type="button" class="prompt-chip" data-prompt="Naber, günün nasıl geçti?">
-              <span class="chip-title">Doğal Sohbet (Chat)</span>
-              <span class="chip-desc">Naber, günün nasıl geçti?</span>
+            <button type="button" class="prompt-chip" data-prompt="Naber, sen kimsin?">
+              <span class="chip-title">Doğal Türkçe Sohbet (chat)</span>
+              <span class="chip-desc">Naber, sen kimsin?</span>
             </button>
             <button type="button" class="prompt-chip" data-prompt="1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?">
-              <span class="chip-title">BİLGE-1B Kaynaklı RAG</span>
+              <span class="chip-title">BİLGE-1B Kaynaklı RAG (rag)</span>
               <span class="chip-desc">Yıllık ücretli izin süresi kaç gündür?</span>
             </button>
             <button type="button" class="prompt-chip" data-prompt="Cam efektli modern bir HTML ve CSS kart kodu yaz">
-              <span class="chip-title">HTML/CSS Kod &amp; Canlı Önizle</span>
+              <span class="chip-title">Kodlama &amp; Canlı Önizle (code)</span>
               <span class="chip-desc">Cam efektli modern bir HTML ve CSS kart kodu yaz</span>
             </button>
             <button type="button" class="prompt-chip" data-prompt="Python ile Bilge-embedding-1B kod örneği yaz">
-              <span class="chip-title">Python &amp; Highlight.js</span>
+              <span class="chip-title">Python &amp; Highlight.js (code)</span>
               <span class="chip-desc">Python ile Bilge-embedding-1B kod örneği yaz</span>
             </button>
           </div>
@@ -173,25 +173,25 @@
         <div class="messages-list" id="messagesList"></div>
       </section>
 
-      <!-- MESAJ YAZMA ALANI (+ BUTONU VE EKLENTİ ÖNİZLEME ÇİPİ) -->
+      <!-- MESAJ YAZMA ALANI (+ BELGE EKLEME BUTONU VE ÇİP) -->
       <footer class="composer-wrap">
-        <!-- Seçilen Görsel Thumbnail veya PDF/Belge Kapatılabilir Çipi -->
+        <!-- Seçilen Belgenin Adı + Okuma/İndeksleme Süresi (ms) Kapatılabilir Çipi -->
         <div class="attachment-strip hidden" id="attachmentStrip" role="status" aria-live="polite"></div>
 
         <form class="composer glass-panel" id="chatForm">
-          <!-- Modern Yuvarlak '+' Görsel / Belge Ekleme Butonu -->
+          <!-- Modern Yuvarlak '+' Belge Ekleme Butonu (Yalnızca PDF/DOCX/TXT/MD/CSV) -->
           <input
             type="file"
             id="chatAttachInput"
-            accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.md,.csv"
+            accept=".pdf,.docx,.txt,.md,.csv"
             hidden
           />
           <button
             type="button"
             class="btn-attach"
             id="attachBtn"
-            title="Görsel (PNG/JPG/WEBP) veya Belge (PDF/DOCX/TXT/CSV) ekle"
-            aria-label="Görsel veya belge ekle"
+            title="Belge ekle (PDF, DOCX, TXT, MD, CSV)"
+            aria-label="Belge ekle"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
               <line x1="12" y1="5" x2="12" y2="19"/>
@@ -203,7 +203,7 @@
             id="messageInput"
             rows="1"
             maxlength="4000"
-            placeholder="Bir mesaj yazın veya soldaki + ile görsel / PDF ekleyin..."
+            placeholder="Bir mesaj yazın veya soldaki + ile PDF / DOCX / TXT belge ekleyin..."
             autocomplete="off"
           ></textarea>
 
@@ -219,7 +219,7 @@
           </div>
         </form>
         <div class="composer-hint">
-          <span id="stageHintText">Hazır · + ile görsel/belge ekle · Enter gönder</span>
+          <span id="stageHintText">Hazır · + ile PDF/DOCX/TXT belge ekle · Enter gönder</span>
           <span id="vramHintText"></span>
         </div>
       </footer>
@@ -246,6 +246,6 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
-  <script src="/static/app.js?v=3.1"></script>
+  <script src="/static/app.js?v=3.2"></script>
 </body>
 </html>

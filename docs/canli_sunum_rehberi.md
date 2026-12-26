@@ -1,4 +1,4 @@
-# BİLGEM AI v3.1 — Canlı Sunum ve Kod Hâkimiyeti Rehberi
+# BİLGEM AI v3.2 (%100 BİLGE) — Canlı Sunum ve Kod Hâkimiyeti Rehberi
 
 Bu rehber, projenin canlı sunum sırasında sorunsuz çalıştırılması, backend + BİLGE entegrasyonunun satır satır anlaşılması ve değerlendirme sırasında gelebilecek teknik sorulara net cevap verilmesi için hazırlanmıştır.
 
@@ -22,16 +22,15 @@ Bir kullanıcı arayüzden mesaj gönderdiğinde sistem şu sırayla çalışır
    - `load_dotenv()` ile `.env` dosyasını okur.
    - `HF_TOKEN` ve `COLAB_API_KEY` gibi tüm gizli veriler yalnızca ortam değişkeninden gelir; `safe_public_dict()` hiçbir gizli değeri dışarı sızdırmaz.
 
-4. **Belge Depolama ve Parçalama (`backend/document_store.py`)**
-   - `extract_text_from_bytes()`: Uzantıya göre TXT/MD/CSV (`utf-8`), PDF (`pypdf.PdfReader`) ve DOCX (`python-docx`) okur; izin verilmeyen uzantılarda `ValueError` fırlatır.
-   - `split_into_chunks(max_chars=800, overlap=120)`: Cümle sonlarını (`. `, `? `, `! `) koruyarak örtüşmeli parçalama yapar. Örtüşme (overlap) sayesinde cümle sınırındaki bağlam kaybı önlenir.
+4. **Belge Depolama ve Hızlı Okuma (`backend/document_store.py`)**
+   - `extract_text_from_bytes()`: PDF için C++ tabanlı `PyMuPDF` (`fitz`, yedeği `pypdf`), ayrıca DOCX (`python-docx`) ve TXT/MD/CSV (`utf-8`) okur; görsel veya desteklenmeyen uzantıları reddeder.
+   - `split_into_chunks(max_chars=800, overlap=120)`: Cümle sonlarını (`. `, `? `, `! `) koruyarak örtüşmeli parçalama yapar.
 
-5. **BİLGE Çekirdek Motoru (`backend/bilge_engine.py`)**
-   - **Mod Seçimi (`initialize`)**:
-     - `gpu_full` (veya `auto` + >=6 GB CUDA GPU): `SentenceTransformer("BILGEM-AI/Bilge-embedding-1B", trust_remote_code=True)` modelini FP16 ile (~2.4 GB), birleşik çok modlu model `Qwen/Qwen2.5-VL-7B-Instruct` modelini ise 4-bit NF4 + `max_pixels=512*28*28` ile (~6 GB) yükler (T4 15 GB GPU üzerinde toplam ~8.5–9 GB VRAM). Görsel üretme (SDXL/Diffusers) kaldırılmıştır.
-     - `colab_bridge`: `.env` içindeki `COLAB_API_URL` üzerinden Colab T4 GPU sunucusuna asenkron `httpx` isteği atar.
+5. **%100 BİLGE Pre-Load Çekirdek Motoru (`backend/bilge_engine.py`)**
+   - **Mod Seçimi ve Ön Yükleme (`initialize`)**:
+     - `gpu_full` (veya `auto` + >=10 GB CUDA GPU): Sunucu açılışında lazy loading olmadan **hem** `SentenceTransformer("BILGEM-AI/Bilge-embedding-1B", FP16)` **hem** `OrkhonAI/Tigin-9B-Instruct` (BİLGE-9B tabanlı, 4-bit NF4, `float16` compute) belleğe yüklenir ve `/tmp/uvicorn.log` üzerinden ilerleme canlı gösterilir.
      - `local_light` (CPU / 4 GB dizüstü GPU): `LocalTurkishSemanticEmbedder` ile birebir aynı `encode_query` / `encode_document` / `similarity` sözleşmesini milisaniyeler içinde çalıştırır.
-   - **Aşama 1 — Akıllı 5 Niyetli Router (`detect_intent`)**: Görsel varsa doğrudan `vision`, belge eklendiyse `rag`, *"naber"*, *"selam"*, *"günün nasıl geçti"* gibi gündelik sohbetlerde doğrudan `chat` (Web/RAG kapalı), kod isteklerinde `code`, yalnızca güncel bilgi gerektiğinde ve havuzda yoksa `web` seçilir.
+   - **Aşama 1 — 4 Rotalı Akıllı Router (`detect_intent`)**: Yalnızca 4 net rota kullanılır: `chat` (gündelik sohbet + yerleşik AST matematik/TR saat-tarih, Web/RAG kapalı), `rag` (belge ve bilgi havuzu), `code` (temel kodlama), `web` (yalnızca güncel bilgi gerektiğinde ve havuzda yoksa).
    - **Aşama 2 — Retrieval (`hybrid_search`)**:
      $$\text{Skor} = 0.76 \times \text{Vektör Kosinüs Benzerliği} + 0.24 \times \text{Türkçe Kök Anahtar Kelime Skoru}$$
      Havuzda eşik üstü sonuç yoksa ve web araması açıksa `backend/tools.py` içindeki `web_search_candidates()` asenkron olarak Türkçe Wikipedia API ve DuckDuckGo sonuçlarını getirir, BİLGE vektörleriyle yeniden sıralar.
@@ -91,7 +90,7 @@ python tests/run_and_report.py
 > `Bilge-embedding-1B`, TÜBİTAK BİLGEM tarafından Türkçe için özel olarak eğitilmiş çift yönlü bir embedding modelidir. Eş anlamlı ifadeleri ve eklemeli Türkçe yapısını anlamsal vektör uzayında yakalar. Buna %24 ağırlıkla Türkçe kök duyarlı anahtar kelime skoru ekleyerek hibrit arama yaptık; böylece hem kavram benzerliği hem de özel terim/kısaltma eşleşmesi (ör. `ML-KEM`, `BL237`) yüksek doğrulukla çalışır.
 
 **S2: Embedding modeli metin üretmez; yanıtlar nasıl oluşuyor?**
-> Sistemde iki katmanlı bir yanıt stratejisi var: Colab T4 GPU modunda (`gpu_full`), `Bilge-embedding-1B` bağlamı getiriyor ve 4-bit NF4 nicemlenmiş birleşik `Qwen/Qwen2.5-VL-7B-Instruct` modeli hem görsel hem sohbet hem kodlama hem de RAG sentezini `TextIteratorStreamer` ile gerçek zamanlı Türkçe akıtıyor. Düşük VRAM'li yerel bilgisayarlarda ise yerel hızlı sentezleyici anında yanıt veriyor.
+> Sistemde iki katmanlı, %100 BİLGE odaklı bir yanıt stratejisi var: Colab T4 GPU modunda (`gpu_full`), `Bilge-embedding-1B` bağlamı getiriyor ve açılışta belleğe ön yüklenmiş (pre-loaded) 4-bit NF4 `OrkhonAI/Tigin-9B-Instruct` modeli `TextIteratorStreamer` ile gerçek zamanlı Türkçe yanıt akıtıyor. Düşük VRAM'li yerel bilgisayarlarda ise yerel hızlı sentezleyici anında yanıt veriyor.
 
 **S3: Neden Flask veya sadece Gradio yerine FastAPI + SSE seçtiniz?**
 > FastAPI ASGI tabanlı asenkron bir çerçevedir; `StreamingResponse` ile Server-Sent Events (SSE) akışını düşük gecikmeyle sunabilir. Ayrıca Pydantic ile otomatik girdi doğrulaması (boş/aşırı uzun mesaj engelleme) ve kendi modern karanlık tema Glassmorphism arayüzümüzü tam kontrolle sunma özgürlüğü verir.

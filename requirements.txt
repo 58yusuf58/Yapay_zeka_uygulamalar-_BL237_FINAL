@@ -6,20 +6,19 @@ python-dotenv>=1.0.1
 httpx>=0.27.0
 pydantic>=2.8.0
 
-# Yapay Zekâ & BİLGE Entegrasyonu
+# %100 BİLGE Yapay Zekâ Yığını (Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct)
 huggingface-hub>=0.25.0,<2.0
 torch>=2.5.0
-torchvision>=0.20.0
-transformers>=4.46.0
+transformers>=4.51.0
 accelerate>=0.34.0
 bitsandbytes>=0.44.0
 sentence-transformers>=5.0.0
 
-# Belge İşleme & Web Araçları
+# Ultra Hızlı Belge İşleme & Web Araçları (Görsel/Vision kütüphanesi içermez)
+pymupdf>=1.24.0
 pypdf>=5.0.0
 python-docx>=1.1.0
 duckduckgo-search>=7.0.0
-pillow>=10.0.0
 
 # Test ve Raporlama
 pytest>=8.0.0
