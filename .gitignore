@@ -8,27 +8,29 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
-.venv/
-venv/
-env/
+.ipynb_checkpoints/
 .pytest_cache/
 .coverage
+htmlcov/
 
-# Hugging Face ve model önbellekleri
+venv/
+.venv/
+env/
+
+# Hugging Face, model ağırlıkları ve yerel çıktılar
 .cache/
 .hf_cache/
 huggingface/
 *.safetensors
 *.bin
+outputs/
 
-# Notebook, yedek ve geçici dosyalar
-.ipynb_checkpoints/
-*.log
-*.tmp
-*_backup.txt
-
-# İşletim sistemi ve IDE dosyaları
+# İşletim sistemi, yedek ve geçici dosyalar
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+*.log
+*.tmp
+*.bak
+*_backup.txt

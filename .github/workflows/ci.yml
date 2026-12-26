@@ -46,7 +46,7 @@ jobs:
           v1 = json.loads(v1_path.read_text(encoding="utf-8"))
           assert isinstance(v1.get("cells"), list) and len(v1["cells"]) >= 8
           v1_text = json.dumps(v1)
-          for req in ("BILGEM-AI/Bilge-embedding-1B", "unsloth/Qwen3-14B-bnb-4bit", "unsloth/Qwen3-8B-bnb-4bit", "bilge_ground_check", "resolve_thinking_effort"):
+          for req in ("bilgem_core", "BilgemPlatform", "HardwareManager", "build_gradio_app"):
               assert req in v1_text, f"Missing {req} in bilgem_v1.ipynb"
           for idx, cell in enumerate(v1["cells"]):
               if cell["cell_type"] == "code":

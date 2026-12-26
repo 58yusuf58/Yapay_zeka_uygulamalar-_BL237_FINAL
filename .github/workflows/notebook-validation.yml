@@ -1,0 +1,88 @@
+name: Notebook & Core Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Notebook JSON/AST, Core Tests & Security Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight CPU test dependencies
+        run: |
+          pip install -q pytest pydantic torch --index-url https://download.pytorch.org/whl/cpu || pip install -q pytest pydantic torch
+          pip install -q pymupdf pypdf python-docx httpx beautifulsoup4 sympy psutil pillow fpdf2
+
+      - name: Compile Python modules
+        run: |
+          python -m py_compile bilgem_core/*.py backend/*.py tests/*.py
+
+      - name: Validate bilgem_v1.ipynb (JSON, AST, clean outputs & metadata)
+        run: |
+          python - <<'PY'
+          import ast
+          import json
+          import pathlib
+
+          nb_path = pathlib.Path("bilgem_v1.ipynb")
+          nb = json.loads(nb_path.read_text(encoding="utf-8"))
+          assert nb.get("nbformat") == 4
+          assert isinstance(nb.get("metadata"), dict) and "kernelspec" in nb["metadata"]
+          cells = nb.get("cells", [])
+          assert len(cells) >= 6
+
+          for idx, cell in enumerate(cells):
+              if cell["cell_type"] == "code":
+                  assert cell.get("outputs") == [], f"Cell {idx} outputs not clean"
+                  assert cell.get("execution_count") is None, f"Cell {idx} execution_count not null"
+                  src = "".join(cell["source"])
+                  py_lines = [ln for ln in src.splitlines() if not ln.lstrip().startswith(("%%", "%", "!"))]
+                  ast.parse("\n".join(py_lines), filename=f"bilgem_v1_cell_{idx}.py")
+          print(f"bilgem_v1.ipynb validated ({len(cells)} cells, AST + JSON + clean outputs OK).")
+          PY
+
+      - name: Run modular bilgem_core test suite (CPU-safe)
+        run: |
+          pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py
+
+      - name: Scan for secrets, tokens, and local paths
+        run: |
+          python - <<'PY'
+          import pathlib
+          import re
+
+          patterns = [
+              r"hf_[A-Za-z0-9]{10,}",
+              r"sk-[A-Za-z0-9]{15,}",
+              r"ghp_[A-Za-z0-9]{20,}",
+              r"AIza[0-9A-Za-z\-_]{20,}",
+              r"AKIA[0-9A-Z]{16}",
+              r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY",
+              r"HF_TOKEN\s*=\s*hf_",
+              r"[A-Za-z]:\\Users\\",
+          ]
+          skip_dirs = {".git", ".venv", "__pycache__", ".pytest_cache"}
+          skip_ext = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".pyc"}
+          hits = []
+          for p in pathlib.Path(".").rglob("*"):
+              if not p.is_file() or any(d in p.parts for d in skip_dirs) or p.suffix.lower() in skip_ext:
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for pat in patterns:
+                  if re.search(pat, txt):
+                      hits.append((str(p), pat))
+          assert not hits, f"Secret/PII leak detected: {hits}"
+          print("Security scan passed (0 leaks).")
+          PY
