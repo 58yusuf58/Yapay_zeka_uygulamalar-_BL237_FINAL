@@ -1,8 +1,10 @@
 """
-BİLGEM AI v3.2 (%100 BİLGE) — Asenkron FastAPI Ana Uygulaması.
+BİLGEM AI v4.0 Pro (%100 BİLGE) — Asenkron FastAPI Ana Uygulaması.
 
 Özellikler:
 - Pre-Load Mimarisi: Bilge-embedding-1B (FP16) + OrkhonAI/Tigin-9B-Instruct (4-bit NF4)
+- Çok Turlu Hafıza (Sliding Window Memory): Oturum başına son 6–8 mesaj bağlamı
+- 4 Tek Tıkla Asistan Modu: genel | analist | kodlama | ozetleyici
 - PyMuPDF (fitz) öncelikli ultra hızlı belge okuma (PDF/DOCX/TXT/MD/CSV) ve toplu vektörleştirme
 - 4 rotalı akıllı router (chat | rag | code | web) — görsel/Vision kodları içermez
 - Gerçek zamanlı SSE Streaming + önbelleksiz modern karanlık tema web arayüzü
@@ -20,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.bilge_engine import BilgeEngine
+from backend.bilge_engine import ASSISTANT_MODES, BilgeEngine
 from backend.config import PROJECT_ROOT, settings
 from backend.document_store import PDF_ENGINE, SUPPORTED_EXTENSIONS, DocumentStore
 from backend.schemas import (
@@ -49,7 +51,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="TÜBİTAK Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct (%100 BİLGE) Belge & Sohbet Asistanı",
+    description="TÜBİTAK Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct (%100 BİLGE) v4.0 Pro Asistan",
     lifespan=lifespan,
 )
 
@@ -69,7 +71,7 @@ if FRONTEND_DIR.exists():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
-    """Ana sayfada modern karanlık tema arayüzünü önbelleksiz sunar (her zaman güncel v3.2)."""
+    """Ana sayfada modern karanlık tema arayüzünü önbelleksiz sunar (her zaman güncel v4.0 Pro)."""
     index_file = FRONTEND_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Frontend dosyası bulunamadı.")
@@ -103,6 +105,23 @@ async def health_check() -> HealthResponse:
         config=settings.safe_public_dict(),
         server_time_tr=f"{get_tr_date_str()} {get_tr_time_str()}",
     )
+
+
+@app.get("/api/modes")
+async def list_modes():
+    """Tek tıkla seçilebilen 4 asistan modunun genel yapılandırmasını döndürür."""
+    return {
+        "modes": [
+            {
+                "id": cfg["id"],
+                "label": cfg["label"],
+                "icon": cfg["icon"],
+                "description": cfg["description"],
+                "temperature": cfg["temperature"],
+            }
+            for cfg in ASSISTANT_MODES.values()
+        ]
+    }
 
 
 @app.post("/api/attachments/prepare", response_model=AttachmentPrepareResponse)
@@ -166,7 +185,7 @@ def _validate_chat_request(req: ChatRequest) -> str:
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(req: ChatRequest) -> ChatResponse:
-    """Tek JSON yanıtı döndüren asenkron %100 BİLGE sohbet uç noktası."""
+    """Tek JSON yanıtı döndüren asenkron %100 BİLGE v4.0 Pro sohbet uç noktası."""
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
     cleaned = _validate_chat_request(req)
@@ -177,6 +196,9 @@ async def chat_endpoint(req: ChatRequest) -> ChatResponse:
             min_score=req.min_score,
             use_web=req.use_web,
             attached_doc_source=req.attached_doc_source,
+            history=req.history,
+            session_id=req.session_id,
+            mode=req.mode,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -199,6 +221,9 @@ async def chat_stream_endpoint(req: ChatRequest) -> StreamingResponse:
             min_score=req.min_score,
             use_web=req.use_web,
             attached_doc_source=req.attached_doc_source,
+            history=req.history,
+            session_id=req.session_id,
+            mode=req.mode,
         ),
         media_type="text/event-stream",
         headers={

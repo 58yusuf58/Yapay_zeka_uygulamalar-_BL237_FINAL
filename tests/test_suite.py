@@ -1,5 +1,5 @@
 """
-BİLGEM AI v3.2 (%100 BİLGE) — 15 Senaryolu Otomatik Test Paketi.
+BİLGEM AI v4.0 Pro (%100 BİLGE) — 20 Senaryolu Otomatik Test Paketi.
 
 Çalıştırma:
     pytest -v tests/test_suite.py
@@ -22,7 +22,13 @@ from fpdf import FPDF
 # Testlerin yerel CPU ortamında deterministik ve hızlı çalışması için hafif mod
 os.environ.setdefault("BILGE_MODE", "local_light")
 
-from backend.bilge_engine import SYSTEM_PROMPT_TR, VALID_ROUTES  # noqa: E402
+from backend import bilge_engine as bilge_engine_mod  # noqa: E402
+from backend.bilge_engine import (  # noqa: E402
+    ASSISTANT_MODES,
+    SYSTEM_PROMPT_TR,
+    VALID_MODES,
+    VALID_ROUTES,
+)
 from backend.main import app  # noqa: E402
 from backend.tools import safe_math  # noqa: E402
 
@@ -57,8 +63,8 @@ def _make_docx_bytes(paragraphs: List[str]) -> bytes:
     return buf.getvalue()
 
 
-def test_01_health_v32_ui_and_no_secret_leak(client: TestClient):
-    """T01: Sağlık ucu (models_ready, pymupdf), v3.2 (%100 BİLGE) arayüzü ve gizlilik kontrolü."""
+def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
+    """T01: Sağlık ucu (models_ready, pymupdf), v4.0 Pro UI bileşenleri ve sıfır sızıntı kontrolü."""
     res = client.get("/api/health")
     assert res.status_code == 200
     data = res.json()
@@ -66,8 +72,10 @@ def test_01_health_v32_ui_and_no_secret_leak(client: TestClient):
     assert data["models_ready"] is True
     assert data["embedding_ready"] is True
     assert data["pdf_engine"] == "pymupdf"
-    assert data["config"]["app_version"] == "3.2.0"
+    assert data["config"]["app_version"] == "4.0.0"
     assert data["config"]["llm_model"] == "OrkhonAI/Tigin-9B-Instruct"
+    assert data["config"]["auto_rag_threshold"] == 0.45
+    assert data["config"]["history_window_size"] == 8
 
     raw_json = json.dumps(data).lower()
     assert "hf_" not in raw_json
@@ -77,18 +85,32 @@ def test_01_health_v32_ui_and_no_secret_leak(client: TestClient):
     assert ui_res.status_code == 200
     assert "no-store" in ui_res.headers.get("cache-control", "")
     html = ui_res.text
-    assert "v3.2 (%100 BİLGE)" in html
+    assert "v4.0 Pro" in html
+    assert 'id="newChatBtn"' in html
+    assert 'id="chatHistoryList"' in html
+    assert 'id="modeSelector"' in html
     assert 'id="attachBtn"' in html
+    assert 'id="scrollBottomBtn"' in html
     assert 'accept=".pdf,.docx,.txt,.md,.csv"' in html
     assert ".png" not in html.lower()
-    assert "/static/styles.css?v=3.2" in html
-    assert "/static/app.js?v=3.2" in html
-    assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/static/app.js").status_code == 200
+    assert "/static/styles.css?v=4.0" in html
+    assert "/static/app.js?v=4.0" in html
+
+    # Statik CSS & JS dosyalarında v4.0 Pro UX bileşenleri (Accordion, Aksiyonlar, Scroll kilidi, Esc)
+    css_res = client.get("/static/styles.css")
+    js_res = client.get("/static/app.js")
+    assert css_res.status_code == 200 and js_res.status_code == 200
+    assert "sources-accordion" in css_res.text and "100dvh" in css_res.text
+    assert "Kopyalandı ✓" in js_res.text
+    assert "action-regen" in js_res.text
+    assert "exportActiveChatMarkdown" in js_res.text
+    assert "STORAGE_CHATS_KEY" in js_res.text
+    assert "isNearBottom" in js_res.text
 
     assert "Adın BİLGEM AI." in SYSTEM_PROMPT_TR
     assert "Ben Sen..." in SYSTEM_PROMPT_TR
     assert set(VALID_ROUTES) == {"chat", "rag", "code", "web"}
+    assert set(VALID_MODES) == {"genel", "analist", "kodlama", "ozetleyici"}
 
 
 def test_02_normal_turkish_rag_query(client: TestClient):
@@ -187,7 +209,7 @@ def test_05_multiformat_document_upload(client: TestClient):
 
 
 def test_06_reject_unsupported_and_image_uploads(client: TestClient):
-    """T06: Görsel (.png) ve desteklenmeyen (.xyz) / boş dosya yüklemelerinin reddedilmesi."""
+    """T06: Görsel (.png/.jpg) ve desteklenmeyen (.xyz) / boş dosya yüklemelerinin reddedilmesi."""
     bad_files = [
         ("files", ("resim.png", b"\x89PNG\r\n\x1a\nfake", "image/png")),
         ("files", ("zararli.xyz", b"binary-content", "application/octet-stream")),
@@ -198,7 +220,6 @@ def test_06_reject_unsupported_and_image_uploads(client: TestClient):
     detail = res.json()["detail"]
     assert "Desteklenmeyen dosya türü" in detail
 
-    # '+' belge ucu da görsel dosyasını kesinlikle reddetmeli
     prep_img = client.post(
         "/api/attachments/prepare",
         files={"file": ("foto.jpg", b"not-allowed", "image/jpeg")},
@@ -207,12 +228,13 @@ def test_06_reject_unsupported_and_image_uploads(client: TestClient):
     assert "Yalnızca metin/belge formatları desteklenir" in prep_img.json()["detail"]
 
 
-def test_07_invalid_empty_and_oversized_inputs(client: TestClient):
-    """T07: Boş metin, yalnızca boşluk ve 4000 karakter sınırı üstü girdilerin reddedilmesi."""
+def test_07_invalid_empty_oversized_and_bad_mode_inputs(client: TestClient):
+    """T07: Boş metin, boşluk, 4000 karakter sınırı üstü girdi ve geçersiz modun reddedilmesi."""
     assert client.post("/api/chat", json={"message": ""}).status_code == 422
     assert client.post("/api/chat", json={"message": "     "}).status_code == 422
     assert client.post("/api/chat", json={"message": "a" * 4500}).status_code == 422
     assert client.post("/api/chat/stream", json={"message": "   "}).status_code == 422
+    assert client.post("/api/chat", json={"message": "selam", "mode": "gecersiz_mod"}).status_code == 422
 
 
 def test_08_safe_math_and_injection_protection(client: TestClient):
@@ -253,7 +275,7 @@ def test_10_sse_streaming_and_pipeline_stages(client: TestClient):
     with client.stream(
         "POST",
         "/api/chat/stream",
-        json={"message": "Bilge-embedding-1B modeli nedir?", "use_web": False},
+        json={"message": "Bilge-embedding-1B modeli nedir?", "mode": "analist", "use_web": False},
     ) as resp:
         assert resp.status_code == 200
         assert "text/event-stream" in resp.headers.get("content-type", "")
@@ -275,6 +297,7 @@ def test_10_sse_streaming_and_pipeline_stages(client: TestClient):
     assert stages == ["embedding", "retrieval", "generation"]
     assert "Bilge-embedding-1B" in "".join(tokens)
     assert done_payload.get("intent") in VALID_ROUTES
+    assert done_payload.get("mode") == "analist"
     assert done_payload.get("latency_ms", 0) > 0
 
 
@@ -346,7 +369,7 @@ def test_13_casual_chat_router_never_triggers_web_or_rag(client: TestClient):
 def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: TestClient):
     """T14: PyMuPDF çok sayfalı PDF + DOCX + TXT toplu belge tarama ve indeksleme hız testi."""
     pages = [
-        f"Sayfa {i}: BILGEM AI v3.2 toplu belge tarama performans testi. "
+        f"Sayfa {i}: BILGEM AI v4.0 Pro toplu belge tarama performans testi. "
         f"PyMuPDF fitz motoru saniyeler degil milisaniyeler icinde metin cikarir. " * 6
         for i in range(1, 9)
     ]
@@ -376,7 +399,6 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
     assert data["read_ms"] >= 0 and data["index_ms"] >= 0
     assert elapsed_ms < 2500.0, f"Toplu belge tarama çok yavaş: {elapsed_ms:.1f} ms"
 
-    # 9. sayfadaki özel bilginin hızlıca geri getirildiğini doğrula
     q = client.post(
         "/api/chat",
         json={"message": "Tigin-9B-Instruct modeli hangi tabanda geliştirilmiş ve nasıl çalışır?", "use_web": False},
@@ -387,7 +409,7 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
 
 
 def test_15_chat_plus_pdf_attachment_and_code_route(client: TestClient):
-    """T15: '+' butonu PDF eklentisi (okuma/indeksleme ms) ve 4. rota olan 'code' testi."""
+    """T15: '+' butonu PDF eklentisi (okuma/indeksleme ms) ve 'code' rotası testi."""
     pdf_bytes = _make_pdf_bytes(
         ["BL237 Ozel Belge: PyMuPDF ve Bilge-embedding-1B birlikte milisaniyeler icinde indeksleme yapar."]
     )
@@ -414,7 +436,6 @@ def test_15_chat_plus_pdf_attachment_and_code_route(client: TestClient):
     assert res.json()["intent"] == "rag"
     assert "PyMuPDF" in res.json()["answer"]
 
-    # Kodlama rotası ('code') — Python + canlı önizlenebilir HTML
     r_py = client.post("/api/chat", json={"message": "Python ile Bilge-embedding-1B kod örneği yaz", "use_web": True})
     assert r_py.status_code == 200 and r_py.json()["intent"] == "code" and "```python" in r_py.json()["answer"]
     r_html = client.post("/api/chat", json={"message": "Cam efektli modern bir HTML ve CSS kart kodu yaz", "use_web": True})
@@ -422,8 +443,7 @@ def test_15_chat_plus_pdf_attachment_and_code_route(client: TestClient):
 
 
 def test_16_lol_game_question_no_database_refusal_and_web_synthesis(client: TestClient):
-    """T16: 'LoL oyununu biliyor musun?' — 'veritabanı yok' demeden anlamlı Türkçe yanıt ve web sentezi."""
-    # 1) Web açıkken temel web/Wikipedia taraması + doğal Türkçe sentez
+    """T16: 'LoL oyununu biliyor musun?' — Akıllı web sentezi + sıfır veritabanı reddi."""
     r_web = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": True})
     assert r_web.status_code == 200
     d_web = r_web.json()
@@ -434,7 +454,6 @@ def test_16_lol_game_question_no_database_refusal_and_web_synthesis(client: Test
     if d_web["intent"] == "web":
         assert len(d_web["sources"]) >= 1
 
-    # 2) Web kapalıyken bile asla RAG reddi vermeden doğrudan chat yanıtı dönmeli
     r_off = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": False})
     assert r_off.status_code == 200
     d_off = r_off.json()
@@ -445,7 +464,7 @@ def test_16_lol_game_question_no_database_refusal_and_web_synthesis(client: Test
 
 
 def test_17_free_casual_chat_and_general_questions_never_blocked(client: TestClient):
-    """T17: 'naber, bugün ne yapalım?', 'film öner', 'satranç açılışları neler?' RAG reddine takılmamalı."""
+    """T17: 'naber?', 'film öner', 'satranç açılışları neler?' — RAG reddine takılmadan doğal Türkçe sohbet."""
     for prompt in (
         "naber, bugün ne yapalım?",
         "film öner",
@@ -460,3 +479,121 @@ def test_17_free_casual_chat_and_general_questions_never_blocked(client: TestCli
         assert "veritabanı" not in low and "bilgi havuzunda" not in low and "bulunamadı" not in low
         assert len(data["answer"]) > 30
 
+
+def test_18_multiturn_sliding_window_memory(client: TestClient):
+    """T18: Çok turlu kayan pencere hafızası (önceki kodu güncelle, daha kısa anlat, ad hatırlama, 8 mesaj sınırı)."""
+    sid = "pytest_memory_session_v4"
+
+    # Tur 1: Python kodu üret
+    t1 = client.post(
+        "/api/chat",
+        json={"message": "Python ile asal sayı kontrolü yapan fonksiyon yaz", "session_id": sid, "mode": "kodlama", "use_web": False},
+    )
+    assert t1.status_code == 200
+    d1 = t1.json()
+    assert d1["intent"] == "code"
+    assert "```python" in d1["answer"]
+    assert d1["history_used"] == 0
+
+    # Tur 2: "az önce yazdığın kodu güncelle" -> oturum hafızasından önceki Python kodunu hatırlamalı
+    t2 = client.post(
+        "/api/chat",
+        json={"message": "az önce yazdığın kodu güncelle, hata kontrolü ekle", "session_id": sid, "mode": "kodlama", "use_web": False},
+    )
+    assert t2.status_code == 200
+    d2 = t2.json()
+    assert d2["intent"] == "code"
+    assert d2["history_used"] == 2
+    assert "```python" in d2["answer"]
+    assert "asal_mi" in d2["answer"]
+
+    # Tur 3: "bunu biraz daha kısa anlat" -> önceki yanıtı hatırlayıp kısa özet sunmalı
+    t3 = client.post(
+        "/api/chat",
+        json={"message": "bunu biraz daha kısa anlat", "session_id": sid, "mode": "genel", "use_web": False},
+    )
+    assert t3.status_code == 200
+    d3 = t3.json()
+    assert d3["intent"] == "chat"
+    assert d3["history_used"] == 4
+    assert len(d3["answer"]) < len(d2["answer"])
+
+    # İstemci history ile isim hatırlama + 8 mesajlık kayan pencere sınırı (14 mesaj gönder -> 8 kullanılır)
+    long_history = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"Geçmiş mesaj {i}"}
+        for i in range(12)
+    ]
+    long_history.append({"role": "user", "content": "Benim adım Yusuf, bilgisayar mühendisliği öğrencisiyim."})
+    long_history.append({"role": "assistant", "content": "Memnun oldum Yusuf!"})
+    t4 = client.post(
+        "/api/chat",
+        json={"message": "Benim adım neydi?", "history": long_history, "use_web": False},
+    )
+    assert t4.status_code == 200
+    d4 = t4.json()
+    assert d4["history_used"] == 8
+    assert "Yusuf" in d4["answer"]
+
+
+def test_19_four_assistant_persona_modes(client: TestClient):
+    """T19: 4 Tek Tıkla Asistan Modu (Genel, Analist, Kodlama, Özetleyici) prompt, temperature ve davranış testi."""
+    modes_res = client.get("/api/modes")
+    assert modes_res.status_code == 200
+    ids = {m["id"] for m in modes_res.json()["modes"]}
+    assert ids == {"genel", "analist", "kodlama", "ozetleyici"}
+
+    # Her modun kendine özgü optimize temperature ve system_prompt değerleri olmalı
+    assert ASSISTANT_MODES["kodlama"]["temperature"] <= 0.25
+    assert ASSISTANT_MODES["analist"]["temperature"] <= 0.30
+    assert ASSISTANT_MODES["genel"]["temperature"] >= 0.45
+    assert len({m["system_prompt"] for m in ASSISTANT_MODES.values()}) == 4
+
+    # Özetleyici modu -> kısa madde madde ('- ') çıktı
+    r_ozet = client.post(
+        "/api/chat",
+        json={"message": "kendini tanıt", "mode": "ozetleyici", "use_web": False},
+    )
+    assert r_ozet.status_code == 200
+    d_ozet = r_ozet.json()
+    assert d_ozet["mode"] == "ozetleyici"
+    assert any(ln.strip().startswith("- ") for ln in d_ozet["answer"].splitlines())
+
+    # Kodlama modu -> 'fibonacci python' gibi istekleri doğrudan code rotasına yönlendirir
+    r_kod = client.post(
+        "/api/chat",
+        json={"message": "Python fibonacci fonksiyonu", "mode": "kodlama", "use_web": False},
+    )
+    assert r_kod.status_code == 200
+    assert r_kod.json()["mode"] == "kodlama"
+    assert r_kod.json()["intent"] == "code"
+    assert "```python" in r_kod.json()["answer"]
+
+    # Analist modu -> yapılandırılmış belge analizi başlığı & kaynaklar
+    r_an = client.post(
+        "/api/chat",
+        json={"message": "1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?", "mode": "analist", "use_web": False},
+    )
+    assert r_an.status_code == 200
+    assert r_an.json()["mode"] == "analist"
+    assert r_an.json()["intent"] == "rag"
+    assert "Belge Analizi" in r_an.json()["answer"]
+
+
+def test_20_web_timeout_graceful_fallback_and_router_separation(client: TestClient, monkeypatch):
+    """T20: Web araması zaman aşımına uğradığında hata vermeden modelin kendi bilgisiyle devam etmesi."""
+    async def _simulated_timeout(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(bilge_engine_mod, "web_search_candidates", _simulated_timeout)
+
+    res = client.post(
+        "/api/chat",
+        json={"message": "LoL oyununu biliyor musun?", "use_web": True},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["intent"] == "chat"
+    assert data["sources"] == []
+    low = data["answer"].lower()
+    assert "league of legends" in low
+    assert "veritabanı" not in low and "bulunamadı" not in low and "hata" not in low

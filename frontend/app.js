@@ -1,23 +1,58 @@
 /**
- * BİLGEM AI v3.2 (%100 BİLGE) — Hızlı Belge Tarama & Streaming İstemcisi
+ * BİLGEM AI v4.0 Pro (%100 BİLGE) — Profesyonel Çoklu Sohbet & Streaming İstemcisi
  *
  * Özellikler:
- * - Yuvarlak '+' butonu ile yalnızca belge (PDF, DOCX, TXT, MD, CSV) ekleme
- * - Yüklenen belgenin okuma & indeksleme süresini (ms) kapatılabilir (x) çipte gösterme
- * - Highlight.js sözdizimi renklendirme, dil etiketi, 'Kopyala' ve HTML/CSS/JS için 'Önizle'
- * - FastAPI /api/chat/stream üzerinden gerçek zamanlı SSE streaming ve 3 aşamalı BİLGE durum çubuğu
+ * 1. Çoklu Sohbet Geçmişi (Multi-Chat · LocalStorage) — yeni sohbet, geçiş, silme
+ * 2. Hoş Geldin Ekranı & 4 Hızlı Başlangıç Kartı
+ * 3. Tek Tıkla 4 Asistan Modu (Genel, Analist, Kodlama, Özetleyici)
+ * 4. Mesaj Aksiyon Çubuğu (Kopyala + "Kopyalandı ✓", Yeniden Üret, Sohbeti İndir .md)
+ * 5. Akıllı Kaynak Kartları (Varsayılan kapalı açılır-kapanır Accordion)
+ * 6. Klavye Kısayolları (Enter, Shift+Enter, Esc) & Akıllı Scroll Kilidi
+ * 7. '+' Belge Ekleme (yalnızca PDF, DOCX, TXT, MD, CSV) & Highlight.js + Canlı Önizle
  */
 
+const STORAGE_CHATS_KEY = "bilgem_ai_v4_chats";
+const STORAGE_ACTIVE_KEY = "bilgem_ai_v4_active_chat";
+
+const MODE_META = {
+  genel: {
+    label: "Genel",
+    icon: "💬",
+    placeholder: "BİLGEM AI'ya bir şey sorun veya + ile PDF / DOCX / TXT belge ekleyin...",
+  },
+  analist: {
+    label: "Analist",
+    icon: "📄",
+    placeholder: "Belge / PDF sorunuzu yazın veya + ile dosya ekleyip kaynaklı analiz alın...",
+  },
+  kodlama: {
+    label: "Kodlama",
+    icon: "💻",
+    placeholder: "Yazmak veya güncellemek istediğiniz kodu tarif edin (Python, HTML/CSS/JS, C#)...",
+  },
+  ozetleyici: {
+    label: "Özetleyici",
+    icon: "⚡",
+    placeholder: "Kısa ve madde madde özetlenmesini istediğiniz konuyu veya metni yazın...",
+  },
+};
+
 const state = {
-  history: [],
+  chats: [],
+  activeChatId: null,
+  activeMode: "genel",
   isStreaming: false,
   abortController: null,
   pendingDoc: null, // { filename, source_name, chunks_added, read_ms, index_ms, total_ms, pdf_engine }
+  autoScroll: true,
 };
 
 const el = {
   sidebar: document.getElementById("sidebar"),
   mobileMenuBtn: document.getElementById("mobileMenuBtn"),
+  newChatBtn: document.getElementById("newChatBtn"),
+  chatCountBadge: document.getElementById("chatCountBadge"),
+  chatHistoryList: document.getElementById("chatHistoryList"),
   healthDot: document.getElementById("healthDot"),
   healthText: document.getElementById("healthText"),
   engineChip: document.getElementById("engineChip"),
@@ -40,8 +75,11 @@ const el = {
   resetDocsBtn: document.getElementById("resetDocsBtn"),
   clearChatBtn: document.getElementById("clearChatBtn"),
   chatScroll: document.getElementById("chatScroll"),
+  scrollBottomBtn: document.getElementById("scrollBottomBtn"),
   welcomeCard: document.getElementById("welcomeCard"),
   messagesList: document.getElementById("messagesList"),
+  modeSelector: document.getElementById("modeSelector"),
+  modePills: Array.from(document.querySelectorAll(".mode-pill")),
   chatForm: document.getElementById("chatForm"),
   attachBtn: document.getElementById("attachBtn"),
   chatAttachInput: document.getElementById("chatAttachInput"),
@@ -57,6 +95,10 @@ const el = {
 };
 
 // =========================== YARDIMCI FONKSİYONLAR ===========================
+
+function generateId() {
+  return `chat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
 
 function escapeHtml(str) {
   return String(str)
@@ -208,9 +250,30 @@ function setPipelineStage(activeStage) {
   });
 }
 
-function scrollToBottom(instant = false) {
+// =========================== AKILLI SCROLL KİLİDİ ===========================
+
+function isNearBottom(threshold = 64) {
+  if (!el.chatScroll) return true;
+  const { scrollHeight, scrollTop, clientHeight } = el.chatScroll;
+  return scrollHeight - scrollTop - clientHeight <= threshold;
+}
+
+function updateScrollButton() {
+  if (!el.scrollBottomBtn) return;
+  const shouldShow = !state.autoScroll && el.messagesList.children.length > 0;
+  el.scrollBottomBtn.classList.toggle("hidden", !shouldShow);
+}
+
+function scrollToBottom(instant = false, force = false) {
   if (!el.chatScroll) return;
+  if (!force && !state.autoScroll) return;
+  if (force) {
+    state.autoScroll = true;
+    updateScrollButton();
+  }
+
   const applyScroll = () => {
+    if (!force && !state.autoScroll) return;
     if (instant) {
       const prev = el.chatScroll.style.scrollBehavior;
       el.chatScroll.style.scrollBehavior = "auto";
@@ -222,6 +285,201 @@ function scrollToBottom(instant = false) {
   };
   applyScroll();
   requestAnimationFrame(applyScroll);
+}
+
+// =========================== ÇOKLU SOHBET YÖNETİMİ (LocalStorage) ===========================
+
+function getActiveChat() {
+  return state.chats.find((c) => c.id === state.activeChatId) || null;
+}
+
+function saveChatsToStorage() {
+  try {
+    localStorage.setItem(STORAGE_CHATS_KEY, JSON.stringify(state.chats));
+    if (state.activeChatId) {
+      localStorage.setItem(STORAGE_ACTIVE_KEY, state.activeChatId);
+    }
+  } catch {
+    // Depolama kotası aşılırsa sessizce geç
+  }
+}
+
+function createChatSession(initialMode = state.activeMode) {
+  const chat = {
+    id: generateId(),
+    title: "Yeni Sohbet",
+    mode: initialMode || "genel",
+    updatedAt: Date.now(),
+    messages: [], // { role, content, doc?, meta?, sources?, origin?, mode? }
+  };
+  state.chats.unshift(chat);
+  state.activeChatId = chat.id;
+  saveChatsToStorage();
+  return chat;
+}
+
+function loadChatsFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_CHATS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      state.chats = parsed;
+      const savedActive = localStorage.getItem(STORAGE_ACTIVE_KEY);
+      state.activeChatId = state.chats.some((c) => c.id === savedActive)
+        ? savedActive
+        : state.chats[0].id;
+    } else {
+      createChatSession("genel");
+    }
+  } catch {
+    state.chats = [];
+    createChatSession("genel");
+  }
+}
+
+function renderChatHistorySidebar() {
+  el.chatHistoryList.innerHTML = "";
+  el.chatCountBadge.textContent = `${state.chats.length} sohbet`;
+
+  for (const chat of state.chats) {
+    const item = document.createElement("div");
+    item.className = `chat-item${chat.id === state.activeChatId ? " active" : ""}`;
+    item.dataset.chatId = chat.id;
+    const msgCount = chat.messages.length;
+    const modeIcon = (MODE_META[chat.mode] || MODE_META.genel).icon;
+    const subLabel = msgCount > 0 ? `${modeIcon} ${msgCount} mesaj` : `${modeIcon} Boş sohbet`;
+
+    item.innerHTML = `
+      <div class="chat-item-main">
+        <span class="chat-item-title" title="${escapeHtml(chat.title)}">${escapeHtml(chat.title)}</span>
+        <span class="chat-item-sub">${subLabel}</span>
+      </div>
+      <button type="button" class="chat-del-btn" title="Sohbeti sil" aria-label="Sohbeti sil">✕</button>
+    `;
+
+    item.addEventListener("click", (ev) => {
+      if (ev.target.closest(".chat-del-btn")) return;
+      if (state.isStreaming) return;
+      switchChat(chat.id);
+    });
+
+    item.querySelector(".chat-del-btn").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (state.isStreaming) return;
+      deleteChat(chat.id);
+    });
+
+    el.chatHistoryList.appendChild(item);
+  }
+}
+
+function switchChat(chatId) {
+  const target = state.chats.find((c) => c.id === chatId);
+  if (!target) return;
+  state.activeChatId = target.id;
+  setActiveMode(target.mode || "genel", false);
+  saveChatsToStorage();
+  renderChatHistorySidebar();
+  renderActiveChatMessages();
+  el.sidebar.classList.remove("open");
+}
+
+function deleteChat(chatId) {
+  state.chats = state.chats.filter((c) => c.id !== chatId);
+  if (state.chats.length === 0) {
+    createChatSession(state.activeMode);
+  } else if (state.activeChatId === chatId) {
+    state.activeChatId = state.chats[0].id;
+  }
+  saveChatsToStorage();
+  renderChatHistorySidebar();
+  renderActiveChatMessages();
+}
+
+function buildApiHistoryFromChat(chat, upToIndex = null) {
+  if (!chat) return [];
+  const slice = upToIndex === null ? chat.messages : chat.messages.slice(0, upToIndex);
+  return slice
+    .filter((m) => (m.role === "user" || m.role === "assistant") && m.content)
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.content }));
+}
+
+function exportActiveChatMarkdown() {
+  const chat = getActiveChat();
+  if (!chat || chat.messages.length === 0) return;
+
+  const nowStr = new Date().toLocaleString("tr-TR");
+  const lines = [
+    `# BİLGEM AI v4.0 Pro — Sohbet Kaydı`,
+    "",
+    `- **Başlık:** ${chat.title}`,
+    `- **Asistan Modu:** ${(MODE_META[chat.mode] || MODE_META.genel).label}`,
+    `- **Dışa Aktarım:** ${nowStr}`,
+    "",
+    "---",
+    "",
+  ];
+
+  for (const m of chat.messages) {
+    if (m.role === "user") {
+      lines.push(`## 👤 Kullanıcı`, "");
+      if (m.doc && m.doc.filename) {
+        lines.push(`> 📎 Ekli Belge: \`${m.doc.filename}\``, "");
+      }
+      lines.push(m.content, "");
+    } else {
+      lines.push(`## 🤖 BİLGEM AI`, "");
+      lines.push(m.content, "");
+      if (m.sources && m.sources.length > 0) {
+        lines.push(`**Kullanılan Kaynaklar (${m.sources.length}):**`);
+        m.sources.forEach((s, idx) => {
+          lines.push(`- [${idx + 1}] **${s.source}** (%${Math.round(s.score * 100)})`);
+        });
+        lines.push("");
+      }
+    }
+    lines.push("---", "");
+  }
+
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const safeSlug = (chat.title || "sohbet")
+    .toLowerCase()
+    .replace(/[^a-z0-9çğıöşü]+/gi, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36) || "sohbet";
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `bilgem-ai-${safeSlug}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// =========================== ASİSTAN MODU SEÇİCİ ===========================
+
+function setActiveMode(modeId, persistOnChat = true) {
+  const valid = MODE_META[modeId] ? modeId : "genel";
+  state.activeMode = valid;
+
+  el.modePills.forEach((pill) => {
+    const isAct = pill.dataset.mode === valid;
+    pill.classList.toggle("active", isAct);
+    pill.setAttribute("aria-checked", isAct ? "true" : "false");
+  });
+
+  el.messageInput.placeholder = MODE_META[valid].placeholder;
+
+  if (persistOnChat) {
+    const chat = getActiveChat();
+    if (chat) {
+      chat.mode = valid;
+      saveChatsToStorage();
+      renderChatHistorySidebar();
+    }
+  }
 }
 
 // =========================== '+' BELGE EKLENTİ YÖNETİMİ ===========================
@@ -365,9 +623,9 @@ async function uploadSelectedFiles(fileList) {
   }
 }
 
-// =========================== SOHBET & SSE STREAMING ===========================
+// =========================== MESAJ RENDER & AKSİYON ÇUBUĞU ===========================
 
-function appendUserMessage(text, doc) {
+function appendUserMessageDom(text, doc) {
   el.welcomeCard.classList.add("hidden");
   const row = document.createElement("div");
   row.className = "msg-row user";
@@ -379,34 +637,15 @@ function appendUserMessage(text, doc) {
   const displayText = text || "Bu belgeyi özetle.";
   row.innerHTML = `<div class="msg-bubble">${attachHtml}${escapeHtml(displayText).replace(/\n/g, "<br>")}</div>`;
   el.messagesList.appendChild(row);
-  scrollToBottom();
+  return row;
 }
 
-function createAssistantMessageShell() {
-  const row = document.createElement("div");
-  row.className = "msg-row assistant";
-  row.innerHTML = `
-    <div class="msg-avatar">B</div>
-    <div class="msg-bubble">
-      <div class="msg-meta hidden"></div>
-      <div class="md-body">
-        <div class="typing-dots"><span></span><span></span><span></span></div>
-      </div>
-      <div class="sources-box hidden"></div>
-    </div>
-  `;
-  el.messagesList.appendChild(row);
-  scrollToBottom();
-  return {
-    row,
-    metaEl: row.querySelector(".msg-meta"),
-    bodyEl: row.querySelector(".md-body"),
-    sourcesEl: row.querySelector(".sources-box"),
-  };
-}
-
-function renderSourcesBox(sourcesEl, sources, origin) {
-  if (!sources || sources.length === 0) return;
+function renderSourcesAccordion(sourcesEl, sources, origin) {
+  if (!sources || sources.length === 0) {
+    sourcesEl.innerHTML = "";
+    sourcesEl.classList.add("hidden");
+    return;
+  }
   sourcesEl.classList.remove("hidden");
   const cardsHtml = sources
     .map(
@@ -421,40 +660,132 @@ function renderSourcesBox(sourcesEl, sources, origin) {
     )
     .join("");
 
+  // Varsayılan KAPALI (open özniteliği yok) açılır-kapanır kaynak çekmecesi
   sourcesEl.innerHTML = `
-    <div class="sources-title">Kaynaklar · ${escapeHtml(origin || "BİLGE RAG")}</div>
-    <div class="sources-grid">${cardsHtml}</div>
+    <details class="sources-accordion">
+      <summary class="sources-summary">
+        <span class="sources-summary-left">
+          <span>📚 ${sources.length} Kaynak Kullanıldı</span>
+          <span class="sources-caret">▾</span>
+        </span>
+        <span class="sources-origin-pill">${escapeHtml(origin || "BİLGE RAG")}</span>
+      </summary>
+      <div class="sources-grid">${cardsHtml}</div>
+    </details>
   `;
 }
 
-async function sendMessage(rawText) {
-  const text = rawText.trim();
-  const doc = state.pendingDoc;
-  if ((!text && !doc) || state.isStreaming) return;
+function renderMessageActionsBar(actionsEl, rawMarkdown, msgIndex) {
+  actionsEl.classList.remove("hidden");
+  const encoded = encodeURIComponent(rawMarkdown || "");
+  actionsEl.innerHTML = `
+    <button type="button" class="msg-action-btn action-copy" data-text="${encoded}" title="Yanıtı panoya kopyala">
+      <span>📋</span><span class="action-label">Kopyala</span>
+    </button>
+    <button type="button" class="msg-action-btn action-regen" data-msg-index="${msgIndex}" title="Bu yanıtı yeniden üret">
+      <span>↻</span><span>Yeniden Üret</span>
+    </button>
+    <button type="button" class="msg-action-btn action-export" title="Tüm sohbeti Markdown (.md) olarak indir">
+      <span>⬇</span><span>Sohbeti İndir (.md)</span>
+    </button>
+  `;
+}
 
+function createAssistantMessageShell() {
+  const row = document.createElement("div");
+  row.className = "msg-row assistant";
+  row.innerHTML = `
+    <div class="msg-avatar">B</div>
+    <div class="msg-bubble">
+      <div class="msg-meta hidden"></div>
+      <div class="md-body">
+        <div class="typing-dots"><span></span><span></span><span></span></div>
+      </div>
+      <div class="sources-box hidden"></div>
+      <div class="msg-actions hidden"></div>
+    </div>
+  `;
+  el.messagesList.appendChild(row);
+  return {
+    row,
+    metaEl: row.querySelector(".msg-meta"),
+    bodyEl: row.querySelector(".md-body"),
+    sourcesEl: row.querySelector(".sources-box"),
+    actionsEl: row.querySelector(".msg-actions"),
+  };
+}
+
+function renderMetaTags(metaEl, meta) {
+  if (!meta) return;
+  metaEl.classList.remove("hidden");
+  const modeInfo = MODE_META[meta.mode || "genel"] || MODE_META.genel;
+  const parts = [];
+  if (meta.intent) {
+    parts.push(`<span class="meta-tag">BİLGE Router → ${escapeHtml(meta.intent)} (${meta.intent_score ?? ""})</span>`);
+  }
+  parts.push(`<span class="meta-tag mode-tag">${modeInfo.icon} ${escapeHtml(modeInfo.label)}</span>`);
+  if (meta.latency_ms !== undefined && meta.latency_ms !== null) {
+    parts.push(`<span class="meta-tag time-tag">⚡ ${Math.round(meta.latency_ms)} ms</span>`);
+  }
+  metaEl.innerHTML = parts.join("");
+}
+
+function renderActiveChatMessages() {
+  const chat = getActiveChat();
+  el.messagesList.innerHTML = "";
+  setPipelineStage("idle");
+  el.latencyVal.textContent = "— ms";
+
+  if (!chat || chat.messages.length === 0) {
+    el.welcomeCard.classList.remove("hidden");
+    state.autoScroll = true;
+    updateScrollButton();
+    return;
+  }
+
+  el.welcomeCard.classList.add("hidden");
+  chat.messages.forEach((m, idx) => {
+    if (m.role === "user") {
+      appendUserMessageDom(m.content, m.doc || null);
+    } else {
+      const shell = createAssistantMessageShell();
+      if (m.meta) renderMetaTags(shell.metaEl, m.meta);
+      shell.bodyEl.innerHTML = renderMarkdown(m.content);
+      if (m.sources && m.sources.length > 0) {
+        renderSourcesAccordion(shell.sourcesEl, m.sources, m.origin);
+      }
+      renderMessageActionsBar(shell.actionsEl, m.content, idx);
+    }
+  });
+  scrollToBottom(true, true);
+}
+
+// =========================== SOHBET & SSE STREAMING ===========================
+
+async function streamAssistantReply({ chat, text, doc, historyPayload, mode }) {
   state.isStreaming = true;
   state.abortController = new AbortController();
-  state.pendingDoc = null;
-  renderAttachmentChip();
-
   el.sendBtn.disabled = true;
   el.attachBtn.disabled = true;
   el.stopBtn.classList.remove("hidden");
-  el.messageInput.value = "";
-  el.messageInput.style.height = "auto";
 
-  appendUserMessage(text, doc);
   const assistant = createAssistantMessageShell();
+  scrollToBottom(false, true);
   setPipelineStage("embedding");
-  el.stageHintText.textContent = "BİLGE Akıllı Router analiz yapıyor...";
+  el.stageHintText.textContent = `BİLGE Akıllı Router analiz yapıyor (${MODE_META[mode].label} modu)...`;
 
   let fullText = "";
+  let latestSources = [];
+  let latestOrigin = "";
+  const latestMeta = { mode };
   const startClient = performance.now();
 
   try {
     const bodyPayload = {
       message: text,
-      history: state.history.slice(-8),
+      history: historyPayload,
+      session_id: chat.id,
+      mode,
       top_k: Number(el.topKSlider.value),
       min_score: Number(el.minScoreSlider.value),
       use_web: Boolean(el.useWebToggle.checked),
@@ -500,9 +831,13 @@ async function sendMessage(rawText) {
           setPipelineStage(payload.stage);
           el.stageHintText.textContent = payload.label || "İşleniyor...";
         } else if (evName === "sources") {
-          assistant.metaEl.classList.remove("hidden");
-          assistant.metaEl.innerHTML = `<span class="meta-tag">BİLGE Router → ${escapeHtml(payload.intent)} (${payload.intent_score})</span>`;
-          renderSourcesBox(assistant.sourcesEl, payload.sources, payload.origin);
+          latestSources = payload.sources || [];
+          latestOrigin = payload.origin || "";
+          latestMeta.intent = payload.intent;
+          latestMeta.intent_score = payload.intent_score;
+          latestMeta.mode = payload.mode || mode;
+          renderMetaTags(assistant.metaEl, latestMeta);
+          renderSourcesAccordion(assistant.sourcesEl, latestSources, latestOrigin);
           scrollToBottom(true);
         } else if (evName === "token") {
           fullText += payload.token || "";
@@ -511,12 +846,14 @@ async function sendMessage(rawText) {
         } else if (evName === "done") {
           setPipelineStage("done");
           const ms = Math.round(payload.latency_ms ?? (performance.now() - startClient));
+          latestMeta.latency_ms = ms;
+          latestMeta.intent = payload.intent || latestMeta.intent;
+          latestMeta.intent_score = payload.intent_score ?? latestMeta.intent_score;
           el.latencyVal.textContent = `${ms} ms`;
           const timings = payload.stage_timings || {};
           el.stageHintText.textContent = `Tamamlandı · Emb ${timings.embedding_ms ?? 0}ms · Ret ${timings.retrieval_ms ?? 0}ms · Gen ${timings.generation_ms ?? 0}ms`;
           assistant.bodyEl.innerHTML = renderMarkdown(fullText);
-          assistant.metaEl.classList.remove("hidden");
-          assistant.metaEl.innerHTML += `<span class="meta-tag time-tag">⚡ ${ms} ms</span>`;
+          renderMetaTags(assistant.metaEl, latestMeta);
           scrollToBottom(false);
         } else if (evName === "error") {
           throw new Error(payload.detail || "Bilinmeyen hata");
@@ -526,14 +863,40 @@ async function sendMessage(rawText) {
 
     if (fullText) {
       assistant.bodyEl.innerHTML = renderMarkdown(fullText);
-      state.history.push({ role: "user", content: text || `[Ekli belge: ${doc?.filename}]` });
-      state.history.push({ role: "assistant", content: fullText });
+      const assistantIdx = chat.messages.length;
+      chat.messages.push({
+        role: "assistant",
+        content: fullText,
+        meta: latestMeta,
+        sources: latestSources,
+        origin: latestOrigin,
+        mode,
+      });
+      chat.updatedAt = Date.now();
+      saveChatsToStorage();
+      renderChatHistorySidebar();
+      renderMessageActionsBar(assistant.actionsEl, fullText, assistantIdx);
     }
   } catch (err) {
     setPipelineStage("idle");
     if (err.name === "AbortError") {
-      assistant.bodyEl.innerHTML = renderMarkdown(fullText || "*Yanıt akışı kullanıcı tarafından durduruldu.*");
-      el.stageHintText.textContent = "Akış durduruldu.";
+      const partial = fullText || "*Yanıt üretimi kullanıcı tarafından durduruldu (Esc).*";
+      assistant.bodyEl.innerHTML = renderMarkdown(partial);
+      el.stageHintText.textContent = "Üretim durduruldu (Esc).";
+      if (fullText) {
+        const assistantIdx = chat.messages.length;
+        chat.messages.push({
+          role: "assistant",
+          content: fullText,
+          meta: latestMeta,
+          sources: latestSources,
+          origin: latestOrigin,
+          mode,
+        });
+        saveChatsToStorage();
+        renderChatHistorySidebar();
+        renderMessageActionsBar(assistant.actionsEl, fullText, assistantIdx);
+      }
     } else {
       assistant.bodyEl.innerHTML = `<p style="color:#fb7185">Hata: ${escapeHtml(err.message)}</p>`;
       el.stageHintText.textContent = "İstek tamamlanamadı.";
@@ -544,26 +907,101 @@ async function sendMessage(rawText) {
     el.sendBtn.disabled = false;
     el.attachBtn.disabled = false;
     el.stopBtn.classList.add("hidden");
-    scrollToBottom();
+    scrollToBottom(false);
   }
+}
+
+async function sendMessage(rawText) {
+  const text = rawText.trim();
+  const doc = state.pendingDoc;
+  if ((!text && !doc) || state.isStreaming) return;
+
+  let chat = getActiveChat();
+  if (!chat) chat = createChatSession(state.activeMode);
+
+  const historyPayload = buildApiHistoryFromChat(chat);
+
+  state.pendingDoc = null;
+  renderAttachmentChip();
+  el.messageInput.value = "";
+  el.messageInput.style.height = "auto";
+
+  const userContent = text || "Bu belgeyi özetle.";
+  if (chat.messages.length === 0) {
+    chat.title = userContent.slice(0, 42) + (userContent.length > 42 ? "…" : "");
+  }
+  chat.mode = state.activeMode;
+  chat.updatedAt = Date.now();
+  chat.messages.push({ role: "user", content: userContent, doc: doc || null });
+  saveChatsToStorage();
+  renderChatHistorySidebar();
+
+  appendUserMessageDom(userContent, doc);
+  await streamAssistantReply({
+    chat,
+    text,
+    doc,
+    historyPayload,
+    mode: state.activeMode,
+  });
+}
+
+async function regenerateAtMessageIndex(assistantMsgIndex) {
+  if (state.isStreaming) return;
+  const chat = getActiveChat();
+  if (!chat || assistantMsgIndex <= 0) return;
+
+  // İlgili kullanıcı mesajını bul
+  let userIdx = assistantMsgIndex - 1;
+  while (userIdx >= 0 && chat.messages[userIdx].role !== "user") {
+    userIdx -= 1;
+  }
+  if (userIdx < 0) return;
+
+  const userMsg = chat.messages[userIdx];
+  const historyPayload = buildApiHistoryFromChat(chat, userIdx);
+
+  // Bu kullanıcı mesajından sonraki eski asistan yanıtlarını temizle ve tekrar üret
+  chat.messages = chat.messages.slice(0, userIdx + 1);
+  saveChatsToStorage();
+  renderActiveChatMessages();
+
+  await streamAssistantReply({
+    chat,
+    text: userMsg.content,
+    doc: userMsg.doc || null,
+    historyPayload,
+    mode: state.activeMode,
+  });
 }
 
 // =========================== OLAY DİNLEYİCİLERİ ===========================
 
+// Akıllı scroll kilidi: Kullanıcı yukarı kaydırırsa otomatik aşağı çekmeyi bırak
+el.chatScroll.addEventListener("scroll", () => {
+  state.autoScroll = isNearBottom(64);
+  updateScrollButton();
+});
+
+el.scrollBottomBtn.addEventListener("click", () => {
+  scrollToBottom(false, true);
+});
+
+// Mesaj alanı delegasyonu: Kod kopyala, Önizle, Yanıt Kopyala, Yeniden Üret, .md İndir
 el.messagesList.addEventListener("click", async (ev) => {
-  const copyBtn = ev.target.closest(".copy-code-btn");
-  if (copyBtn) {
-    const raw = decodeURIComponent(copyBtn.dataset.code || "");
+  const copyCodeBtn = ev.target.closest(".copy-code-btn");
+  if (copyCodeBtn) {
+    const raw = decodeURIComponent(copyCodeBtn.dataset.code || "");
     try {
       await navigator.clipboard.writeText(raw);
-      copyBtn.textContent = "✓ Kopyalandı";
-      copyBtn.classList.add("copied");
+      copyCodeBtn.textContent = "Kopyalandı ✓";
+      copyCodeBtn.classList.add("copied");
       setTimeout(() => {
-        copyBtn.textContent = "Kopyala";
-        copyBtn.classList.remove("copied");
+        copyCodeBtn.textContent = "Kopyala";
+        copyCodeBtn.classList.remove("copied");
       }, 1800);
     } catch {
-      copyBtn.textContent = "Kopyalanamadı";
+      copyCodeBtn.textContent = "Kopyalanamadı";
     }
     return;
   }
@@ -573,15 +1011,76 @@ el.messagesList.addEventListener("click", async (ev) => {
     const lang = prevBtn.dataset.lang || "html";
     const raw = decodeURIComponent(prevBtn.dataset.code || "");
     openCodePreview(lang, raw);
+    return;
+  }
+
+  const actionCopy = ev.target.closest(".action-copy");
+  if (actionCopy) {
+    const raw = decodeURIComponent(actionCopy.dataset.text || "");
+    const lbl = actionCopy.querySelector(".action-label");
+    try {
+      await navigator.clipboard.writeText(raw);
+      if (lbl) lbl.textContent = "Kopyalandı ✓";
+      actionCopy.classList.add("copied");
+      setTimeout(() => {
+        if (lbl) lbl.textContent = "Kopyala";
+        actionCopy.classList.remove("copied");
+      }, 1800);
+    } catch {
+      if (lbl) lbl.textContent = "Hata";
+    }
+    return;
+  }
+
+  const actionRegen = ev.target.closest(".action-regen");
+  if (actionRegen) {
+    const idx = Number(actionRegen.dataset.msgIndex);
+    if (!Number.isNaN(idx)) {
+      regenerateAtMessageIndex(idx);
+    }
+    return;
+  }
+
+  const actionExport = ev.target.closest(".action-export");
+  if (actionExport) {
+    exportActiveChatMarkdown();
   }
 });
 
+// Tek Tıkla Asistan Modları
+el.modePills.forEach((pill) => {
+  pill.addEventListener("click", () => {
+    if (state.isStreaming) return;
+    setActiveMode(pill.dataset.mode || "genel", true);
+    el.stageHintText.textContent = `Mod değiştirildi: ${MODE_META[state.activeMode].icon} ${MODE_META[state.activeMode].label}`;
+  });
+});
+
+// Yeni Sohbet Butonu
+el.newChatBtn.addEventListener("click", () => {
+  if (state.isStreaming) return;
+  createChatSession(state.activeMode);
+  state.pendingDoc = null;
+  renderAttachmentChip();
+  renderChatHistorySidebar();
+  renderActiveChatMessages();
+  el.messageInput.focus();
+  el.sidebar.classList.remove("open");
+});
+
+// Kod önizleme modalı & Klavye kısayolu: Esc = üretimi durdur veya önizlemeyi kapat
 el.previewCloseBtn.addEventListener("click", closeCodePreview);
 el.previewModal.addEventListener("click", (ev) => {
   if (ev.target === el.previewModal) closeCodePreview();
 });
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && !el.previewModal.classList.contains("hidden")) closeCodePreview();
+  if (ev.key === "Escape") {
+    if (!el.previewModal.classList.contains("hidden")) {
+      closeCodePreview();
+    } else if (state.isStreaming && state.abortController) {
+      state.abortController.abort();
+    }
+  }
 });
 
 // '+' butonu belge seçici (yalnızca PDF/DOCX/TXT/MD/CSV)
@@ -613,8 +1112,14 @@ el.stopBtn.addEventListener("click", () => {
   if (state.abortController) state.abortController.abort();
 });
 
+// Hoş Geldin 4 Hızlı Başlangıç Kartı
 document.querySelectorAll(".prompt-chip").forEach((chip) => {
-  chip.addEventListener("click", () => sendMessage(chip.dataset.prompt || ""));
+  chip.addEventListener("click", () => {
+    if (state.isStreaming) return;
+    if (chip.dataset.mode) setActiveMode(chip.dataset.mode, true);
+    if (chip.dataset.web === "true") el.useWebToggle.checked = true;
+    sendMessage(chip.dataset.prompt || "");
+  });
 });
 
 el.topKSlider.addEventListener("input", () => { el.topKVal.textContent = el.topKSlider.value; });
@@ -670,18 +1175,30 @@ el.resetDocsBtn.addEventListener("click", async () => {
 });
 
 el.clearChatBtn.addEventListener("click", () => {
-  state.history = [];
+  if (state.isStreaming) return;
+  const chat = getActiveChat();
+  if (chat) {
+    chat.messages = [];
+    chat.title = "Yeni Sohbet";
+    chat.updatedAt = Date.now();
+    saveChatsToStorage();
+  }
   state.pendingDoc = null;
   renderAttachmentChip();
-  el.messagesList.innerHTML = "";
-  el.welcomeCard.classList.remove("hidden");
-  setPipelineStage("idle");
-  el.latencyVal.textContent = "— ms";
-  el.stageHintText.textContent = "Sohbet temizlendi · Yeni soru sorabilirsiniz";
+  renderChatHistorySidebar();
+  renderActiveChatMessages();
+  el.stageHintText.textContent = "Aktif sohbet temizlendi · Yeni soru sorabilirsiniz";
 });
 
 el.mobileMenuBtn.addEventListener("click", () => el.sidebar.classList.toggle("open"));
 
+// =========================== BAŞLATMA ===========================
+
+loadChatsFromStorage();
+const initialChat = getActiveChat();
+setActiveMode(initialChat?.mode || "genel", false);
+renderChatHistorySidebar();
+renderActiveChatMessages();
 refreshHealth();
 refreshDocuments();
 setInterval(refreshHealth, 20000);

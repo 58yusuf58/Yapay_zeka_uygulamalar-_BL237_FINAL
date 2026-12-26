@@ -1,5 +1,5 @@
 """
-Uygulama yapılandırma modülü (v3.2 — %100 BİLGE).
+Uygulama yapılandırma modülü (v4.0 Pro — %100 BİLGE).
 
 Tüm gizli anahtarlar (HF_TOKEN, COLAB_API_KEY vb.) yalnızca `.env` dosyası veya
 işletim sistemi ortam değişkenlerinden okunur; kaynak kod içine kesinlikle yazılmaz.
@@ -36,8 +36,8 @@ def _get_env_int(key: str, default: int) -> int:
 class Settings:
     """Merkezi uygulama ayarları (salt okunur)."""
 
-    app_name: str = "BİLGEM AI v3.2 (%100 BİLGE)"
-    app_version: str = "3.2.0"
+    app_name: str = "BİLGEM AI v4.0 Pro (%100 BİLGE)"
+    app_version: str = "4.0.0"
 
     # Çalışma modu: auto | gpu_full | local_light | colab_bridge
     bilge_mode: str = os.getenv("BILGE_MODE", "auto").strip().lower()
@@ -57,12 +57,14 @@ class Settings:
     colab_api_url: str = os.getenv("COLAB_API_URL", "").strip().rstrip("/")
     colab_api_key: str = os.getenv("COLAB_API_KEY", "").strip()
 
-    # Sunucu ve güvenlik sınırları
+    # Sunucu, hafıza, router ve güvenlik sınırları
     host: str = os.getenv("HOST", "0.0.0.0").strip()
     port: int = _get_env_int("PORT", 8000)
     cors_origins: str = os.getenv("CORS_ORIGINS", "*").strip()
     default_top_k: int = _get_env_int("DEFAULT_TOP_K", 4)
     default_min_score: float = _get_env_float("DEFAULT_MIN_SCORE", 0.18)
+    auto_rag_threshold: float = _get_env_float("AUTO_RAG_THRESHOLD", 0.45)
+    history_window_size: int = _get_env_int("HISTORY_WINDOW_SIZE", 8)
     max_upload_mb: int = _get_env_int("MAX_UPLOAD_MB", 20)
     max_message_chars: int = _get_env_int("MAX_MESSAGE_CHARS", 4000)
 
@@ -79,6 +81,8 @@ class Settings:
             "colab_bridge_configured": bool(self.colab_api_url),
             "default_top_k": self.default_top_k,
             "default_min_score": self.default_min_score,
+            "auto_rag_threshold": self.auto_rag_threshold,
+            "history_window_size": self.history_window_size,
             "max_upload_mb": self.max_upload_mb,
         }
 

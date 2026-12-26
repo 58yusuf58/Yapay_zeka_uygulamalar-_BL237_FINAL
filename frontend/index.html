@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BİLGEM AI v3.2 (%100 BİLGE) — Hızlı Belge &amp; Sohbet Asistanı</title>
+  <title>BİLGEM AI v4.0 Pro (%100 BİLGE) — Profesyonel Yapay Zekâ Asistanı</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <!-- Highlight.js sözdizimi renklendirme (çevrimdışında dahili fallback devreye girer) -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/tokyo-night-dark.min.css" />
-  <link rel="stylesheet" href="/static/styles.css?v=3.2.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=4.0.0" />
 </head>
 <body>
   <!-- Arka plan yumuşak ışık katmanları -->
@@ -18,7 +18,7 @@
   <div class="bg-orb orb-3" aria-hidden="true"></div>
 
   <div class="app-shell">
-    <!-- SOL PANEL: Bilgi Havuzu ve Hızlı Belge Tarama -->
+    <!-- SOL PANEL: Çoklu Sohbet Geçmişi, Bilgi Havuzu ve Ayarlar -->
     <aside class="sidebar glass-panel" id="sidebar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
@@ -28,12 +28,29 @@
           </svg>
         </div>
         <div>
-          <h1>BİLGEM AI <span class="version-tag">v3.2 (%100 BİLGE)</span></h1>
-          <span class="brand-sub">Bilge-1B + Tigin-9B-Instruct</span>
+          <h1>BİLGEM AI <span class="version-tag">v4.0 Pro</span></h1>
+          <span class="brand-sub">%100 BİLGE · Bilge-1B + Tigin-9B</span>
         </div>
       </div>
 
-      <!-- Toplu Belge Yükleme Alanı -->
+      <!-- 1. ÇOKLU SOHBET GEÇMİŞİ (LocalStorage) -->
+      <section class="panel-section chat-history-section">
+        <button type="button" class="btn-new-chat" id="newChatBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          <span>Yeni Sohbet</span>
+        </button>
+
+        <div class="section-header">
+          <h2>Sohbet Geçmişi</h2>
+          <span class="badge-pill subtle" id="chatCountBadge">1 sohbet</span>
+        </div>
+        <div class="chat-history-list" id="chatHistoryList" aria-label="Kayıtlı sohbetler"></div>
+      </section>
+
+      <!-- 2. BİLGİ HAVUZU & TOPLU BELGE YÜKLEME -->
       <section class="panel-section">
         <div class="section-header">
           <h2>Bilgi Havuzu</h2>
@@ -42,12 +59,12 @@
 
         <label class="dropzone" id="dropzone" for="fileInput">
           <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv" hidden />
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="17 8 12 3 7 8"/>
             <line x1="12" y1="3" x2="12" y2="15"/>
           </svg>
-          <span class="dropzone-title">Toplu Belge Yükle veya Sürükle</span>
+          <span class="dropzone-title">Belge Yükle veya Sürükle</span>
           <span class="dropzone-sub">PDF (PyMuPDF), DOCX, TXT, MD, CSV</span>
         </label>
 
@@ -67,34 +84,35 @@
         <div class="source-list" id="sourceList"></div>
       </section>
 
-      <!-- RAG Arama Ayarları -->
+      <!-- 3. RAG & WEB ARAMA AYARLARI -->
       <section class="panel-section">
-        <div class="section-header">
-          <h2>Arama Ayarları</h2>
-        </div>
+        <details class="settings-accordion" open>
+          <summary class="settings-summary">Arama Ayarları</summary>
+          <div class="settings-body">
+            <div class="control-row">
+              <label for="topKSlider">Getirilecek Pasaj (Top-K)</label>
+              <span class="control-val" id="topKVal">4</span>
+            </div>
+            <input type="range" id="topKSlider" min="1" max="8" step="1" value="4" />
 
-        <div class="control-row">
-          <label for="topKSlider">Getirilecek Pasaj (Top-K)</label>
-          <span class="control-val" id="topKVal">4</span>
-        </div>
-        <input type="range" id="topKSlider" min="1" max="8" step="1" value="4" />
+            <div class="control-row">
+              <label for="minScoreSlider">Min. Benzerlik Eşiği</label>
+              <span class="control-val" id="minScoreVal">0.18</span>
+            </div>
+            <input type="range" id="minScoreSlider" min="0.05" max="0.70" step="0.01" value="0.18" />
 
-        <div class="control-row">
-          <label for="minScoreSlider">Min. Benzerlik Eşiği</label>
-          <span class="control-val" id="minScoreVal">0.18</span>
-        </div>
-        <input type="range" id="minScoreSlider" min="0.05" max="0.70" step="0.01" value="0.18" />
-
-        <label class="toggle-row">
-          <span>Güncel sorularda Web'de ara</span>
-          <input type="checkbox" id="useWebToggle" checked />
-          <span class="toggle-switch"></span>
-        </label>
+            <label class="toggle-row">
+              <span>Güncel sorularda Web'de ara</span>
+              <input type="checkbox" id="useWebToggle" checked />
+              <span class="toggle-switch"></span>
+            </label>
+          </div>
+        </details>
       </section>
 
       <div class="sidebar-footer">
         <button type="button" class="btn-ghost" id="resetDocsBtn" title="Örnek havuza dön">Havuzu Sıfırla</button>
-        <button type="button" class="btn-ghost danger" id="clearChatBtn" title="Sohbeti temizle">Sohbeti Temizle</button>
+        <button type="button" class="btn-ghost danger" id="clearChatBtn" title="Aktif sohbeti temizle">Sohbeti Temizle</button>
       </div>
     </aside>
 
@@ -108,7 +126,7 @@
             <span class="pulse-dot" id="healthDot"></span>
             <span id="healthText">Bağlanıyor...</span>
           </div>
-          <span class="version-chip" title="Uygulama Sürümü">v3.2 (%100 BİLGE)</span>
+          <span class="version-chip" title="Uygulama Sürümü">v4.0 Pro (%100 BİLGE)</span>
           <span class="engine-chip" id="engineChip" title="Aktif BİLGE motoru">Bilge-1B + Tigin-9B</span>
         </div>
 
@@ -138,43 +156,77 @@
         </div>
       </header>
 
-      <!-- SOHBET ALANI -->
-      <section class="chat-scroll" id="chatScroll">
-        <!-- Hoş Geldin Ekranı -->
-        <div class="welcome-card glass-panel" id="welcomeCard">
-          <div class="welcome-badge">BİLGEM AI v3.2 (%100 BİLGE) · Bilge-embedding-1B + Tigin-9B-Instruct</div>
-          <h2>%100 BİLGE Tabanlı Ultra Hızlı Belge &amp; Sohbet Asistanı</h2>
-          <p>
-            Alttaki <strong>+</strong> butonundan <strong>PDF, DOCX, TXT, MD veya CSV</strong> belgelerinizi
-            ekleyin; <strong>PyMuPDF + Bilge-1B</strong> ile milisaniyeler içinde tarayıp
-            <strong>Tigin-9B-Instruct</strong> ile doğal Türkçe yanıtlar alın.
-          </p>
-          <div class="quick-prompts">
-            <button type="button" class="prompt-chip" data-prompt="Naber, sen kimsin?">
-              <span class="chip-title">Doğal Türkçe Sohbet (chat)</span>
-              <span class="chip-desc">Naber, sen kimsin?</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?">
-              <span class="chip-title">BİLGE-1B Kaynaklı RAG (rag)</span>
-              <span class="chip-desc">Yıllık ücretli izin süresi kaç gündür?</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Cam efektli modern bir HTML ve CSS kart kodu yaz">
-              <span class="chip-title">Kodlama &amp; Canlı Önizle (code)</span>
-              <span class="chip-desc">Cam efektli modern bir HTML ve CSS kart kodu yaz</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Python ile Bilge-embedding-1B kod örneği yaz">
-              <span class="chip-title">Python &amp; Highlight.js (code)</span>
-              <span class="chip-desc">Python ile Bilge-embedding-1B kod örneği yaz</span>
-            </button>
+      <!-- SOHBET ALANI (100dvh, min-height: 0, akıllı scroll kilidi) -->
+      <div class="chat-stage">
+        <section class="chat-scroll" id="chatScroll">
+          <!-- Hoş Geldin Ekranı (Boş/Yeni Sohbet) -->
+          <div class="welcome-card glass-panel" id="welcomeCard">
+            <div class="welcome-logo" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
+                <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M12 6.5L16.5 9.1V14.9L12 17.5L7.5 14.9V9.1L12 6.5Z" stroke="currentColor" stroke-width="1.2" opacity="0.65"/>
+                <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
+              </svg>
+            </div>
+            <div class="welcome-badge">BİLGEM AI v4.0 Pro (%100 BİLGE) · Bilge-embedding-1B + Tigin-9B-Instruct</div>
+            <h2>Merhaba, ben BİLGEM AI</h2>
+            <p>
+              Çok turlu sohbet hafızası, tek tıkla 4 uzman mod, akıllı web sentezi ve
+              <strong>PyMuPDF + Bilge-1B</strong> ile milisaniyeler içinde belge analizi.
+              Başlamak için bir kart seçin veya aşağıdan yazın.
+            </p>
+            <div class="quick-prompts">
+              <button type="button" class="prompt-chip" data-mode="genel" data-prompt="Naber? Bugün nasıl gidiyor, biraz sohbet edelim mi?">
+                <span class="chip-icon">💬</span>
+                <span class="chip-title">Gündelik Sohbet</span>
+                <span class="chip-desc">Naber? Bugün nasıl gidiyor, biraz sohbet edelim mi?</span>
+              </button>
+              <button type="button" class="prompt-chip" data-mode="genel" data-web="true" data-prompt="LoL oyununu biliyor musun? Kısaca anlatır mısın?">
+                <span class="chip-icon">🌐</span>
+                <span class="chip-title">Web'de Güncel Bilgi Ara</span>
+                <span class="chip-desc">LoL oyununu biliyor musun? Kısaca anlatır mısın?</span>
+              </button>
+              <button type="button" class="prompt-chip" data-mode="analist" data-prompt="1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür? Kaynaklı analiz et.">
+                <span class="chip-icon">📄</span>
+                <span class="chip-title">Belge / PDF Analizi</span>
+                <span class="chip-desc">Yıllık ücretli izin süresini kaynaklı analiz et</span>
+              </button>
+              <button type="button" class="prompt-chip" data-mode="kodlama" data-prompt="Python ile asal sayı kontrolü yapan hızlı bir fonksiyon yaz">
+                <span class="chip-icon">💻</span>
+                <span class="chip-title">Python Kodu Yaz</span>
+                <span class="chip-desc">Python ile asal sayı kontrolü yapan hızlı bir fonksiyon yaz</span>
+              </button>
+            </div>
           </div>
+
+          <!-- Mesaj Akış Listesi -->
+          <div class="messages-list" id="messagesList"></div>
+        </section>
+
+        <!-- Kullanıcı yukarı kaydırdığında görünen en alta in butonu -->
+        <button type="button" class="scroll-bottom-btn hidden" id="scrollBottomBtn" title="En alta in" aria-label="En alta in">
+          ↓ Yeni mesaja in
+        </button>
+      </div>
+
+      <!-- MESAJ YAZMA ALANI (TEK TIKLA MODLAR + BELGE ÇİPİ + COMPOSER) -->
+      <footer class="composer-wrap">
+        <!-- Tek Tıkla Asistan Modları (Persona Selector) -->
+        <div class="mode-selector" id="modeSelector" role="radiogroup" aria-label="Asistan Modları">
+          <button type="button" class="mode-pill active" data-mode="genel" aria-checked="true" title="Doğal ve samimi Türkçe sohbet">
+            <span>💬</span><span>Genel</span>
+          </button>
+          <button type="button" class="mode-pill" data-mode="analist" aria-checked="false" title="Belge/PDF özetleme ve kaynaklı yanıt">
+            <span>📄</span><span>Analist</span>
+          </button>
+          <button type="button" class="mode-pill" data-mode="kodlama" aria-checked="false" title="Temiz kod ve kısa teknik açıklama">
+            <span>💻</span><span>Kodlama</span>
+          </button>
+          <button type="button" class="mode-pill" data-mode="ozetleyici" aria-checked="false" title="Madde madde, kısa ve net yanıtlar">
+            <span>⚡</span><span>Özetleyici</span>
+          </button>
         </div>
 
-        <!-- Mesaj Akış Listesi -->
-        <div class="messages-list" id="messagesList"></div>
-      </section>
-
-      <!-- MESAJ YAZMA ALANI (+ BELGE EKLEME BUTONU VE ÇİP) -->
-      <footer class="composer-wrap">
         <!-- Seçilen Belgenin Adı + Okuma/İndeksleme Süresi (ms) Kapatılabilir Çipi -->
         <div class="attachment-strip hidden" id="attachmentStrip" role="status" aria-live="polite"></div>
 
@@ -203,12 +255,12 @@
             id="messageInput"
             rows="1"
             maxlength="4000"
-            placeholder="Bir mesaj yazın veya soldaki + ile PDF / DOCX / TXT belge ekleyin..."
+            placeholder="BİLGEM AI'ya bir şey sorun veya + ile PDF / DOCX / TXT belge ekleyin..."
             autocomplete="off"
           ></textarea>
 
           <div class="composer-actions">
-            <button type="button" class="btn-stop hidden" id="stopBtn" title="Akışı durdur">Durdur</button>
+            <button type="button" class="btn-stop hidden" id="stopBtn" title="Üretimi durdur (Esc)">Durdur</button>
             <button type="submit" class="btn-send" id="sendBtn" aria-label="Gönder">
               <span>Gönder</span>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -219,7 +271,7 @@
           </div>
         </form>
         <div class="composer-hint">
-          <span id="stageHintText">Hazır · + ile PDF/DOCX/TXT belge ekle · Enter gönder</span>
+          <span id="stageHintText">Hazır · Enter gönder · Shift+Enter yeni satır · Esc durdur</span>
           <span id="vramHintText"></span>
         </div>
       </footer>
@@ -246,6 +298,6 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
-  <script src="/static/app.js?v=3.2.1"></script>
+  <script src="/static/app.js?v=4.0.0"></script>
 </body>
 </html>

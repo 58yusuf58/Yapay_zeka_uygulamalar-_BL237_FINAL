@@ -218,7 +218,7 @@ async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str,
                     "format": "json",
                     "utf8": 1,
                 },
-                headers={"User-Agent": "BilgemAI/3.2 (BL237-Final)"},
+                headers={"User-Agent": "BilgemAI/4.0 (BL237-Final)"},
             )
             if resp.status_code == 200:
                 items = resp.json().get("query", {}).get("search", [])

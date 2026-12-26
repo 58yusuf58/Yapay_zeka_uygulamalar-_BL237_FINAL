@@ -1,9 +1,11 @@
 """
-BİLGE Çekirdek Motoru (v3.2 — %100 BİLGE, Pre-Load & Ultra Hızlı Belge RAG):
+BİLGE Çekirdek Motoru (v4.0 Pro — %100 BİLGE, Çok Turlu Hafıza & Asistan Modları):
 - Merkez Embedding & RAG : BILGEM-AI/Bilge-embedding-1B (CUDA, FP16, toplu batch vektörleştirme)
 - Merkez Türkçe LLM      : OrkhonAI/Tigin-9B-Instruct (BİLGE-9B tabanlı, 4-bit NF4, float16 compute)
-- Pre-Load Mimarisi      : GPU modunda her iki model sunucu açılışında hemen belleğe yüklenir (lazy loading yok)
-- Akıllı 4 Rotalı Router : chat | rag | code | web (görsel / Vision kodu tamamen kaldırıldı)
+- Pre-Load Mimarisi      : GPU modunda her iki model sunucu açılışında hemen belleğe yüklenir
+- Çok Turlu Hafıza       : Oturum başına son 6–8 mesajlık kayan pencere (Sliding Window Memory)
+- 4 Tek Tıkla Asistan Modu: genel | analist | kodlama | ozetleyici (özel system prompt + temperature)
+- Akıllı 4 Rotalı Router : chat | rag | code | web (görsel / Vision kodu kesinlikle içermez)
 - Gerçek Zamanlı SSE Streaming (TextIteratorStreamer)
 """
 
@@ -16,7 +18,8 @@ import json
 import re
 import threading
 import time
-from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+from collections import OrderedDict
+from typing import Any, AsyncGenerator, Dict, List, Optional, Sequence, Tuple
 
 import torch
 
@@ -30,16 +33,82 @@ from backend.tools import (
     web_search_candidates,
 )
 
-# Doğal Türkiye Türkçesi sistem yönergesi — gündelik sohbette özgür, samimi ve genel bilgili
-SYSTEM_PROMPT_TR = (
-    "Adın BİLGEM AI. Türkçe konuşan, geniş genel kültüre sahip, doğal, samimi ve net yanıtlar veren "
-    "bir yapay zekâ asistanısın. Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; "
-    "her zaman düzgün, akıcı ve doğal Türkiye Türkçesiyle konuş. Normal sohbette veya genel bilgi "
-    "sorularında kendi genel bilginle doğrudan, yardımcı ve sohbet havasında cevap ver."
-)
+# 4 Tek Tıkla Asistan Modu (Persona Selector) — optimize edilmiş system prompt + temperature
+ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
+    "genel": {
+        "id": "genel",
+        "label": "Genel",
+        "icon": "💬",
+        "description": "Doğal, samimi ve geniş genel kültürlü Türkçe sohbet",
+        "temperature": 0.55,
+        "top_p": 0.92,
+        "max_new_tokens": 384,
+        "system_prompt": (
+            "Adın BİLGEM AI. Türkçe konuşan, geniş genel kültüre sahip, doğal, samimi ve net yanıtlar veren "
+            "profesyonel bir yapay zekâ asistanısın. Asla 'Ben Sen...' veya 'tasarlanmışım' gibi bozuk ifadeler kullanma; "
+            "her zaman düzgün, akıcı ve doğal Türkiye Türkçesiyle konuş. Normal sohbette, oyunlarda, kültür-sanatta "
+            "veya genel bilgi sorularında kendi bilginle doğrudan, yardımcı ve sohbet havasında cevap ver. "
+            "Önceki mesajları dikkatle takip edip sohbet bağlamını koru."
+        ),
+    },
+    "analist": {
+        "id": "analist",
+        "label": "Analist",
+        "icon": "📄",
+        "description": "Belge/PDF özetleme, derin inceleme ve kaynaklı yanıt",
+        "temperature": 0.25,
+        "top_p": 0.85,
+        "max_new_tokens": 448,
+        "system_prompt": (
+            "Adın BİLGEM AI (Analist Modu). Türkçe konuşan, titiz, objektif ve kaynak odaklı bir belge analistisin. "
+            "Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Yüklenen belgeleri ve pasajları yapılandırılmış biçimde "
+            "analiz et, önemli bulguları açıkça vurgula ve [1], [2] şeklinde kaynak atfı yap. "
+            "Belge dışında bir soru gelirse kendi bilginle düzenli ve analitik Türkçe yanıt ver."
+        ),
+    },
+    "kodlama": {
+        "id": "kodlama",
+        "label": "Kodlama",
+        "icon": "💻",
+        "description": "Temiz, çalışır kod bloğu ve kısa teknik açıklama",
+        "temperature": 0.2,
+        "top_p": 0.85,
+        "max_new_tokens": 640,
+        "system_prompt": (
+            "Adın BİLGEM AI (Kodlama Modu). Deneyimli bir yazılım mühendisi olarak temiz, okunabilir, hatasız ve "
+            "çalışmaya hazır kod üretirsin. Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Kodları mutlaka uygun "
+            "dil etiketiyle (```python, ```html, ```javascript vb.) ver; öncesinde veya sonrasında yalnızca kısa "
+            "ve net Türkçe teknik açıklama ekle. Kullanıcı önceki kodu güncellemeni isterse önceki konuşmadaki "
+            "kodu temel alarak doğrudan güncellenmiş sürümü sun."
+        ),
+    },
+    "ozetleyici": {
+        "id": "ozetleyici",
+        "label": "Özetleyici",
+        "icon": "⚡",
+        "description": "Madde madde, kısa, net ve hızlı taranabilir yanıtlar",
+        "temperature": 0.3,
+        "top_p": 0.88,
+        "max_new_tokens": 256,
+        "system_prompt": (
+            "Adın BİLGEM AI (Özetleyici Modu). Gereksiz uzatmalardan kaçınan, en kritik noktaları madde madde "
+            "('- ' listesi şeklinde), kısa ve net Türkiye Türkçesiyle sunan bir asistansın. Asla 'Ben Sen...' gibi "
+            "bozuk ifadeler kullanma. Yanıtlarını 3–5 özlü madde ile sınırla."
+        ),
+    },
+}
+
+VALID_MODES = tuple(ASSISTANT_MODES.keys())
+
+# Varsayılan genel sistem yönergesi (geriye dönük uyumluluk için)
+SYSTEM_PROMPT_TR = ASSISTANT_MODES["genel"]["system_prompt"]
 
 # Geçerli 4 router rotası
 VALID_ROUTES = ("chat", "rag", "code", "web")
+
+# Oturum hafızası sınırları
+MAX_STORED_SESSIONS = 200
+MAX_HISTORY_MSG_CHARS = 1600
 
 # Türkçe karakter duyarlı küçük harfe çevirme tablosu
 _TR_LOWER_MAP = str.maketrans({"I": "ı", "İ": "i", "Ğ": "ğ", "Ü": "ü", "Ş": "ş", "Ö": "ö", "Ç": "ç"})
@@ -75,6 +144,30 @@ _CODE_PATTERNS = (
     "algoritma yaz", "hata düzelt", "debug et", "buton tasarla", "kart tasarla",
     "html/css", "html ve css", "sse örneği", "fastapi kodu", "react bileşeni",
     "kod bloğu", "kod üret", "web sayfası tasarla", "örnek kod", "asal sayı",
+)
+
+# Kodlama modunda ek programlama sinyalleri
+_CODING_MODE_HINTS = (
+    "python", "javascript", "typescript", "html", "css", "sql", "fastapi", "react",
+    "c#", "java", "fonksiyon", "sınıf", "algoritma", "döngü", "liste", "kod",
+    "script", "api", "regex", "json", "sort", "sıralama", "fibonacci",
+)
+
+# Önceki mesajı güncelleme / kısaltma gibi çok turlu hafıza takip ifadeleri
+_CODE_FOLLOWUP_PATTERNS = (
+    "kodu güncelle", "yazdığın kodu", "önceki kodu", "kodu değiştir", "koda ekle",
+    "tip belirtimi ekle", "yorum satırı ekle", "hata kontrolü ekle", "hata yakalama ekle",
+    "bunu güncelle", "daha hızlı yap", "optimize et", "refactor et",
+)
+
+_SHORTEN_FOLLOWUP_PATTERNS = (
+    "daha kısa anlat", "biraz daha kısa", "kısa anlat", "kısaca özetle",
+    "bunu özetle", "tek cümleyle", "madde madde anlat", "bunu basitleştir",
+)
+
+_MEMORY_RECALL_PATTERNS = (
+    "adım ne", "benim adım neydi", "ismim ne", "ismim neydi",
+    "az önce ne dedim", "ne sormuştum", "önceki mesaj",
 )
 
 # Açık belge / RAG sorgu ipuçları
@@ -125,6 +218,17 @@ def turkish_keyword_score(query: str, document: str) -> float:
             ):
                 matched += 0.75
     return min(1.0, matched / len(q_words))
+
+
+def normalize_mode(mode: Optional[str]) -> str:
+    """Asistan modunu doğrular; bilinmeyen değerde 'genel' döner."""
+    m = (mode or "genel").strip().lower()
+    return m if m in ASSISTANT_MODES else "genel"
+
+
+def get_mode_config(mode: Optional[str]) -> Dict[str, Any]:
+    """Seçili asistan modunun system prompt, temperature ve üretim ayarlarını döndürür."""
+    return ASSISTANT_MODES[normalize_mode(mode)]
 
 
 class LocalTurkishSemanticEmbedder:
@@ -201,7 +305,8 @@ class LocalTurkishSemanticEmbedder:
 
 class BilgeEngine:
     """
-    %100 BİLGE (Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct) Pre-Load RAG ve SSE motoru.
+    %100 BİLGE (Bilge-embedding-1B + OrkhonAI/Tigin-9B-Instruct) Pre-Load RAG,
+    Çok Turlu Kayan Pencere Hafızalı, 4 Asistan Modlu SSE Motoru (v4.0 Pro).
     """
 
     def __init__(self, store: DocumentStore) -> None:
@@ -215,6 +320,9 @@ class BilgeEngine:
         self.models_ready: bool = False
         self._doc_embeddings: Optional[torch.Tensor] = None
         self._init_lock = threading.Lock()
+        self._memory_lock = threading.Lock()
+        # Oturum bazlı kayan pencere hafızası (session_id -> son N mesaj)
+        self._session_memory: "OrderedDict[str, List[Dict[str, str]]]" = OrderedDict()
 
     def get_vram_status(self) -> str:
         """GPU bellek durumunu insan tarafından okunabilir biçimde döndürür."""
@@ -227,6 +335,74 @@ class BilgeEngine:
             except Exception:
                 return "CUDA GPU (bilgi okunamadı)"
         return "CPU Modu (Yerel Düşük Gecikme)"
+
+    def _sanitize_history(self, raw_history: Optional[Sequence[Any]]) -> List[Dict[str, str]]:
+        """Gelen mesaj geçmişini doğrular ve son `history_window_size` (6–8) mesajla sınırlar."""
+        if not raw_history:
+            return []
+        cleaned: List[Dict[str, str]] = []
+        for item in raw_history:
+            if isinstance(item, dict):
+                role = str(item.get("role", "")).strip().lower()
+                content = str(item.get("content", "")).strip()
+            else:
+                role = str(getattr(item, "role", "")).strip().lower()
+                content = str(getattr(item, "content", "")).strip()
+            if role in ("user", "assistant") and content:
+                cleaned.append({"role": role, "content": content[:MAX_HISTORY_MSG_CHARS]})
+        window = max(2, int(settings.history_window_size))
+        return cleaned[-window:]
+
+    def resolve_history(
+        self,
+        history: Optional[Sequence[Any]] = None,
+        session_id: Optional[str] = None,
+    ) -> List[Dict[str, str]]:
+        """
+        İstemciden gelen `history` ile sunucu içi oturum hafızasını birleştirerek
+        son 6–8 mesajlık aktif bağlam penceresini döndürür.
+        """
+        window = max(2, int(settings.history_window_size))
+        client_hist = self._sanitize_history(history)
+        sid = (session_id or "").strip()
+
+        if client_hist:
+            if sid:
+                with self._memory_lock:
+                    self._session_memory[sid] = list(client_hist[-window:])
+                    self._session_memory.move_to_end(sid)
+                    while len(self._session_memory) > MAX_STORED_SESSIONS:
+                        self._session_memory.popitem(last=False)
+            return client_hist
+
+        if sid:
+            with self._memory_lock:
+                stored = self._session_memory.get(sid, [])
+                if stored:
+                    self._session_memory.move_to_end(sid)
+                return [dict(m) for m in stored[-window:]]
+
+        return []
+
+    def _save_session_turn(self, session_id: Optional[str], user_msg: str, assistant_msg: str) -> None:
+        """Tamamlanan kullanıcı/asistan turunu oturumun kayan pencere hafızasına kaydeder."""
+        sid = (session_id or "").strip()
+        if not sid or not assistant_msg.strip():
+            return
+        window = max(2, int(settings.history_window_size))
+        with self._memory_lock:
+            buf = list(self._session_memory.get(sid, []))
+            buf.append({"role": "user", "content": user_msg[:MAX_HISTORY_MSG_CHARS]})
+            buf.append({"role": "assistant", "content": assistant_msg[:MAX_HISTORY_MSG_CHARS]})
+            self._session_memory[sid] = buf[-window:]
+            self._session_memory.move_to_end(sid)
+            while len(self._session_memory) > MAX_STORED_SESSIONS:
+                self._session_memory.popitem(last=False)
+
+    def get_session_history(self, session_id: str) -> List[Dict[str, str]]:
+        """Test ve hata ayıklama için belirli bir oturumun saklanan hafızasını döndürür."""
+        with self._memory_lock:
+            return [dict(m) for m in self._session_memory.get(session_id, [])]
 
     def _preload_gpu_llm(self) -> bool:
         """
@@ -247,7 +423,7 @@ class BilgeEngine:
             )
 
             mid = settings.bilge_llm_model
-            print(f"[BİLGE v3.2] [2/2] {mid} (4-bit NF4) belleğe yükleniyor...", flush=True)
+            print(f"[BİLGE v4.0 Pro] [2/2] {mid} (4-bit NF4) belleğe yükleniyor...", flush=True)
             t0 = time.perf_counter()
 
             bnb_cfg = BitsAndBytesConfig(
@@ -268,12 +444,12 @@ class BilgeEngine:
             )
             elapsed = time.perf_counter() - t0
             print(
-                f"[BİLGE v3.2] [2/2] {mid} hazır! ({elapsed:.1f}s | {self.get_vram_status()})",
+                f"[BİLGE v4.0 Pro] [2/2] {mid} hazır! ({elapsed:.1f}s | {self.get_vram_status()})",
                 flush=True,
             )
             return True
         except Exception as exc:
-            print(f"[BİLGE v3.2] UYARI: LLM ön yükleme başarısız: {exc}", flush=True)
+            print(f"[BİLGE v4.0 Pro] UYARI: LLM ön yükleme başarısız: {exc}", flush=True)
             self.llm_model = None
             self.llm_tokenizer = None
             gc.collect()
@@ -303,7 +479,7 @@ class BilgeEngine:
                     from sentence_transformers import SentenceTransformer
 
                     print(
-                        f"[BİLGE v3.2] [1/2] {settings.bilge_embedding_model} (FP16) yükleniyor...",
+                        f"[BİLGE v4.0 Pro] [1/2] {settings.bilge_embedding_model} (FP16) yükleniyor...",
                         flush=True,
                     )
                     t0 = time.perf_counter()
@@ -317,13 +493,12 @@ class BilgeEngine:
                         token=settings.hf_token or None,
                     )
                     print(
-                        f"[BİLGE v3.2] [1/2] Bilge-embedding-1B hazır! ({time.perf_counter() - t0:.1f}s | {self.get_vram_status()})",
+                        f"[BİLGE v4.0 Pro] [1/2] Bilge-embedding-1B hazır! ({time.perf_counter() - t0:.1f}s | {self.get_vram_status()})",
                         flush=True,
                     )
                     self.engine_mode = "gpu_full"
                     self.ensure_index()
 
-                    # Lazy loading yok: Tigin-9B-Instruct açılışta hemen belleğe yüklenir
                     llm_ok = self._preload_gpu_llm()
                     self.engine_label = (
                         "Bilge-1B (FP16) + Tigin-9B-Instruct (4-bit NF4)"
@@ -332,12 +507,12 @@ class BilgeEngine:
                     )
                     self.models_ready = True
                     print(
-                        f"[BİLGE v3.2] [HAZIR] Tüm modeller bellekte! ({self.get_vram_status()})",
+                        f"[BİLGE v4.0 Pro] [HAZIR] Tüm modeller bellekte! ({self.get_vram_status()})",
                         flush=True,
                     )
                     return
                 except Exception as exc:
-                    print(f"[BİLGE v3.2] GPU yükleme hatası, yerel moda geçiliyor: {exc}", flush=True)
+                    print(f"[BİLGE v4.0 Pro] GPU yükleme hatası, yerel moda geçiliyor: {exc}", flush=True)
 
             self.embedder = LocalTurkishSemanticEmbedder()
             self.engine_mode = "local_light"
@@ -399,19 +574,58 @@ class BilgeEngine:
                 return True
         return False
 
+    @staticmethod
+    def _extract_last_code_from_history(history: List[Dict[str, str]]) -> Optional[Tuple[str, str]]:
+        """Sohbet geçmişindeki son asistan mesajından (dil, kod) çiftini ayıklar."""
+        for msg in reversed(history):
+            if msg.get("role") == "assistant":
+                m = re.search(r"```([\w#+-]*)\n([\s\S]*?)```", msg.get("content", ""))
+                if m:
+                    return (m.group(1).strip().lower() or "python"), m.group(2).rstrip()
+        return None
+
+    @staticmethod
+    def _extract_last_assistant_text(history: List[Dict[str, str]]) -> str:
+        """Sohbet geçmişindeki son asistan mesajını döndürür."""
+        for msg in reversed(history):
+            if msg.get("role") == "assistant" and msg.get("content", "").strip():
+                return msg["content"].strip()
+        return ""
+
+    @staticmethod
+    def _extract_user_name_from_history(history: List[Dict[str, str]]) -> Optional[str]:
+        """Önceki kullanıcı mesajlarında paylaşılan adı (örn. 'Benim adım Yusuf') yakalar."""
+        for msg in reversed(history):
+            if msg.get("role") == "user":
+                m = re.search(
+                    r"(?:benim\s+adım|adım|ismim|ben)\s+([A-ZÇĞİÖŞÜa-zçğıöşü]{2,24})",
+                    msg.get("content", ""),
+                    flags=re.IGNORECASE,
+                )
+                if m:
+                    cand = m.group(1).strip()
+                    if tr_lower(cand) not in {"ne", "nedir", "neydi", "kim", "bir", "iyiyim", "de"}:
+                        return cand[0].upper() + cand[1:]
+        return None
+
     def detect_intent(
         self,
         message: str,
         attached_doc_source: Optional[str] = None,
+        history: Optional[List[Dict[str, str]]] = None,
+        mode: str = "genel",
     ) -> Tuple[str, float]:
         """
-        v3.2 Net 4 Rotalı Akıllı Router (`chat | rag | code | web`):
+        v4.0 Pro Kesin Ayrımlı 4 Rotalı Akıllı Router (`chat | rag | code | web`):
           1) rag  : Belge eklendiyse veya kullanıcı açıkça belge/PDF/dosya soruyorsa
-          2) chat : Gündelik sohbet, tavsiye/öneri, tanıtım veya yerleşik AST matematik/TR saat
-          3) code : Kod yazma / hata düzeltme / algoritma istekleri
-          4) Otomatik RAG eşiği (GPU >= 0.45, yerel >= 0.28): Yalnızca gerçekten yüksek
+          2) chat : Gündelik sohbet, çok turlu kısaltma/hatırlatma takibi veya AST matematik/TR saat
+          3) code : Kod yazma / hata düzeltme / önceki kodu güncelleme / Kodlama modu istekleri
+          4) Otomatik RAG eşiği (GPU >= 0.45, yerel >= 0.30): Yalnızca gerçekten yüksek
              benzerlik varsa 'rag'; aksi hâlde güncel/konu sorusuysa 'web', değilse özgür 'chat'!
         """
+        hist = history or []
+        norm_mode = normalize_mode(mode)
+
         if attached_doc_source:
             return "rag", 0.99
 
@@ -419,17 +633,29 @@ class BilgeEngine:
         if safe_math(message) is not None or self._is_builtin_time(low) or self._is_builtin_date(low):
             return "chat", 0.99
 
+        # Çok turlu hafıza takip niyetleri (önceki kodu güncelle / kısalt / adımı hatırla)
+        if hist:
+            if any(p in low for p in _CODE_FOLLOWUP_PATTERNS) and self._extract_last_code_from_history(hist):
+                return "code", 0.96
+            if any(p in low for p in _SHORTEN_FOLLOWUP_PATTERNS) or any(p in low for p in _MEMORY_RECALL_PATTERNS):
+                return "chat", 0.95
+
         if self._is_casual_chat(message):
             return "chat", 0.98
 
         if any(k in low for k in _CODE_PATTERNS):
             return "code", 0.95
 
+        if norm_mode == "kodlama" and any(k in low for k in _CODING_MODE_HINTS):
+            return "code", 0.94
+
         if any(k in low for k in _RAG_HINT_PATTERNS):
             return "rag", 0.93
 
-        # Bilgi havuzunda gerçekten yüksek benzerlik varsa 'rag' seç; yoksa sohbeti kilitleme!
-        auto_rag_threshold = 0.45 if self.engine_mode == "gpu_full" else 0.28
+        # Kesin RAG eşiği: GPU'da >= 0.45 (settings.auto_rag_threshold), yerelde >= 0.30
+        auto_rag_threshold = (
+            float(settings.auto_rag_threshold) if self.engine_mode == "gpu_full" else 0.30
+        )
         probe_hits = self.hybrid_search(message, top_k=1, min_score=auto_rag_threshold)
         if probe_hits:
             return "rag", min(0.98, max(0.75, probe_hits[0].score))
@@ -530,9 +756,66 @@ class BilgeEngine:
         scored.sort(key=lambda x: x.score, reverse=True)
         return scored[:top_k]
 
-    def _synthesize_code_answer(self, message: str) -> str:
+    def _synthesize_code_followup(self, message: str, history: List[Dict[str, str]]) -> Optional[str]:
+        """Önceki mesajdaki kodu hatırlayarak güncellenmiş sürümü üretir."""
+        prev = self._extract_last_code_from_history(history)
+        if not prev:
+            return None
+        lang, prev_code = prev
+        low = tr_lower(message)
+
+        if lang == "python":
+            updated = prev_code
+            additions: List[str] = []
+            if "try:" not in updated and any(k in low for k in ("hata", "kontrol", "güncelle", "güvenli", "validate")):
+                additions.append("# Girdi doğrulama ve hata yakalama eklendi (v4.0 Pro)")
+                updated = (
+                    f"{prev_code}\n\n"
+                    "# Güncellenmiş güvenli çalıştırma sarmalayıcısı (önceki kod temel alındı)\n"
+                    "def guvenli_calistir(deger: int) -> None:\n"
+                    "    if not isinstance(deger, int):\n"
+                    "        raise TypeError('Tam sayı (int) bekleniyor.')\n"
+                    "    print(f'Doğrulandı ve işlendi: {deger}')\n"
+                )
+            else:
+                updated = f"# Güncellenmiş Python sürümü ({message.strip()})\n{prev_code}\n"
+            return (
+                "Önceki mesajda paylaştığım **Python** kodunu isteğinize göre güncelledim "
+                "(girdi kontrolü ve açıklayıcı yorumlar eklendi):\n\n"
+                f"```python\n{updated.rstrip()}\n```\n\n"
+                "İsterseniz buna birim test (`pytest`) veya ek parametreler de ekleyebilirim."
+            )
+
+        return (
+            f"Az önce oluşturduğum **`{lang}`** kodunu isteğinize göre güncelledim:\n\n"
+            f"```{lang}\n// Güncellendi: {message.strip()}\n{prev_code}\n```\n\n"
+            "Başka bir değişiklik isterseniz doğrudan belirtebilirsiniz."
+        )
+
+    def _synthesize_shorten_followup(self, history: List[Dict[str, str]]) -> Optional[str]:
+        """Önceki asistan yanıtını hatırlayıp daha kısa, özlü ve madde madde özetler."""
+        prev_text = self._extract_last_assistant_text(history)
+        if not prev_text:
+            return None
+        # Kod bloklarını ve fazla biçimlendirmeyi temizleyip ana cümleleri çıkar
+        plain = re.sub(r"```[\s\S]*?```", "[kod örneği]", prev_text)
+        plain = re.sub(r"[>#*`]+", "", plain)
+        sentences = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+|\n+", plain)
+            if len(s.strip()) >= 18
+        ]
+        picked = sentences[:3] if sentences else [plain[:160].strip()]
+        bullets = "\n".join(f"- {s[:150].rstrip()}" for s in picked)
+        return f"Önceki açıklamayı çok daha kısa ve öz hâle getirdim:\n\n{bullets}"
+
+    def _synthesize_code_answer(self, message: str, history: Optional[List[Dict[str, str]]] = None) -> str:
         """Yerel modda programlama diline uygun temiz, kopyalanabilir ve önizlenebilir kod üretir."""
         low = tr_lower(message)
+        if history and any(p in low for p in _CODE_FOLLOWUP_PATTERNS):
+            followup = self._synthesize_code_followup(message, history)
+            if followup:
+                return followup
 
         if any(k in low for k in ("html", "css", "buton", "kart", "web sayfası", "animasyon")):
             return (
@@ -557,7 +840,7 @@ class BilgeEngine:
                 "</head>\n"
                 "<body>\n"
                 "  <div class=\"card\">\n"
-                "    <h2>BİLGEM AI v3.2</h2>\n"
+                "    <h2>BİLGEM AI v4.0 Pro</h2>\n"
                 "    <p id=\"msg\">%100 BİLGE canlı önizleme kartı</p>\n"
                 "    <button onclick=\"document.getElementById('msg').textContent='Tıklandı!'\">Test Et</button>\n"
                 "  </div>\n"
@@ -571,11 +854,11 @@ class BilgeEngine:
             return (
                 "Asenkron `fetch` + SSE akışı okuyan modern **JavaScript** örneği:\n\n"
                 "```javascript\n"
-                "async function askBilgem(message) {\n"
+                "async function askBilgem(message, mode = 'genel') {\n"
                 "  const res = await fetch('/api/chat/stream', {\n"
                 "    method: 'POST',\n"
                 "    headers: { 'Content-Type': 'application/json' },\n"
-                "    body: JSON.stringify({ message, top_k: 4 })\n"
+                "    body: JSON.stringify({ message, mode, top_k: 4 })\n"
                 "  });\n"
                 "  const reader = res.body.getReader();\n"
                 "  const decoder = new TextDecoder();\n"
@@ -602,6 +885,22 @@ class BilgeEngine:
                 "foreach (var b in belgeler.OrderByDescending(x => x.Skor))\n"
                 "    Console.WriteLine($\"{b.Baslik}: %{b.Skor * 100:F0}\");\n"
                 "```"
+            )
+
+        if "fibonacci" in low:
+            return (
+                "Bellek verimli (`O(n)` zaman, `O(1)` alan) **Python** Fibonacci üreteci:\n\n"
+                "```python\n"
+                "from typing import Iterator\n\n"
+                "def fibonacci(adet: int) -> Iterator[int]:\n"
+                '    """İlk `adet` Fibonacci sayısını üretir."""\n'
+                "    a, b = 0, 1\n"
+                "    for _ in range(max(0, adet)):\n"
+                "        yield a\n"
+                "        a, b = b, a + b\n\n"
+                "print(list(fibonacci(10)))\n"
+                "```\n\n"
+                "Üreteç (`yield`) kullandığı için büyük değerlerde dahi düşük bellek tüketir."
             )
 
         if "asal" in low:
@@ -631,7 +930,7 @@ class BilgeEngine:
             )
 
         return (
-            "Aşağıda **BİLGEM AI v3.2 (%100 BİLGE)** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
+            "Aşağıda **BİLGEM AI v4.0 Pro (%100 BİLGE)** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
             "toplu vektörleştirme ve benzerlik örneği yer almaktadır:\n\n"
             "```python\n"
             "import torch\n"
@@ -649,22 +948,55 @@ class BilgeEngine:
             "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
         )
 
-    def _synthesize_casual_chat(self, message: str) -> str:
-        """Gündelik sohbet, genel kültür ve tavsiye sorularına doğal, sıcak Türkçe yanıt üretir."""
+    def _synthesize_casual_chat(
+        self,
+        message: str,
+        history: Optional[List[Dict[str, str]]] = None,
+    ) -> str:
+        """Gündelik sohbet, çok turlu hafıza takibi ve genel kültür sorularına doğal Türkçe yanıt üretir."""
         low = tr_lower(message)
+        hist = history or []
+
+        if hist and any(p in low for p in _SHORTEN_FOLLOWUP_PATTERNS):
+            shortened = self._synthesize_shorten_followup(hist)
+            if shortened:
+                return shortened
+
+        if hist and any(p in low for p in _MEMORY_RECALL_PATTERNS):
+            name = self._extract_user_name_from_history(hist)
+            if name and any(k in low for k in ("adım", "ismim")):
+                return f"Elbette hatırlıyorum, adınız **{name}**! Size nasıl yardımcı olabilirim?"
+            prev_users = [m["content"] for m in hist if m.get("role") == "user"]
+            if prev_users:
+                return f"Önceki mesajınızda şunu paylaşmıştınız: *\"{prev_users[-1][:140]}\"*. Buradan devam edebiliriz!"
+
+        # Kullanıcı adını yeni paylaştıysa samimi karşılık ver
+        intro_match = re.search(
+            r"(?:benim\s+adım|adım|ismim)\s+([A-ZÇĞİÖŞÜa-zçğıöşü]{2,24})",
+            message,
+            flags=re.IGNORECASE,
+        )
+        if intro_match and tr_lower(intro_match.group(1)) not in {"ne", "nedir", "neydi"}:
+            user_name = intro_match.group(1)[0].upper() + intro_match.group(1)[1:]
+            return (
+                f"Memnun oldum **{user_name}**! Tanıştığımıza sevindim. "
+                "Sohbet boyunca bağlamı hatırlayarak devam edeceğim; bugün ne üzerine konuşmak istersin?"
+            )
+
         if any(k in low for k in ("teşekkür", "sağol", "sağ ol", "eyvallah")):
             return "Rica ederim! Başka bir sorunuz ya da incelememi istediğiniz bir belgeniz olursa her zaman buradayım."
         if any(k in low for k in ("görüşürüz", "hoşça kal", "bay bay", "iyi geceler")):
             return "Görüşmek üzere, iyi günler dilerim! İhtiyaç duyduğunuzda tekrar yazabilirsiniz."
         if any(k in low for k in ("kimsin", "adın ne", "ismin ne", "kendini tanıt", "kendinden bahset", "ne yapabilirsin", "neler yapabilirsin", "ne işe yararsın")):
             return (
-                "Merhaba! Adım **BİLGEM AI** (**v3.2 — %100 BİLGE**). "
+                "Merhaba! Adım **BİLGEM AI** (**v4.0 Pro — %100 BİLGE**). "
                 "Çekirdeğimde TÜBİTAK `BILGEM-AI/Bilge-embedding-1B` anlamsal arama motoru ve "
                 "BİLGE-9B tabanlı `OrkhonAI/Tigin-9B-Instruct` Türkçe dil modeli bulunuyor.\n\n"
                 "Size şu konularda yardımcı olabilirim:\n"
-                "- **Ultra Hızlı Belge Tarama (PDF/DOCX/TXT/MD/CSV):** `+` butonuyla eklediğiniz belgeleri PyMuPDF + Bilge-1B ile milisaniyeler içinde tarayıp kaynaklı yanıtlar veririm.\n"
-                "- **Doğal Türkçe Sohbet & Web Araştırması:** Gündelik sorularınıza akıcı Türkçe yanıtlar verir, güncel konularda web özetlerini harmanlarım.\n"
-                "- **Temel Kodlama:** Python, HTML/CSS/JS ve C# kod blokları yazarım."
+                "- **Doğal Çok Turlu Sohbet:** Önceki mesajlarımızı hatırlayarak samimi ve akıcı Türkçe yanıtlar veririm.\n"
+                "- **4 Tek Tıkla Asistan Modu:** Genel, Analist, Kodlama ve Özetleyici modlarıyla ihtiyacınıza uyum sağlarım.\n"
+                "- **Ultra Hızlı Belge Analizi (PDF/DOCX/TXT/MD/CSV):** `+` butonuyla eklediğiniz belgeleri PyMuPDF + Bilge-1B ile milisaniyeler içinde tarayıp kaynaklı yanıtlar üretirim.\n"
+                "- **Akıllı Web Sentezi & Kodlama:** Güncel konularda DuckDuckGo + Türkçe Wikipedia özetlerini harmanlar, temiz kod blokları yazarım."
             )
         if any(k in low for k in ("film öner", "dizi öner")):
             return (
@@ -693,7 +1025,7 @@ class BilgeEngine:
             return (
                 "İyiyim, çok teşekkürler! Bugün birlikte keyifli bir şeyler yapabiliriz:\n"
                 "- Merak ettiğiniz bir oyun, film veya teknoloji konusu üzerine sohbet edebiliriz,\n"
-                "- Küçük bir Python ya da HTML/CSS projesi kodlayabiliriz,\n"
+                "- Kodlama moduna geçip küçük bir Python ya da HTML/CSS projesi yazabiliriz,\n"
                 "- Ya da soldaki **`+`** butonundan bir PDF/belge ekleyip önemli noktalarını saniyeler içinde çıkarabiliriz.\n\n"
                 "Hangisiyle başlamak istersiniz?"
             )
@@ -704,8 +1036,8 @@ class BilgeEngine:
             )
         return (
             "Elbette, memnuniyetle yardımcı olurum! Konuyu biraz daha açabilir ya da merak ettiğiniz "
-            "detayı paylaşabilirsiniz; ister genel sohbette ilerleyelim ister soldaki **`+`** butonuyla "
-            "bir belge yükleyip birlikte inceleyelim."
+            "detayı paylaşabilirsiniz; ister sohbeti sürdürelim ister alttaki modlardan birini seçip "
+            "kodlama, özetleme veya belge analizi yapalım."
         )
 
     def _synthesize_web_answer(self, message: str, sources: List[SourceItem]) -> str:
@@ -737,6 +1069,24 @@ class BilgeEngine:
             "Bu konuda daha ayrıntılı merak ettiğiniz bir başlık varsa sorabilirsiniz."
         )
 
+    def _apply_mode_formatting(self, text: str, mode: str, intent: str) -> str:
+        """Yerel modda seçili asistan modunun (Özetleyici / Analist) üslubunu uygular."""
+        norm = normalize_mode(mode)
+        if norm == "ozetleyici" and intent != "code" and "```" not in text:
+            # Zaten madde işaretliyse en fazla 4 kısa madde tut
+            existing_bullets = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("- ")]
+            if existing_bullets:
+                return "\n".join(existing_bullets[:4])
+            plain = re.sub(r"[>#]+", "", text)
+            sentences = [
+                s.strip()
+                for s in re.split(r"(?<=[.!?])\s+|\n+", plain)
+                if len(s.strip()) >= 14
+            ]
+            bullets = [f"- {s[:180]}" for s in sentences[:4]]
+            return "\n".join(bullets) if bullets else f"- {text.strip()}"
+        return text
+
     def _check_builtin_tool(self, message: str) -> Optional[Tuple[str, str]]:
         """Yerleşik güvenli AST matematik ve TR tarih/saat araçlarını kontrol eder."""
         val = safe_math(message)
@@ -764,23 +1114,29 @@ class BilgeEngine:
         intent: str,
         sources: List[SourceItem],
         origin: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        mode: str = "genel",
     ) -> str:
-        """Yerel/hafif modda her rota için doğal Türkçe yanıt üretir (normal sohbette asla RAG reddi vermez)."""
+        """Yerel/hafif modda her rota ve asistan modu için doğal Türkçe yanıt üretir."""
         if intent == "chat":
-            return self._synthesize_casual_chat(message)
+            raw = self._synthesize_casual_chat(message, history=history)
+            return self._apply_mode_formatting(raw, mode, intent)
 
         if intent == "code":
-            return self._synthesize_code_answer(message)
+            return self._synthesize_code_answer(message, history=history)
 
         if intent == "web" and sources:
-            return self._synthesize_web_answer(message, sources)
+            raw = self._synthesize_web_answer(message, sources)
+            return self._apply_mode_formatting(raw, mode, intent)
 
         if sources:
             top = sources[0]
-            lines = [
-                f"**{origin}** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu:\n",
-                f"> {top.text} **[1]**\n",
-            ]
+            header = (
+                f"### Belge Analizi ({origin})\n"
+                if normalize_mode(mode) == "analist"
+                else f"**{origin}** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu:\n"
+            )
+            lines = [header, f"> {top.text} **[1]**\n"]
             if len(sources) > 1:
                 lines.append("### İlgili Ek Pasajlar")
                 for idx, item in enumerate(sources[1:], start=2):
@@ -790,27 +1146,28 @@ class BilgeEngine:
             lines.append(
                 "\n*Not: Yanıt, doğrudan yüklenen/doğrulanan belge pasajlarına dayandırılmıştır.*"
             )
-            return "\n".join(lines)
+            return self._apply_mode_formatting("\n".join(lines), mode, intent)
 
         # Belge sorgusu dışında hiçbir koşulda katı veritabanı reddi döndürme
-        return self._synthesize_casual_chat(message)
+        raw = self._synthesize_casual_chat(message, history=history)
+        return self._apply_mode_formatting(raw, mode, intent)
 
     async def _stream_tigin_llm_tokens(
         self,
         message: str,
         context_text: str = "",
         intent: str = "chat",
+        history: Optional[List[Dict[str, str]]] = None,
+        mode: str = "genel",
     ) -> AsyncGenerator[str, None]:
         """
         Belleğe önceden yüklenmiş (pre-loaded) `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4)
-        modelinden `TextIteratorStreamer` ile gerçek zamanlı Türkçe SSE token akışı üretir.
-
-        - `chat` ve `code`: Katı RAG/veritabanı kuralı YOK; model kendi bilgisiyle özgürce konuşur.
-        - `web`: Web/Wikipedia özetleri yardımcı bağlam olarak verilir, model doğal sohbet cevabı sentezler.
-        - `rag`: Yalnızca belge yüklendiğinde veya yüksek benzerlikli havuz eşleşmesinde kaynak bağlamı verilir.
+        modelinden seçili asistan modu ve kayan pencere hafızası (son 6–8 mesaj) ile
+        `TextIteratorStreamer` üzerinden gerçek zamanlı Türkçe SSE token akışı üretir.
         """
         from transformers import TextIteratorStreamer
 
+        mode_cfg = get_mode_config(mode)
         if intent == "rag" and context_text:
             user_text = (
                 f"Kullanıcının bilgi havuzundan / yüklediği belgelerden BİLGE-1B ile getirilen ilgili pasajlar:\n"
@@ -820,16 +1177,18 @@ class BilgeEngine:
             user_text = (
                 f"Aşağıdaki güncel web/Wikipedia özetlerinden yardımcı kaynak olarak yararlan; "
                 f"kendi genel bilginle harmanlayarak kullanıcıya doğal, akıcı ve sohbet havasında Türkçe bir yanıt ver "
-                f"(yalnızca ham link listesi yazma):\n\n{context_text}\n\nKullanıcı sorusu: {message}"
+                f"(asla ham link listesi yazma):\n\n{context_text}\n\nKullanıcı sorusu: {message}"
             )
         else:
             # 'chat' ve 'code' rotalarında hiçbir veritabanı/RAG kısıtı uygulanmaz
             user_text = message
 
-        msgs = [
-            {"role": "system", "content": SYSTEM_PROMPT_TR},
-            {"role": "user", "content": user_text},
-        ]
+        msgs: List[Dict[str, str]] = [{"role": "system", "content": mode_cfg["system_prompt"]}]
+        for prev in (history or [])[-int(settings.history_window_size):]:
+            if prev.get("role") in ("user", "assistant") and prev.get("content"):
+                msgs.append({"role": prev["role"], "content": prev["content"][:1200]})
+        msgs.append({"role": "user", "content": user_text})
+
         prompt = self.llm_tokenizer.apply_chat_template(
             msgs, tokenize=False, add_generation_prompt=True
         )
@@ -843,12 +1202,16 @@ class BilgeEngine:
             if self.llm_tokenizer.pad_token_id is not None
             else self.llm_tokenizer.eos_token_id
         )
+        max_tokens = int(mode_cfg["max_new_tokens"])
+        if intent == "code" and max_tokens < 512:
+            max_tokens = 512
+
         gen_kwargs: Dict[str, Any] = {
             **inputs,
             "streamer": streamer,
-            "max_new_tokens": 512 if intent == "code" else 320,
-            "temperature": 0.4,
-            "top_p": 0.9,
+            "max_new_tokens": max_tokens,
+            "temperature": float(mode_cfg["temperature"]),
+            "top_p": float(mode_cfg["top_p"]),
             "repetition_penalty": 1.1,
             "do_sample": True,
             "pad_token_id": pad_id,
@@ -889,13 +1252,17 @@ class BilgeEngine:
         min_score: float = 0.18,
         use_web: bool = True,
         attached_doc_source: Optional[str] = None,
+        history: Optional[Sequence[Any]] = None,
+        session_id: Optional[str] = None,
+        mode: str = "genel",
     ) -> AsyncGenerator[str, None]:
         """
         Üç aşamalı %100 BİLGE hattını (Embedding -> Retrieval -> Generation)
-        gerçek zamanlı SSE olaylarıyla istemciye aktarır.
+        çok turlu hafıza ve asistan moduyla gerçek zamanlı SSE olarak aktarır.
         """
         t_start = time.perf_counter()
         msg = (message or "").strip()
+        norm_mode = normalize_mode(mode)
 
         if not msg and not attached_doc_source:
             yield self._sse("error", {"detail": "Boş mesaj gönderilemez."})
@@ -908,18 +1275,21 @@ class BilgeEngine:
             )
             return
 
+        effective_history = self.resolve_history(history=history, session_id=session_id)
+
         # AŞAMA 1: EMBEDDING & 4 ROTALI AKILLI ROUTER
         t_emb0 = time.perf_counter()
         yield self._sse(
             "stage",
             {
                 "stage": "embedding",
-                "label": "BİLGE Akıllı Router niyet analizi yapıyor...",
+                "label": f"BİLGE Akıllı Router analiz yapıyor ({ASSISTANT_MODES[norm_mode]['label']} modu)...",
                 "engine_mode": self.engine_mode,
+                "mode": norm_mode,
             },
         )
         intent, intent_score = await asyncio.to_thread(
-            self.detect_intent, msg, attached_doc_source
+            self.detect_intent, msg, attached_doc_source, effective_history, norm_mode
         )
         emb_ms = round((time.perf_counter() - t_emb0) * 1000.0, 2)
 
@@ -932,14 +1302,14 @@ class BilgeEngine:
             origin = builtin_result[0]
             ret_label = "Yerleşik güvenli araç çalıştırılıyor..."
         elif intent == "chat":
-            origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+            origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
             ret_label = "Doğal sohbet algılandı — doğrudan yanıt üretiliyor..."
         elif intent == "code":
             origin = "Kodlama Asistanı (Tigin-9B)"
             ret_label = "Kodlama görevi algılandı — temiz kod bloğu hazırlanıyor..."
         elif intent == "web":
             origin = "Canlı Web / Wikipedia Sentezi"
-            ret_label = "Güncel web ve Wikipedia özetleri taranıyor..."
+            ret_label = "DuckDuckGo ve Türkçe Wikipedia özetleri taranıyor..."
         else:
             origin = "Bilgi Havuzu (BİLGE-1B Hibrit RAG)"
             ret_label = "BİLGE-1B belge havuzu taranıyor..."
@@ -951,6 +1321,7 @@ class BilgeEngine:
                 "label": ret_label,
                 "intent": intent,
                 "intent_score": round(intent_score, 3),
+                "mode": norm_mode,
             },
         )
 
@@ -964,7 +1335,7 @@ class BilgeEngine:
                     intent = "web"
                 else:
                     intent = "chat"
-                    origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+                    origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         if intent == "web":
             if use_web:
@@ -979,11 +1350,11 @@ class BilgeEngine:
                     # Web zaman aşımı / boş sonuç durumunda hata vermeden doğrudan sohbete dön
                     intent = "chat"
                     sources = []
-                    origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+                    origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
             else:
                 intent = "chat"
                 sources = []
-                origin = "Doğrudan Sohbet (Tigin-9B · Genel Bilgi)"
+                origin = f"Doğrudan Sohbet (Tigin-9B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         ret_ms = round((time.perf_counter() - t_ret0) * 1000.0, 2)
 
@@ -994,6 +1365,8 @@ class BilgeEngine:
                 "origin": origin,
                 "intent": intent,
                 "intent_score": round(intent_score, 3),
+                "mode": norm_mode,
+                "history_used": len(effective_history),
             },
         )
 
@@ -1004,6 +1377,7 @@ class BilgeEngine:
             {
                 "stage": "generation",
                 "label": "BİLGE yanıt akışı (streaming) üretiliyor...",
+                "mode": norm_mode,
             },
         )
 
@@ -1012,6 +1386,7 @@ class BilgeEngine:
             for i, s in enumerate(sources, start=1)
         )
 
+        collected_tokens: List[str] = []
         used_gpu_stream = False
         if (
             builtin_result is None
@@ -1021,22 +1396,42 @@ class BilgeEngine:
         ):
             used_gpu_stream = True
             async for tok in self._stream_tigin_llm_tokens(
-                msg, context_text=context_text, intent=intent
+                msg,
+                context_text=context_text,
+                intent=intent,
+                history=effective_history,
+                mode=norm_mode,
             ):
+                collected_tokens.append(tok)
                 yield self._sse("token", {"token": tok})
 
         if not used_gpu_stream:
             answer_text = (
                 builtin_result[1]
                 if builtin_result is not None
-                else self._synthesize_local_answer(msg, intent=intent, sources=sources, origin=origin)
+                else self._synthesize_local_answer(
+                    msg,
+                    intent=intent,
+                    sources=sources,
+                    origin=origin,
+                    history=effective_history,
+                    mode=norm_mode,
+                )
             )
+            collected_tokens.append(answer_text)
             words = re.findall(r"\S+\s*", answer_text)
             chunk_size = 4
             for idx in range(0, len(words), chunk_size):
                 piece = "".join(words[idx : idx + chunk_size])
                 yield self._sse("token", {"token": piece})
-                await asyncio.sleep(0.006)
+                await asyncio.sleep(0.005)
+
+        final_answer = "".join(collected_tokens).strip()
+        self._save_session_turn(
+            session_id=session_id,
+            user_msg=msg or f"[Ekli belge: {attached_doc_source}]",
+            assistant_msg=final_answer,
+        )
 
         gen_ms = round((time.perf_counter() - t_gen0) * 1000.0, 2)
         total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -1054,6 +1449,8 @@ class BilgeEngine:
                 "intent": intent,
                 "intent_score": round(intent_score, 3),
                 "origin": origin,
+                "mode": norm_mode,
+                "history_used": len(effective_history),
             },
         )
 
@@ -1064,6 +1461,9 @@ class BilgeEngine:
         min_score: float = 0.18,
         use_web: bool = True,
         attached_doc_source: Optional[str] = None,
+        history: Optional[Sequence[Any]] = None,
+        session_id: Optional[str] = None,
+        mode: str = "genel",
     ) -> ChatResponse:
         """Streaming hattını tüketerek tek JSON yanıtı (ChatResponse) üretir."""
         tokens: List[str] = []
@@ -1076,6 +1476,9 @@ class BilgeEngine:
             min_score=min_score,
             use_web=use_web,
             attached_doc_source=attached_doc_source,
+            history=history,
+            session_id=session_id,
+            mode=mode,
         ):
             lines = raw_event.strip().splitlines()
             if len(lines) < 2:
@@ -1089,6 +1492,8 @@ class BilgeEngine:
                 meta["origin"] = ev_data.get("origin", "")
                 meta["intent"] = ev_data.get("intent", "rag")
                 meta["intent_score"] = ev_data.get("intent_score", 0.0)
+                meta["mode"] = ev_data.get("mode", normalize_mode(mode))
+                meta["history_used"] = ev_data.get("history_used", 0)
             elif ev_name == "token":
                 tokens.append(ev_data.get("token", ""))
             elif ev_name == "done":
@@ -1099,6 +1504,8 @@ class BilgeEngine:
             intent=meta.get("intent", "rag"),
             intent_score=float(meta.get("intent_score", 0.0)),
             origin=meta.get("origin", "Bilgi Havuzu"),
+            mode=meta.get("mode", normalize_mode(mode)),
+            history_used=int(meta.get("history_used", 0)),
             sources=sources,
             latency_ms=float(meta.get("latency_ms", 0.0)),
             stage_timings=meta.get("stage_timings", {}),

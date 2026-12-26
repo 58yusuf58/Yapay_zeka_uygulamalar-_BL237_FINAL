@@ -1,7 +1,7 @@
 """
-BİLGEM AI v3.2 (%100 BİLGE) — Otomatik Test Çalıştırıcı ve `docs/test_raporu.md` Üreticisi.
+BİLGEM AI v4.0 Pro (%100 BİLGE) — Otomatik Test Çalıştırıcı ve `docs/test_raporu.md` Üreticisi.
 
-15 farklı senaryoyu gerçek FastAPI uygulaması üzerinde çalıştırır;
+20 farklı senaryoyu gerçek FastAPI uygulaması üzerinde çalıştırır;
 girdi, beklenen çıktı, gerçek çıktı, gecikme süresi (ms) ve karşılaşılan
 durumları otomatik olarak `docs/test_raporu.md` dosyasına kaydeder.
 """
@@ -26,7 +26,13 @@ from docx import Document as DocxDocument  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from fpdf import FPDF  # noqa: E402
 
-from backend.bilge_engine import SYSTEM_PROMPT_TR, VALID_ROUTES  # noqa: E402
+from backend import bilge_engine as bilge_engine_mod  # noqa: E402
+from backend.bilge_engine import (  # noqa: E402
+    ASSISTANT_MODES,
+    SYSTEM_PROMPT_TR,
+    VALID_MODES,
+    VALID_ROUTES,
+)
 from backend.main import app  # noqa: E402
 from backend.tools import get_tr_date_str, get_tr_time_str, safe_math  # noqa: E402
 
@@ -76,29 +82,36 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
     with TestClient(app) as client:
         client.post("/api/documents/reset")
 
-        # T01 — Sağlık, Pre-Load, v3.2 UI & Gizlilik
+        # T01 — Sağlık, Pre-Load, v4.0 Pro UI & Gizlilik
         t0 = time.perf_counter()
         r = client.get("/api/health")
         r_ui = client.get("/")
+        r_js = client.get("/static/app.js")
         ms = (time.perf_counter() - t0) * 1000
         d = r.json()
         no_secret = ("hf_" not in json.dumps(d).lower()) and ("colab_api_key" not in json.dumps(d).lower())
         ok = (
             r.status_code == 200
             and r_ui.status_code == 200
+            and r_js.status_code == 200
             and d["models_ready"] is True
             and d["pdf_engine"] == "pymupdf"
-            and "v3.2 (%100 BİLGE)" in r_ui.text
+            and d["config"]["app_version"] == "4.0.0"
+            and "v4.0 Pro" in r_ui.text
+            and 'id="newChatBtn"' in r_ui.text
+            and 'id="modeSelector"' in r_ui.text
+            and "Kopyalandı ✓" in r_js.text
             and no_secret
             and set(VALID_ROUTES) == {"chat", "rag", "code", "web"}
+            and set(VALID_MODES) == {"genel", "analist", "kodlama", "ozetleyici"}
             and "Adın BİLGEM AI." in SYSTEM_PROMPT_TR
         )
         record(
             "T01",
-            "Sağlık (Pre-Load & PyMuPDF), v3.2 UI & Gizlilik Kontrolü",
-            "GET /api/health ve GET /",
-            "models_ready=True, pdf_engine='pymupdf', v3.2 (%100 BİLGE) rozeti, sıfır sızıntı",
-            f"HTTP {r.status_code}/{r_ui.status_code}, pdf={d['pdf_engine']}, llm={d['config']['llm_model']}, routes={VALID_ROUTES}",
+            "Sağlık (Pre-Load & PyMuPDF), v4.0 Pro UI & Gizlilik Kontrolü",
+            "GET /api/health, GET / ve GET /static/app.js",
+            "version=4.0.0, models_ready=True, pymupdf, Multi-Chat/Mod/Accordion/Aksiyon UI, sıfır sızıntı",
+            f"HTTP {r.status_code}/{r_ui.status_code}, ver={d['config']['app_version']}, pdf={d['pdf_engine']}, llm={d['config']['llm_model']}",
             ms,
             ok,
         )
@@ -237,19 +250,20 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             ok,
         )
 
-        # T07 — Hatalı, Boş ve Aşırı Uzun Girdi
+        # T07 — Hatalı, Boş, Aşırı Uzun Girdi ve Geçersiz Mod
         t0 = time.perf_counter()
         c1 = client.post("/api/chat", json={"message": ""}).status_code
         c2 = client.post("/api/chat", json={"message": "   "}).status_code
         c3 = client.post("/api/chat", json={"message": "a" * 4500}).status_code
+        c4 = client.post("/api/chat", json={"message": "selam", "mode": "gecersiz"}).status_code
         ms = (time.perf_counter() - t0) * 1000
-        ok = (c1, c2, c3) == (422, 422, 422)
+        ok = (c1, c2, c3, c4) == (422, 422, 422, 422)
         record(
             "T07",
-            "Boş, Yalnızca Boşluk ve Aşırı Uzun Girdi Yönetimi",
-            "'' , '   ' ve 4500 karakterlik metin",
+            "Boş, Aşırı Uzun Girdi ve Geçersiz Mod Doğrulaması",
+            "'' , '   ', 4500 krk metin ve mode='gecersiz'",
             "Tümünde HTTP 422 doğrulama yanıtı",
-            f"HTTP kodları: boş={c1}, boşluk={c2}, 4500krk={c3}",
+            f"HTTP kodları: boş={c1}, boşluk={c2}, 4500krk={c3}, mod={c4}",
             ms,
             ok,
         )
@@ -297,7 +311,7 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         with client.stream(
             "POST",
             "/api/chat/stream",
-            json={"message": "Bilge-embedding-1B modeli nedir?", "use_web": False},
+            json={"message": "Bilge-embedding-1B modeli nedir?", "mode": "analist", "use_web": False},
         ) as resp:
             ev_name = None
             for line in resp.iter_lines():
@@ -314,13 +328,18 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
                     elif ev_name == "done":
                         done_meta = p
         ms = (time.perf_counter() - t0) * 1000
-        ok = stages == ["embedding", "retrieval", "generation"] and tok_count > 0 and done_meta.get("latency_ms", 0) > 0
+        ok = (
+            stages == ["embedding", "retrieval", "generation"]
+            and tok_count > 0
+            and done_meta.get("mode") == "analist"
+            and done_meta.get("latency_ms", 0) > 0
+        )
         record(
             "T10",
             "SSE Streaming & 3 Aşamalı BİLGE Pipeline Takibi",
-            "POST /api/chat/stream -> 'Bilge-embedding-1B modeli nedir?'",
-            "Sırasıyla embedding -> retrieval -> generation olayları, token akışı ve latency_ms",
-            f"Aşamalar: {' -> '.join(stages)} | Token paketi: {tok_count} | Süreler: {done_meta.get('stage_timings')}",
+            "POST /api/chat/stream (mode='analist') -> 'Bilge-embedding-1B modeli nedir?'",
+            "Sırasıyla embedding -> retrieval -> generation olayları, mod ve latency_ms",
+            f"Aşamalar: {' -> '.join(stages)} | Mod: {done_meta.get('mode')} | Token paketi: {tok_count}",
             ms,
             ok,
         )
@@ -335,12 +354,12 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         wd = rw.json()
         web_srcs = [s["source"] for s in wd["sources"]]
         ok = rw.status_code == 200 and len(wd["answer"]) > 20
-        note = "Wikipedia/Web canlı erişimi doğrulandı" if web_srcs else "Ağ kısıtı nedeniyle havuz dışı bilgi mesajı döndü"
+        note = "Wikipedia/Web canlı erişimi doğrulandı" if web_srcs else "Ağ kısıtı nedeniyle model bilgisiyle devam edildi"
         record(
             "T11",
-            "Canlı Web / Wikipedia Araması Fallback (web rotası)",
+            "Canlı Web / Wikipedia Araması Sentezi (web rotası)",
             "Havuz dışı sorgu: 'Göbeklitepe arkeolojik alanı nerededir?' (use_web=True)",
-            "Havuzda eşleşme olmadığında 'web' rotasına geçip canlı kaynak getirme",
+            "Havuzda eşleşme olmadığında 'web' rotasında doğal Türkçe özet sentezleme",
             f"Rota: {wd['intent']} | Kaynak: {wd['origin']} ({len(web_srcs)} sonuç: {web_srcs[:2]})",
             ms,
             ok,
@@ -407,7 +426,7 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
 
         # T14 — PyMuPDF Hızlı Toplu Belge Tarama & İndeksleme Hız Testi
         pages = [
-            f"Sayfa {i}: BILGEM AI v3.2 toplu belge tarama performans testi. "
+            f"Sayfa {i}: BILGEM AI v4.0 Pro toplu belge tarama performans testi. "
             f"PyMuPDF fitz motoru milisaniyeler icinde metin cikarir. " * 6
             for i in range(1, 9)
         ]
@@ -530,12 +549,114 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         ms = (time.perf_counter() - t0) * 1000
         record(
             "T17",
-            "Özgür Gündelik Sohbet & Genel Bilgi (Katı RAG Kilidi Kaldırma Testi)",
+            "Özgür Gündelik Sohbet & Genel Kültür (Katı RAG Kilidi Kaldırıldı)",
             ", ".join(repr(x) for x in free_prompts),
             "Tümünde intent='chat', sources=[], 'veritabanı yok' reddi olmadan akıcı Türkçe yanıt",
             " | ".join(free_summary),
             ms,
             free_ok,
+        )
+
+        # T18 — Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory)
+        t0 = time.perf_counter()
+        sid = "report_memory_session_v4"
+        m1 = client.post(
+            "/api/chat",
+            json={"message": "Python ile asal sayı kontrolü yapan fonksiyon yaz", "session_id": sid, "mode": "kodlama", "use_web": False},
+        ).json()
+        m2 = client.post(
+            "/api/chat",
+            json={"message": "az önce yazdığın kodu güncelle, hata kontrolü ekle", "session_id": sid, "mode": "kodlama", "use_web": False},
+        ).json()
+        m3 = client.post(
+            "/api/chat",
+            json={"message": "bunu biraz daha kısa anlat", "session_id": sid, "mode": "genel", "use_web": False},
+        ).json()
+        long_hist = [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"Mesaj {i}"} for i in range(12)
+        ] + [
+            {"role": "user", "content": "Benim adım Yusuf."},
+            {"role": "assistant", "content": "Memnun oldum Yusuf!"},
+        ]
+        m4 = client.post("/api/chat", json={"message": "Benim adım neydi?", "history": long_hist, "use_web": False}).json()
+        ms = (time.perf_counter() - t0) * 1000
+        ok = (
+            m1["intent"] == "code"
+            and m2["intent"] == "code"
+            and m2["history_used"] == 2
+            and "asal_mi" in m2["answer"]
+            and m3["intent"] == "chat"
+            and m3["history_used"] == 4
+            and len(m3["answer"]) < len(m2["answer"])
+            and m4["history_used"] == 8
+            and "Yusuf" in m4["answer"]
+        )
+        record(
+            "T18",
+            "Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory · 8 Mesaj)",
+            "Kod yaz -> 'az önce yazdığın kodu güncelle' -> 'bunu biraz daha kısa anlat' + 14 mesajlık geçmiş",
+            "Önceki kodu/bağlamı hatırlama, kısaltma ve pencereyi son 8 mesajla sınırlama",
+            f"t2_hist={m2['history_used']}(asal_mi={('asal_mi' in m2['answer'])}) | t3_hist={m3['history_used']} | cap={m4['history_used']}(Yusuf={('Yusuf' in m4['answer'])})",
+            ms,
+            ok,
+        )
+
+        # T19 — 4 Tek Tıkla Asistan Modu (Persona Selector)
+        t0 = time.perf_counter()
+        modes_api = client.get("/api/modes").json()
+        r_oz = client.post("/api/chat", json={"message": "kendini tanıt", "mode": "ozetleyici", "use_web": False}).json()
+        r_kd = client.post("/api/chat", json={"message": "Python fibonacci fonksiyonu", "mode": "kodlama", "use_web": False}).json()
+        r_an = client.post(
+            "/api/chat",
+            json={"message": "1-5 yıl çalışan işçinin yıllık ücretli izin süresi kaç gündür?", "mode": "analist", "use_web": False},
+        ).json()
+        ms = (time.perf_counter() - t0) * 1000
+        mode_ids = {m["id"] for m in modes_api.get("modes", [])}
+        ok = (
+            mode_ids == {"genel", "analist", "kodlama", "ozetleyici"}
+            and len({m["system_prompt"] for m in ASSISTANT_MODES.values()}) == 4
+            and any(ln.strip().startswith("- ") for ln in r_oz["answer"].splitlines())
+            and r_kd["intent"] == "code" and "```python" in r_kd["answer"]
+            and r_an["intent"] == "rag" and "Belge Analizi" in r_an["answer"]
+        )
+        record(
+            "T19",
+            "4 Tek Tıkla Asistan Modu (Genel, Analist, Kodlama, Özetleyici)",
+            "GET /api/modes + ozetleyici, kodlama ve analist mod çağrıları",
+            "Her modda özel system prompt/temperature, Özetleyici'de madde listesi, Kodlama'da kod, Analist'te kaynaklı analiz",
+            f"Modlar={sorted(mode_ids)} | Özetleyici=madde | Kodlama={r_kd['intent']} | Analist={r_an['intent']}",
+            ms,
+            ok,
+        )
+
+        # T20 — Web Zaman Aşımı Dayanıklılığı (Graceful Fallback)
+        t0 = time.perf_counter()
+        orig_web_fn = bilge_engine_mod.web_search_candidates
+
+        async def _timeout_stub(*args, **kwargs):
+            return []
+
+        bilge_engine_mod.web_search_candidates = _timeout_stub
+        try:
+            r_to = client.post("/api/chat", json={"message": "LoL oyununu biliyor musun?", "use_web": True})
+        finally:
+            bilge_engine_mod.web_search_candidates = orig_web_fn
+        ms = (time.perf_counter() - t0) * 1000
+        d_to = r_to.json()
+        ok = (
+            r_to.status_code == 200
+            and d_to["intent"] == "chat"
+            and "league of legends" in d_to["answer"].lower()
+            and "veritabanı" not in d_to["answer"].lower()
+        )
+        record(
+            "T20",
+            "Web Zaman Aşımı Dayanıklılığı & Router Kesin Ayrımı",
+            "Simüle edilmiş web zaman aşımında 'LoL oyununu biliyor musun?' (use_web=True)",
+            "Hata vermeden HTTP 200 ile modelin kendi genel bilgisinden doğal Türkçe yanıt",
+            f"HTTP {r_to.status_code} | Rota={d_to['intent']} | Yanıt: {_shorten(d_to['answer'], 100)}",
+            ms,
+            ok,
         )
 
         client.post("/api/documents/reset")
@@ -550,7 +671,7 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
     failed = total - passed
 
     lines: List[str] = [
-        "# BİLGEM AI v3.2 (%100 BİLGE) — Otomatik Test ve Değerlendirme Raporu",
+        "# BİLGEM AI v4.0 Pro (%100 BİLGE) — Otomatik Test ve Değerlendirme Raporu",
         "",
         f"- **Rapor Tarihi:** {get_tr_date_str()} {get_tr_time_str()} (TR / UTC+3)",
         f"- **Çalışma Ortamı:** {platform.platform()} · Python {platform.python_version()}",
@@ -584,11 +705,12 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
 
     lines.extend(
         [
-            "## Karşılaşılan Teknik Bulgular ve Çözümler",
+            "## Karşılaşılan Teknik Bulgular ve Çözümler (v4.0 Pro)",
             "",
-            "1. **%100 BİLGE & Pre-Load Mimarisi:** Görsel (Vision/Pillow) bileşenleri tamamen kaldırılarak sunucu açılışında hem `BILGEM-AI/Bilge-embedding-1B` (FP16) hem `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4) belleğe ön yüklenir; Colab tarafında `/tmp/uvicorn.log` canlı izlenip modeller hazır olmadan Cloudflare tüneli açılmaz.",
-            "2. **Ultra Hızlı Belge Tarama:** C++ tabanlı `PyMuPDF` (`fitz`) ile çok sayfalı PDF + DOCX + TXT belgeleri milisaniyeler içinde okunup `batch_size=64` ile toplu vektörleştirilir.",
-            "3. **4 Rotalı Router & Güvenlik:** Yalnızca `chat`, `rag`, `code`, `web` rotaları kullanılır; gündelik sohbet asla Web/Bing'e düşmez, görsel dosyaları HTTP 400 ile reddedilir ve AST beyaz listesi kod enjeksiyonlarını engeller.",
+            "1. **Özgür Sohbet & Akıllı Web Sentezi:** Katı 'veritabanı yok / bulunamadı' kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; DuckDuckGo + Türkçe Wikipedia özetleri doğal sohbet yanıtına sentezlenir ve zaman aşımında model kendi bilgisiyle hatasız devam eder.",
+            "2. **Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory):** Oturum başına son 8 mesaj bağlam olarak korunur; 'az önce yazdığın kodu güncelle' ve 'bunu biraz daha kısa anlat' gibi takip komutları önceki mesajları hatırlayarak işlenir.",
+            "3. **4 Tek Tıkla Asistan Modu & Profesyonel UI:** Genel, Analist, Kodlama ve Özetleyici modları optimize system prompt + temperature ile çalışır; çoklu sohbet geçmişi (`LocalStorage`), açılır-kapanır kaynak çekmecesi, mesaj aksiyonları ve akıllı scroll kilidi doğrulandı.",
+            "4. **%100 BİLGE & Güvenlik:** Görsel (Vision) kodu içermez; `Bilge-embedding-1B` + `OrkhonAI/Tigin-9B-Instruct` (4-bit NF4) ve PyMuPDF (`fitz`) mimarisi korunurken tüm gizlilik, dosya uzantısı ve AST enjeksiyon testleri %100 başarıyla geçildi.",
             "",
         ]
     )

@@ -1,4 +1,4 @@
-"""FastAPI istek ve yanıt şemaları (Pydantic v2 — v3.2 %100 BİLGE)."""
+"""FastAPI istek ve yanıt şemaları (Pydantic v2 — v4.0 Pro %100 BİLGE)."""
 
 from __future__ import annotations
 
@@ -15,10 +15,20 @@ class HistoryMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """Sohbet, belge RAG ve akış (streaming) uç noktaları için giriş şeması."""
+    """Sohbet, belge RAG, çok turlu hafıza ve mod seçicili akış giriş şeması."""
 
     message: str = Field(default="", description="Kullanıcının Türkçe veya teknik sorgusu.")
     history: List[HistoryMessage] = Field(default_factory=list)
+    session_id: Optional[str] = Field(
+        default=None,
+        max_length=120,
+        description="Çok turlu kayan pencere hafızası için oturum kimliği.",
+    )
+    mode: str = Field(
+        default="genel",
+        pattern="^(genel|analist|kodlama|ozetleyici)$",
+        description="Asistan modu: genel | analist | kodlama | ozetleyici.",
+    )
     top_k: int = Field(default=4, ge=1, le=10)
     min_score: float = Field(default=0.18, ge=0.0, le=0.95)
     use_web: bool = Field(default=True, description="Güncel bilgi gerektiğinde web araması yap.")
@@ -43,6 +53,8 @@ class ChatResponse(BaseModel):
     intent: str
     intent_score: float
     origin: str
+    mode: str = "genel"
+    history_used: int = 0
     sources: List[SourceItem] = Field(default_factory=list)
     latency_ms: float
     stage_timings: Dict[str, float] = Field(default_factory=dict)
