@@ -39,6 +39,7 @@ from backend.bilge_engine import (  # noqa: E402
     collect_stop_token_ids,
     resolve_generation_params,
     sanitize_generated_output,
+    strip_thinking_blocks,
 )
 from backend.main import app  # noqa: E402
 from backend.tools import get_tr_date_str, get_tr_time_str, safe_math  # noqa: E402
@@ -438,8 +439,8 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             for i in range(1, 9)
         ]
         pages.append(
-            "Sayfa 9 Ozel Bulgu: Qwen2.5-14B-Instruct modeli ChatML formati ve 4-bit NF4 nicemleme ile "
-            "Bilge-embedding-1B (CPU) yaninda T4 15 GB GPU bellekte on yuklemeli calisir."
+            "Sayfa 9 Ozel Bulgu: Qwen3-8B-bnb-4bit modeli hazir 4-bit sikistirma ve enable_thinking kapali ayariyla "
+            "Bilge-embedding-1B (CUDA FP16) yaninda T4 GPU bellekte on yuklemeli calisir."
         )
         t0 = time.perf_counter()
         up_bench = client.post(
@@ -454,14 +455,14 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
         bd = up_bench.json()
         q_bench = client.post(
             "/api/chat",
-            json={"message": "Qwen2.5-14B-Instruct modeli hangi format ve nicemleme ile çalışır?", "use_web": False},
+            json={"message": "Qwen3-8B-bnb-4bit modeli hangi ayar ve sıkıştırma ile çalışır?", "use_web": False},
         ).json()
         ok = (
             up_bench.status_code == 200
             and bd["pdf_engine"] == "pymupdf"
             and bd["total_added_chunks"] >= 10
             and elapsed_ms < 2500.0
-            and "Qwen2.5-14B-Instruct" in q_bench["answer"]
+            and "Qwen3-8B-bnb-4bit" in q_bench["answer"]
         )
         record(
             "T14",
@@ -702,7 +703,8 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
                 cut_triggered = True
                 break
         cleaned_stream = "".join(chunks_out)
-        cleaned_direct = sanitize_generated_output("Merhaba!\nKullanıcı: test<|im_end|>")
+        cleaned_direct = sanitize_generated_output("<think>iç düşünce</think>\n\nMerhaba!\nKullanıcı: test<|im_end|>")
+        think_clean = strip_thinking_blocks("<think>\n\n</think>\nSelam!")
         ms = (time.perf_counter() - t0) * 1000
         ok = (
             ANTI_META_RULE_TR in SYSTEM_PROMPT_TR
@@ -719,13 +721,14 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
             and cut_triggered
             and cleaned_stream == "Selam! İyiyim, teşekkürler."
             and cleaned_direct == "Merhaba!"
+            and think_clean == "Selam!"
         )
         record(
             "T21",
-            "Qwen2.5-14B Stop Token Listesi, StoppingCriteria & Meta-Yorum Koruması",
-            "Qwen2.5-14B-Instruct ChatML stop token ID'leri, StoppingCriteria, StreamStopFilter & token limitleri",
-            "chat=512 / rag&code=768, rep=1.08, T=0.5, top_p=0.9, uydurmama kuralı & meta-yorum kesme",
-            f"stop_ids={stop_ids} | chat={p_chat['max_new_tokens']}, rag={p_rag['max_new_tokens']} | cut={cut_triggered} | clean='{cleaned_stream}'",
+            "Qwen3-8B Stop Token Listesi, <think> Filtresi & Meta-Yorum Koruması",
+            "unsloth/Qwen3-8B-bnb-4bit stop token ID'leri, <think>...</think> temizliği, StoppingCriteria & limitler",
+            "chat=512 / rag&code=768, rep=1.08, T=0.5, top_p=0.9, <think> ve meta-yorum anında temizlenmeli",
+            f"stop_ids={stop_ids} | chat={p_chat['max_new_tokens']}, rag={p_rag['max_new_tokens']} | cut={cut_triggered} | think='{think_clean}'",
             ms,
             ok,
         )
@@ -827,7 +830,7 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
             "1. **Özgür Sohbet & Akıllı Web Sentezi:** Katı 'veritabanı yok / bulunamadı' kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; DuckDuckGo + Türkçe Wikipedia özetleri doğal sohbet yanıtına sentezlenir ve zaman aşımında model kendi bilgisiyle hatasız devam eder.",
             "2. **Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory):** Oturum başına son 8 mesaj bağlam olarak korunur; 'az önce yazdığın kodu güncelle' ve 'bunu biraz daha kısa anlat' gibi takip komutları önceki mesajları hatırlayarak işlenir.",
             "3. **4 Tek Tıkla Asistan Modu & Profesyonel UI:** Genel, Analist, Kodlama ve Özetleyici modları optimize system prompt + temperature ile çalışır; çoklu sohbet geçmişi (`LocalStorage`), açılır-kapanır kaynak çekmecesi, mesaj aksiyonları ve akıllı scroll kilidi doğrulandı.",
-            "4. **BİLGE-1B (CPU · OOM Koruması) + Qwen2.5-14B-Instruct (4-bit NF4) & Güvenlik:** Görsel (Vision) kodu içermez; `Bilge-embedding-1B` CPU üzerinde çalışarak T4 15 GB VRAM'in tamamını 14B modele ve KV cache'e bırakır, her üretim sonrası `torch.cuda.empty_cache()` çağrılır ve 0.35 altı tüm web çöp sonuçları kesin olarak elenir.",
+            "4. **BİLGE-1B (CUDA FP16) + Qwen3-8B (4-bit) & Güvenlik:** Görsel (Vision) kodu içermez; hazır 4-bit `unsloth/Qwen3-8B-bnb-4bit` (`enable_thinking=False`, `<think>` filtresi, `hf_transfer`) yanında `Bilge-embedding-1B` tam hızda CUDA FP16'da çalışır ve 0.35 altı tüm web çöp sonuçları kesin olarak elenir.",
             "",
         ]
     )

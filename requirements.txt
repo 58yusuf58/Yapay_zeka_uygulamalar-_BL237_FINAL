@@ -6,8 +6,9 @@ python-dotenv>=1.0.1
 httpx>=0.27.0
 pydantic>=2.8.0
 
-# BİLGE + Qwen2.5-14B Yapay Zekâ Yığını (Bilge-embedding-1B CPU + Qwen/Qwen2.5-14B-Instruct 4-bit NF4)
+# BİLGE + Qwen3-8B Yapay Zekâ Yığını (Bilge-embedding-1B CUDA FP16 + unsloth/Qwen3-8B-bnb-4bit)
 huggingface-hub>=0.25.0,<2.0
+hf_transfer>=0.1.8
 torch>=2.5.0
 transformers>=4.51.0
 accelerate>=0.34.0

@@ -35,6 +35,7 @@ from backend.bilge_engine import (  # noqa: E402
     collect_stop_token_ids,
     resolve_generation_params,
     sanitize_generated_output,
+    strip_thinking_blocks,
 )
 from backend.main import app  # noqa: E402
 from backend.tools import safe_math  # noqa: E402
@@ -80,9 +81,9 @@ def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
     assert data["embedding_ready"] is True
     assert data["pdf_engine"] == "pymupdf"
     assert data["config"]["app_version"] == "4.0.0"
-    assert data["config"]["llm_model"] == "Qwen/Qwen2.5-14B-Instruct"
+    assert data["config"]["llm_model"] == "unsloth/Qwen3-8B-bnb-4bit"
     assert data["config"]["embedding_model"] == "BILGEM-AI/Bilge-embedding-1B"
-    assert data["config"]["embedding_device"] == "cpu"
+    assert data["config"]["embedding_device"] == "cuda"
     assert data["config"]["auto_rag_threshold"] == 0.45
     assert data["config"]["web_min_score"] == 0.35
     assert data["config"]["history_window_size"] == 8
@@ -96,7 +97,7 @@ def test_01_health_v40_pro_ui_and_no_secret_leak(client: TestClient):
     assert "no-store" in ui_res.headers.get("cache-control", "")
     html = ui_res.text
     assert "v4.0 Pro" in html
-    assert "Bilge-1B + Qwen2.5-14B-Instruct (4-bit NF4)" in html
+    assert "Bilge-1B (CUDA) + Qwen3-8B (4-bit)" in html
     assert 'id="newChatBtn"' in html
     assert 'id="chatHistoryList"' in html
     assert 'id="modeSelector"' in html
@@ -385,8 +386,8 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
         for i in range(1, 9)
     ]
     pages.append(
-        "Sayfa 9 Ozel Bulgu: Qwen2.5-14B-Instruct modeli ChatML formati ve 4-bit NF4 nicemleme ile "
-        "Bilge-embedding-1B (CPU) yaninda T4 15 GB GPU bellekte on yuklemeli calisir."
+        "Sayfa 9 Ozel Bulgu: Qwen3-8B-bnb-4bit modeli hazir 4-bit sikistirma ve enable_thinking kapali ayariyla "
+        "Bilge-embedding-1B (CUDA FP16) yaninda T4 GPU bellekte on yuklemeli calisir."
     )
     big_pdf = _make_pdf_bytes(pages)
     big_docx = _make_docx_bytes([f"DOCX Bolum {i}: Yapay zeka belge indeksleme testi." for i in range(1, 25)])
@@ -412,10 +413,10 @@ def test_14_fast_batch_pdf_docx_txt_scanning_and_indexing_benchmark(client: Test
 
     q = client.post(
         "/api/chat",
-        json={"message": "Qwen2.5-14B-Instruct modeli hangi format ve nicemleme ile çalışır?", "use_web": False},
+        json={"message": "Qwen3-8B-bnb-4bit modeli hangi ayar ve sıkıştırma ile çalışır?", "use_web": False},
     )
     assert q.status_code == 200
-    assert "Qwen2.5-14B-Instruct" in q.json()["answer"]
+    assert "Qwen3-8B-bnb-4bit" in q.json()["answer"]
     assert any(s["source"] == "cok_sayfali_rapor.pdf" for s in q.json()["sources"])
 
 
@@ -648,7 +649,7 @@ def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestC
     assert isinstance(stop_ids, list)
     assert stop_ids == [2, 151645, 128009, 107]
 
-    # 3) Qwen2.5-14B-Instruct moda göre akıllı token limiti (chat=512, rag/code=768) ve kararlı parametreler
+    # 3) unsloth/Qwen3-8B-bnb-4bit moda göre akıllı token limiti (chat=512, rag/code=768) ve kararlı parametreler
     p_chat = resolve_generation_params(intent="chat", mode="genel")
     assert p_chat["max_new_tokens"] == 512
     assert p_chat["temperature"] == 0.5
@@ -702,9 +703,26 @@ def test_21_stop_tokens_stopping_criteria_and_no_meta_comment_leak(client: TestC
     for forbidden in STOP_STRINGS:
         assert forbidden.lower() not in final_stream_text.lower()
 
-    # sanitize_generated_output doğrudan metin temizliği doğrulaması
-    dirty = "Harika bir gün!\nKullanıcı selamlaşmış ve hal hatır sormuş.<|im_end|>"
+    # sanitize_generated_output & strip_thinking_blocks doğrulaması (<think>...</think> temizliği)
+    dirty = "<think>Kullanıcı selam verdi, kısa cevap vereyim.</think>\n\nHarika bir gün!\nKullanıcı selamlaşmış.<|im_end|>"
     assert sanitize_generated_output(dirty) == "Harika bir gün!"
+    assert strip_thinking_blocks("<think>\n\n</think>\n\nMerhaba!") == "Merhaba!"
+    assert strip_thinking_blocks("<think>yarım kalan düşünce") == ""
+
+    # Akış sırasında token'lara bölünmüş <think>...</think> bloğunun tamamen gizlenmesi
+    think_sf = StreamStopFilter(stop_strings=STOP_STRINGS)
+    t_out: List[str] = []
+    for piece in ["<th", "ink>uzun iç düşünce", "</th", "ink>\n\n", "Selam! ", "Nasılsın?"]:
+        s_txt, s_stop = think_sf.feed(piece)
+        if s_txt:
+            t_out.append(s_txt)
+        if s_stop:
+            break
+    rem_t = think_sf.flush()
+    if rem_t:
+        t_out.append(rem_t)
+    assert "".join(t_out) == "Selam! Nasılsın?"
+    assert "<think>" not in "".join(t_out) and "</think>" not in "".join(t_out)
 
     # 6) Uçtan uca sohbet yanıtlarında sıfır meta-yorum / rol etiketi sızıntısı
     for prompt in ("naber", "selam", "merhaba", "LoL oyununu biliyor musun?"):

@@ -2,7 +2,7 @@
 BİLGEM AI v4.0 Pro (%100 BİLGE) — Asenkron FastAPI Ana Uygulaması.
 
 Özellikler:
-- Pre-Load Mimarisi: Bilge-embedding-1B (CPU · OOM koruması) + Qwen/Qwen2.5-14B-Instruct (4-bit NF4 · GPU)
+- Pre-Load Mimarisi: Bilge-embedding-1B (CUDA FP16) + unsloth/Qwen3-8B-bnb-4bit (hazır 4-bit)
 - Çok Turlu Hafıza (Sliding Window Memory): Oturum başına son 6–8 mesaj bağlamı
 - 4 Tek Tıkla Asistan Modu: genel | analist | kodlama | ozetleyici
 - PyMuPDF (fitz) öncelikli ultra hızlı belge okuma (PDF/DOCX/TXT/MD/CSV) ve toplu vektörleştirme
@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="TÜBİTAK Bilge-embedding-1B (CPU) + Qwen/Qwen2.5-14B-Instruct (4-bit NF4) v4.0 Pro Asistan",
+    description="TÜBİTAK Bilge-embedding-1B (CUDA FP16) + unsloth/Qwen3-8B-bnb-4bit v4.0 Pro Asistan",
     lifespan=lifespan,
 )
 

@@ -17,6 +17,9 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
+# Hugging Face yüksek hızlı paralel model indirme (hf_transfer) varsayılan aktif
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
+
 
 def _get_env_float(key: str, default: float) -> float:
     try:
@@ -42,13 +45,13 @@ class Settings:
     # Çalışma modu: auto | gpu_full | local_light | colab_bridge
     bilge_mode: str = os.getenv("BILGE_MODE", "auto").strip().lower()
 
-    # Çekirdek modeller: Bilge-embedding-1B (CPU · OOM koruması) + Qwen2.5-14B-Instruct (4-bit NF4 · GPU)
+    # Çekirdek modeller: Bilge-embedding-1B (CUDA FP16) + unsloth/Qwen3-8B-bnb-4bit (hazır 4-bit)
     bilge_embedding_model: str = os.getenv(
         "BILGE_EMBEDDING_MODEL", "BILGEM-AI/Bilge-embedding-1B"
     ).strip()
-    bilge_embedding_device: str = os.getenv("BILGE_EMBEDDING_DEVICE", "cpu").strip().lower()
+    bilge_embedding_device: str = os.getenv("BILGE_EMBEDDING_DEVICE", "cuda").strip().lower()
     bilge_llm_model: str = os.getenv(
-        "BILGE_LLM_MODEL", "Qwen/Qwen2.5-14B-Instruct"
+        "BILGE_LLM_MODEL", "unsloth/Qwen3-8B-bnb-4bit"
     ).strip()
     enable_llm_generation: str = os.getenv("ENABLE_LLM_GENERATION", "auto").strip().lower()
     embed_batch_size: int = _get_env_int("EMBED_BATCH_SIZE", 64)

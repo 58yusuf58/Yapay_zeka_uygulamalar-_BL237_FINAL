@@ -43,9 +43,9 @@ DEFAULT_KNOWLEDGE_CHUNKS: List[Dict[str, str]] = [
     {
         "text": (
             "BİLGEM AI v4.0 Pro mimarisinde merkez anlamsal arama motoru olarak "
-            "BILGEM-AI/Bilge-embedding-1B (CPU · OOM korumalı), sohbet ve yanıt üretimi için ise "
-            "Qwen/Qwen2.5-14B-Instruct (4-bit NF4 · GPU) modeli sunucu açılışında belleğe "
-            "ön yüklemeli (pre-load) olarak alınır. Çok turlu hafıza, 4 asistan modu, "
+            "BILGEM-AI/Bilge-embedding-1B (CUDA FP16), sohbet ve yanıt üretimi için ise "
+            "unsloth/Qwen3-8B-bnb-4bit (hazır 4-bit, enable_thinking=False) modeli sunucu açılışında "
+            "belleğe ön yüklemeli (pre-load) olarak alınır. Çok turlu hafıza, 4 asistan modu, "
             "0.35 eşikli akıllı web filtresi ve PyMuPDF (fitz) hızlı belge tarama ile yüksek performans sunar."
         ),
         "source": "BİLGEM Teknik Özeti",
