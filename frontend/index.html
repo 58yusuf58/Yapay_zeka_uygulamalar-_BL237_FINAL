@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BİLGEM AI v3.0 — BİLGE Semantik Asistan</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Arka plan yumuşak ışık katmanları -->
+  <div class="bg-orb orb-1" aria-hidden="true"></div>
+  <div class="bg-orb orb-2" aria-hidden="true"></div>
+  <div class="bg-orb orb-3" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- SOL PANEL: Bilgi Havuzu ve RAG Kontrolleri -->
+    <aside class="sidebar glass-panel" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="12" cy="12" r="3.2" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <h1>BİLGEM AI</h1>
+          <span class="brand-sub">BİLGE-1B Semantik RAG · v3.0</span>
+        </div>
+      </div>
+
+      <!-- Dosya Yükleme Alanı -->
+      <section class="panel-section">
+        <div class="section-header">
+          <h2>Bilgi Havuzu</h2>
+          <span class="badge-pill" id="chunkBadge">0 parça</span>
+        </div>
+
+        <label class="dropzone" id="dropzone" for="fileInput">
+          <input type="file" id="fileInput" multiple accept=".txt,.md,.csv,.pdf,.docx" hidden />
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span class="dropzone-title">Belge Yükle veya Sürükle</span>
+          <span class="dropzone-sub">TXT, MD, CSV, PDF, DOCX (maks. 10 MB)</span>
+        </label>
+
+        <div class="upload-feedback" id="uploadFeedback" role="status" aria-live="polite"></div>
+
+        <!-- Elle Metin Ekleme -->
+        <details class="manual-box">
+          <summary>+ Hızlı Metin Ekle</summary>
+          <div class="manual-form">
+            <input type="text" id="manualSource" placeholder="Kaynak adı (örn. Ders Notu)" maxlength="100" />
+            <textarea id="manualText" rows="3" placeholder="Bilgi havuzuna eklenecek metni yapıştırın..."></textarea>
+            <button type="button" class="btn-secondary" id="addTextBtn">Metni İndeksle</button>
+          </div>
+        </details>
+
+        <!-- İndeksli Kaynaklar Listesi -->
+        <div class="source-list" id="sourceList"></div>
+      </section>
+
+      <!-- RAG Arama Ayarları -->
+      <section class="panel-section">
+        <div class="section-header">
+          <h2>Arama Ayarları</h2>
+        </div>
+
+        <div class="control-row">
+          <label for="topKSlider">Getirilecek Pasaj (Top-K)</label>
+          <span class="control-val" id="topKVal">4</span>
+        </div>
+        <input type="range" id="topKSlider" min="1" max="8" step="1" value="4" />
+
+        <div class="control-row">
+          <label for="minScoreSlider">Min. Benzerlik Eşiği</label>
+          <span class="control-val" id="minScoreVal">0.18</span>
+        </div>
+        <input type="range" id="minScoreSlider" min="0.05" max="0.70" step="0.01" value="0.18" />
+
+        <label class="toggle-row">
+          <span>Havuzda yoksa Web'de ara</span>
+          <input type="checkbox" id="useWebToggle" checked />
+          <span class="toggle-switch"></span>
+        </label>
+      </section>
+
+      <div class="sidebar-footer">
+        <button type="button" class="btn-ghost" id="resetDocsBtn" title="Örnek havuza dön">Havuzu Sıfırla</button>
+        <button type="button" class="btn-ghost danger" id="clearChatBtn" title="Sohbeti temizle">Sohbeti Temizle</button>
+      </div>
+    </aside>
+
+    <!-- ANA ÇALIŞMA ALANI -->
+    <main class="workspace">
+      <!-- ÜST CANLI DURUM ÇUBUĞU -->
+      <header class="status-bar glass-panel">
+        <div class="status-left">
+          <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Menüyü aç/kapat">☰</button>
+          <div class="health-chip" id="healthChip">
+            <span class="pulse-dot" id="healthDot"></span>
+            <span id="healthText">Bağlanıyor...</span>
+          </div>
+          <span class="engine-chip" id="engineChip" title="Aktif BİLGE çalışma modu">BİLGE Motoru</span>
+        </div>
+
+        <!-- 3 Aşamalı BİLGE Pipeline Göstergesi -->
+        <div class="pipeline-stepper" id="pipelineStepper" aria-label="BİLGE İşlem Aşamaları">
+          <div class="step-pill" data-stage="embedding">
+            <span class="step-dot"></span>
+            <span>Embedding</span>
+          </div>
+          <span class="step-arrow">→</span>
+          <div class="step-pill" data-stage="retrieval">
+            <span class="step-dot"></span>
+            <span>Retrieval</span>
+          </div>
+          <span class="step-arrow">→</span>
+          <div class="step-pill" data-stage="generation">
+            <span class="step-dot"></span>
+            <span>Generation</span>
+          </div>
+        </div>
+
+        <div class="status-right">
+          <div class="latency-chip" id="latencyChip" title="Son yanıt süresi">
+            <span>⚡</span>
+            <span id="latencyVal">— ms</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- SOHBET ALANI -->
+      <section class="chat-scroll" id="chatScroll">
+        <!-- Hoş Geldin Ekranı -->
+        <div class="welcome-card glass-panel" id="welcomeCard">
+          <div class="welcome-badge">TÜBİTAK BILGEM-AI/Bilge-embedding-1B · FastAPI SSE</div>
+          <h2>Türkçe Anlamsal Arama &amp; Yapay Zekâ Asistanı</h2>
+          <p>
+            Belgelerinizi sol panelden yükleyin; <strong>BİLGE</strong> hibrit vektör araması ile
+            en alakalı pasajları kaynaklarıyla anlık akış (streaming) hâlinde getirelim.
+          </p>
+          <div class="quick-prompts">
+            <button type="button" class="prompt-chip" data-prompt="Bilge-embedding-1B modeli nedir ve nasıl çalışır?">
+              <span class="chip-title">BİLGE Mimarisi</span>
+              <span class="chip-desc">Bilge-embedding-1B modeli nedir ve nasıl çalışır?</span>
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="1-5 yıl arası çalışan işçinin yıllık ücretli izin süresi kaç gündür?">
+              <span class="chip-title">Kaynaklı Belge Sorgusu</span>
+              <span class="chip-desc">Yıllık ücretli izin süresi kaç gündür?</span>
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Python ile Bilge-embedding-1B kod örneği yaz">
+              <span class="chip-title">Kod &amp; Kopyalama</span>
+              <span class="chip-desc">Python ile Bilge-embedding-1B kod örneği yaz</span>
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="15 çarpı 24 artı 40 kaç eder?">
+              <span class="chip-title">Güvenli AST Matematik</span>
+              <span class="chip-desc">15 çarpı 24 artı 40 kaç eder?</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Mesaj Akış Listesi -->
+        <div class="messages-list" id="messagesList"></div>
+      </section>
+
+      <!-- MESAJ YAZMA ALANI -->
+      <footer class="composer-wrap">
+        <form class="composer glass-panel" id="chatForm">
+          <textarea
+            id="messageInput"
+            rows="1"
+            maxlength="4000"
+            placeholder="Bir soru sorun, belgelerinizde arama yapın veya hesaplama isteyin..."
+            autocomplete="off"
+          ></textarea>
+          <div class="composer-actions">
+            <button type="button" class="btn-stop hidden" id="stopBtn" title="Akışı durdur">Durdur</button>
+            <button type="submit" class="btn-send" id="sendBtn" aria-label="Gönder">
+              <span>Gönder</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="22" y1="2" x2="11" y2="13"/>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+              </svg>
+            </button>
+          </div>
+        </form>
+        <div class="composer-hint">
+          <span id="stageHintText">Hazır · Enter ile gönder, Shift+Enter ile yeni satır</span>
+          <span id="vramHintText"></span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

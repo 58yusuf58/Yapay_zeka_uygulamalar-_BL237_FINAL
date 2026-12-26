@@ -1,0 +1,26 @@
+# Gizli ortam değişkenleri (KESİNLİKLE commit edilmez)
+.env
+.env.*
+!.env.example
+
+# Python önbellek ve sanal ortamlar
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+
+# Notebook ve geçici dosyalar
+.ipynb_checkpoints/
+*.log
+*.tmp
+
+# İşletim sistemi ve IDE dosyaları
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
