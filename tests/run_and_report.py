@@ -830,21 +830,134 @@ def run_all_scenarios() -> List[Dict[str, Any]]:
     return results
 
 
-def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None:
+def run_24_diverse_scenarios() -> List[Dict[str, Any]]:
+    """5 temel alanda (Genel, Analist, Kodlama, Özetleyici, Web) 24 soruluk hattı gerçek backend koduyla koşar."""
+    from tests.test_diverse_prompts import PROMPTS_24, SYNTHETIC_CONTRACT_TEXT
+    from backend.main import document_store
+    from backend.tools import build_web_search_query
+
+    rows: List[Dict[str, Any]] = []
+    document_store.reset_to_defaults()
+    bilge_engine.initialize()
+
+    orig_web_fn = bilge_engine_mod.web_search_candidates
+
+    async def _controlled_web_search(query: str, max_results: int = 3, history=None):
+        q_built = build_web_search_query(query, history=history)
+        low_q = q_built.lower()
+        if "xyzfakeoyun999" in low_q:
+            return [{"source": "Web: Alakasız Tarif", "text": "Zeytinyağlı taze fasulye nasıl pişirilir ve servis edilir."}]
+        if "sova" in low_q or "valorant" in low_q:
+            return [
+                {
+                    "source": "Web: Valorant Wiki — Sova",
+                    "text": "Valorant Sova ajanının yetenekleri: Baykuş Dron (C), Şok Oku (Q), Keşif Oku (E) ve Avcının Hiddeti (X).",
+                },
+                {"source": "Web: Çöp Reklam", "text": "Kış lastiği indirimi ve otomobil sigorta kampanyası başladı."},
+            ]
+        if "doom" in low_q or "marvel" in low_q:
+            return [
+                {
+                    "source": "Web: Marvel Sinematik Evreni — Avengers Doomsday",
+                    "text": "Marvel Studios, Avengers: Doomsday filminde Doctor Doom (Dr. Doom) karakterini duyurdu.",
+                }
+            ]
+        if "dolar" in low_q or "teknoloji" in low_q:
+            return [
+                {
+                    "source": "Web: Ekonomi ve Teknoloji Özeti",
+                    "text": "Bugün dolar kuru piyasa açılışında dalgalı seyrederken son teknoloji haberleri arasında 4-bit yerel yapay zekâ modelleri öne çıkıyor.",
+                }
+            ]
+        return []
+
+    bilge_engine_mod.web_search_candidates = _controlled_web_search
+    try:
+        with TestClient(app) as client:
+            for case in PROMPTS_24:
+                qid = case["id"]
+                mode = case["mode"]
+                use_web = case["use_web"]
+                msg = case["message"]
+                hist = case.get("history", [])
+                attached_doc = None
+                if case.get("attach_synthetic_contract"):
+                    prep = client.post(
+                        "/api/attachments/prepare",
+                        files={"file": ("gider_sozlesme.txt", SYNTHETIC_CONTRACT_TEXT.encode("utf-8"), "text/plain")},
+                    )
+                    attached_doc = prep.json()["source_name"]
+
+                det_intent, det_score = bilge_engine.detect_intent(
+                    msg, attached_doc_source=attached_doc, history=hist, mode=mode, use_web=use_web
+                )
+                resp = client.post(
+                    "/api/chat",
+                    json={
+                        "message": msg,
+                        "mode": mode,
+                        "use_web": use_web,
+                        "history": hist,
+                        "top_k": 4,
+                        "min_score": 0.18,
+                        "attached_doc_source": attached_doc,
+                    },
+                )
+                d = resp.json()
+                fin_intent = d["intent"]
+                sources = d["sources"]
+                rag_cnt = len(sources) if fin_intent == "rag" else 0
+                web_cnt = len(sources) if fin_intent == "web" else 0
+                ok = resp.status_code == 200 and det_intent == case["expected_route"] and d["mode"] == mode
+                if case.get("expect_sources_exact") == 0:
+                    ok = ok and len(sources) == 0
+                if case.get("expect_only_source"):
+                    ok = ok and all(s["source"] == case["expect_only_source"] for s in sources)
+                if case.get("fake_entity_test"):
+                    ok = ok and len(sources) == 0
+
+                rows.append(
+                    {
+                        "id": qid,
+                        "area": case["area"],
+                        "mode": mode,
+                        "route": f"{det_intent}→{fin_intent} ({det_score:.2f})",
+                        "rag_cnt": rag_cnt,
+                        "web_cnt": web_cnt,
+                        "prompt_summary": f"sys={mode}, hist={len(hist)}, u='{msg.splitlines()[0][:28]}...'",
+                        "status": "BAŞARILI" if ok else "BAŞARISIZ",
+                    }
+                )
+                if attached_doc:
+                    client.delete(f"/api/documents/{attached_doc}")
+            client.post("/api/documents/reset")
+    finally:
+        bilge_engine_mod.web_search_candidates = orig_web_fn
+    return rows
+
+
+def write_markdown_report(
+    results: List[Dict[str, Any]],
+    out_path: Path,
+    diverse_rows: List[Dict[str, Any]] | None = None,
+) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     total = len(results)
     passed = sum(1 for r in results if r["status"] == "BAŞARILI")
     failed = total - passed
+    div_rows = diverse_rows or []
+    div_passed = sum(1 for r in div_rows if r["status"] == "BAŞARILI")
 
     lines: List[str] = [
         "# BİLGEM AI v4.0 Pro (%100 BİLGE) — Otomatik Test ve Değerlendirme Raporu",
         "",
         f"- **Rapor Tarihi:** {get_tr_date_str()} {get_tr_time_str()} (TR / UTC+3)",
         f"- **Çalışma Ortamı:** {platform.platform()} · Python {platform.python_version()}",
-        f"- **Test Modu:** `BILGE_MODE=local_light` (FastAPI `TestClient` üzerinden uçtan uca)",
-        f"- **Özet Sonuç:** **{passed}/{total} BAŞARILI** (`{failed}` başarısız)",
+        f"- **Test Modu:** `BILGE_MODE=local_light` (4 GB VRAM güvenli yerel gerçek backend boru hattı · FastAPI `TestClient`)",
+        f"- **Çekirdek API Testleri:** **{passed}/{total} BAŞARILI** (`{failed}` başarısız)",
+        f"- **5 Alanlı 24 Soruluk Test Seti (`tests/test_diverse_prompts.py`):** **{div_passed}/{len(div_rows)} BAŞARILI**",
         "",
-        "> Bu rapor [`tests/run_and_report.py`](../tests/run_and_report.py) betiği tarafından gerçek API çağrılarıyla otomatik olarak üretilmiştir.",
+        "> Bu rapor [`tests/run_and_report.py`](../tests/run_and_report.py) betiği tarafından gerçek backend kodu ve FastAPI uç noktaları üzerinden otomatik olarak üretilmiştir. Yerel bilgisayarda 4 GB VRAM sınırı nedeniyle 8B LLM yüklenmemiştir; gerçek `Qwen3-8B` canlı doğrulaması için Colab Tunnel URL'i ile `BILGEM_LIVE_URL=<URL> python tests/test_diverse_prompts.py` çalıştırılır.",
         "",
         "## Test Senaryoları Özet Tablosu",
         "",
@@ -871,24 +984,48 @@ def write_markdown_report(results: List[Dict[str, Any]], out_path: Path) -> None
 
     lines.extend(
         [
-            "## Karşılaşılan Teknik Bulgular ve Çözümler (v4.0 Pro)",
+            "## Sabit Yanıt Döngüsü Kök Sebep Teşhisi ve Uygulanan Düzeltmeler",
             "",
-            "1. **Özgür Sohbet & Akıllı Web Sentezi:** Katı 'veritabanı yok / bulunamadı' kilidi `chat` ve `web` rotalarından tamamen kaldırıldı; DuckDuckGo + Türkçe Wikipedia özetleri doğal sohbet yanıtına sentezlenir ve zaman aşımında model kendi bilgisiyle hatasız devam eder.",
-            "2. **Çok Turlu Kayan Pencere Hafızası (Sliding Window Memory):** Oturum başına son 8 mesaj bağlam olarak korunur; 'az önce yazdığın kodu güncelle' ve 'bunu biraz daha kısa anlat' gibi takip komutları önceki mesajları hatırlayarak işlenir.",
-            "3. **4 Tek Tıkla Asistan Modu & Profesyonel UI:** Genel, Analist, Kodlama ve Özetleyici modları optimize system prompt + temperature ile çalışır; çoklu sohbet geçmişi (`LocalStorage`), açılır-kapanır kaynak çekmecesi, mesaj aksiyonları ve akıllı scroll kilidi doğrulandı.",
-            "4. **BİLGE-1B (CUDA FP16) + Qwen3-8B (4-bit) & Güvenlik:** Görsel (Vision) kodu içermez; hazır 4-bit `unsloth/Qwen3-8B-bnb-4bit` (`enable_thinking=False`, `<think>` filtresi, `hf_transfer`) yanında `Bilge-embedding-1B` tam hızda CUDA FP16'da çalışır ve 0.35 altı tüm web çöp sonuçları kesin olarak elenir.",
+            "### Tespit Edilen Kök Sebepler",
+            "1. **Sessiz LLM Yükleme Düşüşü + Tek Kalıp Yedek Metin:** GPU'da `Qwen3-8B` yükleme hatası olduğunda (veya yerel `local_light` modunda `llm_model is None` iken) `models_ready=True` dönüyor, Colab notebook `llm_ready` kontrolü yapmadan tüneli açıyor ve `_synthesize_casual_chat()` / `_synthesize_code_answer()` son satırları 24 sorudan 22'sine birebir aynı kalıp metni döndürüyordu.",
+            "2. **Dense Embedding Kosinüs Şişmesi & `min_score=0.18` RAG Sızıntısı:** `Bilge-embedding-1B` benzerliği kelime örtüşmesi olmadan da yüksek (`>= 0.45`) çıkabildiği ve `stream_chat()` düşük UI kaydırıcı eşiğini (`0.18`) doğrudan uyguladığı için normal Türkçe sorular örnek belge havuzuna kilitleniyordu.",
+            "3. **Mod ve Router Çakışmaları:** `_EXPLICIT_WEB_RESEARCH_PATTERNS` içindeki `'rehberi'` kelimesi `'Sağlık Rehberi belgesinde...'` sorusunu `web` rotasına kaçırıyor; geniş `'nedir'/'kimdir'/'oyun'` kelimeleri normal soruları yanlış rotaya sürüklüyor; `kodlama` ve `ozetleyici` modları kendi özel yönlendirmesine sahip olmadığı için eziliyordu. Kısa web takip soruları (`'Dr. Doom değil mi?'`) önceki tur bağlamını almıyordu.",
+            "4. **`<think>` Temizleyici & GPU Akış Hata Yutma:** `StreamStopFilter` ve `strip_thinking_blocks()` kod blokları/satır içi `` `<think>` `` etiketlerini yanlışlıkla kesebiliyor; `_run_generate()` içindeki hatalar sessizce yutulabiliyordu.",
+            "",
+            "### Uygulanan Düzeltmeler",
+            "- **Mod-Öncelikli Sızıntısız Router:** `kodlama` modu doğrudan `code`, `ozetleyici` yapıştırılan metinlerde sıfır RAG ile `chat` (belge adı verilirse yalnızca o belgeye `rag`), `analist` adı geçen belge filtreli (`allowed_sources`) ve sıkı eşikli (`min_kw_score` korumalı) `rag`, `genel` ise yüksek eşikli korumalı `chat` / bağlamlı `web` rotasına alındı.",
+            "- **Kod-Bloğu-Korumalı `<think>` & Stop Temizliği:** `strip_thinking_blocks()` ve `StreamStopFilter` yalnızca yanıt başındaki Qwen3 `<think>` bloğunu temizler; Markdown `` ```...``` `` ve satır içi kodlara dokunmaz.",
+            "- **Şeffaf `[BİLGE DEBUG]` Loglama & Güvenli GPU Üretimi:** Tüm `except` blokları `[BİLGE DEBUG]` ile loglandı; `_run_generate()` `model.device` + `streamer.end()` + `enable_thinking=False` fallback ön-dolgusu ile güçlendirildi; Colab notebook `llm_ready=False` durumunda kritik uyarı verir; frontend SSE ayrıştırıcı `\r\n` ve boş akış koruması eklendi.",
             "",
         ]
     )
+
+    if div_rows:
+        lines.extend(
+            [
+                "## 5 Temel Alan — 24 Soruluk Rastgele & Tuzak Test Tablosu",
+                "",
+                "| ID | Alan | Mod | Seçilen Rota | RAG Parça | Web Sonuç | Prompt Özeti | Durum |",
+                "| :--- | :--- | :--- | :--- | :---: | :---: | :--- | :---: |",
+            ]
+        )
+        for dr in div_rows:
+            lines.append(
+                f"| `{dr['id']}` | {dr['area']} | `{dr['mode']}` | `{dr['route']}` | "
+                f"{dr['rag_cnt']} | {dr['web_cnt']} | `{dr['prompt_summary']}` | **{dr['status']}** |"
+            )
+        lines.append("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
 if __name__ == "__main__":
     all_results = run_all_scenarios()
+    diverse_results = run_24_diverse_scenarios()
     report_file = PROJECT_ROOT / "docs" / "test_raporu.md"
-    write_markdown_report(all_results, report_file)
+    write_markdown_report(all_results, report_file, diverse_rows=diverse_results)
     passed_cnt = sum(1 for r in all_results if r["status"] == "BAŞARILI")
-    print(f"TEST REPORT GENERATED: {report_file} ({passed_cnt}/{len(all_results)} PASSED)")
-    if passed_cnt != len(all_results):
+    div_ok = sum(1 for r in diverse_results if r["status"] == "BAŞARILI")
+    print(f"TEST REPORT GENERATED: {report_file} ({passed_cnt}/{len(all_results)} CORE + {div_ok}/{len(diverse_results)} DIVERSE PASSED)")
+    if passed_cnt != len(all_results) or div_ok != len(diverse_results):
         sys.exit(1)

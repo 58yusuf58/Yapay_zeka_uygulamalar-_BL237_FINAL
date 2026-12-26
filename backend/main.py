@@ -90,6 +90,9 @@ async def health_check() -> HealthResponse:
     if not bilge_engine.models_ready:
         bilge_engine.initialize()
     sources = document_store.list_sources()
+    cfg = settings.safe_public_dict()
+    if bilge_engine.last_llm_error:
+        cfg["last_llm_error"] = bilge_engine.last_llm_error
     return HealthResponse(
         status="ok",
         models_ready=bilge_engine.models_ready,
@@ -102,7 +105,7 @@ async def health_check() -> HealthResponse:
         vram_status=bilge_engine.get_vram_status(),
         total_chunks=len(document_store.chunks),
         total_sources=len(sources),
-        config=settings.safe_public_dict(),
+        config=cfg,
         server_time_tr=f"{get_tr_date_str()} {get_tr_time_str()}",
     )
 

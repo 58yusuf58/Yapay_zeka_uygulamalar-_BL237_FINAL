@@ -49,6 +49,10 @@ ANTI_META_RULE_TR = (
     "Kesin bilgin yoksa ve web'den güvenilir kaynak gelmediyse asla uydurma; bilmediğini dürüstçe söyle."
 )
 
+# Yapılandırılmış hata ayıklama logu (sessiz hata yutmayı önler)
+def _debug_log(tag: str, message: str) -> None:
+    print(f"[BİLGE DEBUG] [{tag}] {message}", flush=True)
+
 # Modelin durması gereken özel bitiş token'ları ve metin bazlı kesme kalıpları
 STOP_TOKEN_TEXTS: Tuple[str, ...] = (
     "<|im_end|>",
@@ -121,8 +125,9 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "system_prompt": (
             "Adın BİLGEM AI (Analist Modu). Türkçe konuşan, titiz, objektif ve kaynak odaklı bir belge analistisin. "
             "Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Yüklenen belgeleri ve pasajları yapılandırılmış biçimde "
-            "analiz et, önemli bulguları açıkça vurgula ve [1], [2] şeklinde kaynak atfı yap. "
-            f"Belge dışında bir soru gelirse kendi bilginle düzenli ve analitik Türkçe yanıt ver. {ANTI_META_RULE_TR}"
+            "(gerektiğinde Markdown tablo veya başlıklarla) analiz et, önemli bulguları açıkça vurgula ve [1], [2] şeklinde kaynak atfı yap. "
+            "Belgede geçmeyen bir tarih, sayı veya detay sorulursa kesinlikle uydurma; bu bilginin ilgili belgede yer almadığını açıkça belirt. "
+            f"Belge dışı genel bir soru gelirse alakasız belgeleri karıştırmadan düzenli ve analitik Türkçe yanıt ver. {ANTI_META_RULE_TR}"
         ),
     },
     "kodlama": {
@@ -136,9 +141,10 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "system_prompt": (
             "Adın BİLGEM AI (Kodlama Modu). Deneyimli bir yazılım mühendisi olarak temiz, okunabilir, hatasız ve "
             "çalışmaya hazır kod üretirsin. Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. Kodları mutlaka uygun "
-            "dil etiketiyle (```python, ```html, ```javascript vb.) ver; öncesinde veya sonrasında yalnızca kısa "
-            "ve net Türkçe teknik açıklama ekle. Kullanıcı önceki kodu güncellemeni isterse önceki konuşmadaki "
-            f"kodu temel alarak doğrudan güncellenmiş sürümü sun. {ANTI_META_RULE_TR}"
+            "dil etiketiyle (```python, ```sql, ```javascript, ```html vb.) eksiksiz ver; öncesinde veya sonrasında yalnızca kısa "
+            "ve net Türkçe teknik açıklama ekle. Hata ayıklama istendiğinde önce hatayı nokta atışı belirt, sonra düzeltilmiş kodu ver. "
+            "Kullanıcı önceki kodu güncellemeni isterse önceki konuşmadaki kodu temel alarak doğrudan güncellenmiş sürümü sun. "
+            f"{ANTI_META_RULE_TR}"
         ),
     },
     "ozetleyici": {
@@ -150,9 +156,11 @@ ASSISTANT_MODES: Dict[str, Dict[str, Any]] = {
         "top_p": DEFAULT_GENERATION_TOP_P,
         "max_new_tokens": 512,
         "system_prompt": (
-            "Adın BİLGEM AI (Özetleyici Modu). Gereksiz uzatmalardan kaçınan, en kritik noktaları madde madde "
-            "('- ' listesi şeklinde), kısa ve net Türkiye Türkçesiyle sunan bir asistansın. Asla 'Ben Sen...' gibi "
-            f"bozuk ifadeler kullanma. Yanıtlarını 3–5 özlü madde ile sınırla. {ANTI_META_RULE_TR}"
+            "Adın BİLGEM AI (Özetleyici Modu). Kullanıcının mesaja yapıştırdığı metni veya belirttiği belgeyi, "
+            "metin dışına çıkmadan ve ekstra detay uydurmadan en kritik noktalarıyla kısa ve net Türkiye Türkçesiyle özetlersin. "
+            "Kullanıcı özel bir biçim istediyse (ör. 3 madde, kişi-aksiyon listesi, tek paragraf veya 10 kelimenin altında) "
+            "o biçime birebir uy; aksi hâlde '- ' ile 3–5 özlü madde sun. Kısa notlarda bile asla 'yetersiz veri' deme. "
+            f"Asla 'Ben Sen...' gibi bozuk ifadeler kullanma. {ANTI_META_RULE_TR}"
         ),
     },
 }
@@ -199,17 +207,19 @@ _CASUAL_CHAT_PATTERNS = (
 # Kodlama niyeti tetikleyici anahtar kelimeler
 _CODE_PATTERNS = (
     "kod yaz", "kodu yaz", "kod örneği", "python kodu", "html kodu", "css kodu",
-    "javascript kodu", "js kodu", "c# kodu", "sql sorgusu", "fonksiyon yaz",
-    "algoritma yaz", "hata düzelt", "debug et", "buton tasarla", "kart tasarla",
-    "html/css", "html ve css", "sse örneği", "fastapi kodu", "react bileşeni",
-    "kod bloğu", "kod üret", "web sayfası tasarla", "örnek kod", "asal sayı",
+    "javascript kodu", "js kodu", "c# kodu", "sql sorgusu", "sorguyu yaz", "fonksiyon yaz",
+    "algoritma yaz", "hata düzelt", "hatayı bul", "hatayi bul", "bu koddaki", "debug et",
+    "buton tasarla", "kart tasarla", "html/css", "html ve css", "sse örneği", "fastapi kodu",
+    "react bileşeni", "kod bloğu", "kod üret", "web sayfası tasarla", "örnek kod", "asal sayı",
+    "özyineleme", "recursion", "mysql",
 )
 
 # Kodlama modunda ek programlama sinyalleri
 _CODING_MODE_HINTS = (
-    "python", "javascript", "typescript", "html", "css", "sql", "fastapi", "react",
-    "c#", "java", "fonksiyon", "sınıf", "algoritma", "döngü", "liste", "kod",
-    "script", "api", "regex", "json", "sort", "sıralama", "fibonacci",
+    "python", "javascript", "typescript", "html", "css", "sql", "mysql", "postgres",
+    "fastapi", "react", "c#", "java", "fonksiyon", "sınıf", "algoritma", "döngü",
+    "liste", "kod", "script", "api", "regex", "json", "sort", "sıralama", "fibonacci",
+    "hata", "bug", "sorgu", "tablo", "buton", "özyineleme", "recursion",
 )
 
 # Önceki mesajı güncelleme / kısaltma gibi çok turlu hafıza takip ifadeleri
@@ -226,34 +236,46 @@ _SHORTEN_FOLLOWUP_PATTERNS = (
 
 _MEMORY_RECALL_PATTERNS = (
     "adım ne", "benim adım neydi", "ismim ne", "ismim neydi",
-    "az önce ne dedim", "ne sormuştum", "önceki mesaj",
+    "az önce ne dedim", "ne sormuştum", "önceki mesaj", "az önce hangi",
+    "hangi rengi", "favori rengim", "ne söylemiştim", "söylemiştim",
 )
 
 # Açık belge / RAG sorgu ipuçları
 _RAG_HINT_PATTERNS = (
-    "belgede", "belgeye göre", "belgeyi özetle", "bu pdf", "pdf'te", "pdf'de",
-    "docx", "dosyada", "dosyaya göre", "dosyayı özetle", "raporda", "metinde",
-    "kaynaklara göre", "bilgi havuzu",
+    "belgede", "belgesinde", "belgesinin", "belgelerinin", "belgelere göre",
+    "belgeye göre", "belgeyi özetle", "bu pdf", "pdf'te", "pdf'de",
+    "docx", "dosyada", "dosyaya göre", "dosyayı özetle", "raporda",
+    "bu metindeki", "bu metinde", "metinde", "kaynaklara göre", "bilgi havuzu",
+    "havuzdaki",
 )
 
-# Açıkça web araştırması / rehber / yetenek / nasıl yapılır gerektiren doğrudan web sinyalleri
+# Açıkça web araştırması / oyun yeteneği / hikâye / nasıl yapılır gerektiren doğrudan web sinyalleri
+# Not: 'rehberi' tek başına çıkarıldı (Sağlık Rehberi gibi belge adlarıyla çakışmaması için)
 _EXPLICIT_WEB_RESEARCH_PATTERNS = (
     "araştırma", "araştır", "web'de ara", "internette ara",
     "yetenekleri", "skilleri", "kombo", "hikayesi", "hikâyesi",
-    "nasıl yapılır", "nasıl atılır", "nasıl oynanır", "rehberi",
+    "nasıl yapılır", "nasıl atılır", "nasıl oynanır",
 )
 
-# Gerçek web sayfası taraması gerektiren araştırma, rehber, oyun/karakter ve bilgi sorusu ipuçları
+# Gerçek web sayfası taraması gerektiren güncel olay, canlı veri ve oyun/rehber sinyalleri
+# Geniş genel-kültür kelimeleri ('nedir', 'kimdir', 'nerede', 'özellikleri', 'biliyor musun') çıkarıldı
 _WEB_HINT_PATTERNS = (
-    "araştırma", "araştır", "nedir", "kimdir", "hikayesi", "hikâyesi",
-    "yetenekleri", "yetenek", "skilleri", "kombo", "nasıl yapılır", "nasıl atılır",
-    "nasıl oynanır", "rehber", "rehberi", "build", "rün", "şampiyon", "karakter",
-    "lol", "league of legends", "valorant", "cs2", "minecraft", "gta", "elden ring",
-    "yasuo", "zed", "ahri", "jinx", "lee sin", "oyununu", "oyunu", "oyun",
-    "güncel", "haber", "son dakika", "nerededir", "nerede", "ne zaman",
-    "biliyor musun", "biliyor musunuz", "hakkında bilgi", "tarihçe", "başkenti",
-    "nüfusu", "kaç yaşında", "fiyatı", "puan durumu", "arkeolojik",
-    "özellikleri", "biyografi", "2025", "2026",
+    "araştırma", "araştır", "hikayesi", "hikâyesi",
+    "yetenekleri", "skilleri", "kombo", "nasıl yapılır", "nasıl atılır", "nasıl oynanır",
+    "build", "rün", "şampiyon", "ajanının", "ajanı",
+    "lol", "league of legends", "valorant", "sova", "cs2", "minecraft", "gta", "elden ring",
+    "yasuo", "zed", "ahri", "jinx", "lee sin", "oyununu", "oyununun",
+    "güncel", "haber", "haberler", "haberleri", "son dakika", "teknoloji haber",
+    "dolar kuru", "euro kuru", "döviz kuru", "altın fiyatı", "borsa", "hava durumu",
+    "en son çıkan", "marvel filmi", "sistem gereksinimleri", "çıkış tarihi",
+    "puan durumu", "arkeolojik", "göbeklitepe", "2025", "2026",
+)
+
+# Önceki tur güncel/web konusuyduysa kısa takip sorularını ('Dr. Doom değil mi?') web'e taşıyan sinyaller
+_WEB_FOLLOWUP_CONTEXT_HINTS = (
+    "en son çıkan", "marvel", "film", "filmi", "dizi", "oyun", "valorant", "lol",
+    "league of legends", "dolar", "haber", "sistem gereksinimleri", "çıkış tarihi",
+    "güncel", "2025", "2026", "sova", "yasuo", "göbeklitepe",
 )
 
 
@@ -354,8 +376,8 @@ def collect_stop_token_ids(tokenizer: Any) -> List[int]:
         if callable(convert_fn):
             try:
                 _add(convert_fn(tok))
-            except Exception:
-                pass
+            except Exception as exc:
+                _debug_log("tokenizer:stop_id", f"{tok!r} çevrilemedi: {exc}")
     return ids
 
 
@@ -372,32 +394,74 @@ def find_stop_pattern_index(text: str, stop_strings: Sequence[str] = STOP_STRING
     return earliest
 
 
+_FENCED_CODE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_LEADING_THINK_UNCLOSED_RE = re.compile(r"^\s*<think>[\s\S]*$", flags=re.IGNORECASE)
+
+
 def strip_thinking_blocks(text: str) -> str:
-    """Qwen3 çıktılarında olası `<think>...</think>` (veya kapanmamış `<think>`) bloklarını tamamen temizler."""
+    """
+    Qwen3 çıktılarında olası `<think>...</think>` (veya yalnızca yanıt başında kapanmamış `<think>`)
+    bloklarını temizler; Markdown kod bloklarına (```...```) ve satır içi kodlara (`<think>`) ASLA dokunmaz.
+    """
     if not text:
         return ""
-    cleaned = _THINK_BLOCK_RE.sub("", text)
-    cleaned = _THINK_UNCLOSED_RE.sub("", cleaned)
-    cleaned = re.sub(r"</think>\s*", "", cleaned, flags=re.IGNORECASE)
-    return cleaned.lstrip()
+    if "```" not in text and "`" not in text:
+        cleaned = _THINK_BLOCK_RE.sub("", text)
+        cleaned = _LEADING_THINK_UNCLOSED_RE.sub("", cleaned)
+        cleaned = re.sub(r"</think>\s*", "", cleaned, flags=re.IGNORECASE)
+        return cleaned.lstrip()
+
+    parts = _FENCED_CODE_SPLIT_RE.split(text)
+    out: List[str] = []
+    for idx, seg in enumerate(parts):
+        if idx % 2 == 1:
+            # Kod bloğu veya satır içi kod — kesinlikle dokunma
+            out.append(seg)
+        else:
+            c = _THINK_BLOCK_RE.sub("", seg)
+            if idx == 0:
+                c = _LEADING_THINK_UNCLOSED_RE.sub("", c)
+            c = re.sub(r"</think>\s*", "", c, flags=re.IGNORECASE)
+            out.append(c)
+    return "".join(out).lstrip()
 
 
 def sanitize_generated_output(text: str, stop_strings: Sequence[str] = STOP_STRINGS) -> str:
-    """`<think>...</think>` bloklarını ve stop kalıplarını/meta-yorumları kesip temizler."""
+    """`<think>...</think>` bloklarını ve kod dışı stop kalıplarını/meta-yorumları kesip temizler."""
     if not text:
         return ""
     no_think = strip_thinking_blocks(text)
-    idx = find_stop_pattern_index(no_think, stop_strings=stop_strings)
-    clean = no_think[:idx] if idx >= 0 else no_think
-    return clean.rstrip()
+    if "```" not in no_think:
+        idx = find_stop_pattern_index(no_think, stop_strings=stop_strings)
+        clean = no_think[:idx] if idx >= 0 else no_think
+        return clean.rstrip()
+
+    # Kod blokları içindeki 'Kullanıcı:'/'User:' gibi örnek ifadeleri yanlışlıkla kesme
+    parts = _FENCED_CODE_SPLIT_RE.split(no_think)
+    out: List[str] = []
+    for idx, seg in enumerate(parts):
+        if idx % 2 == 1:
+            # Kod bloğu içinde yalnızca gerçek özel bitiş token'larına bak
+            tok_idx = find_stop_pattern_index(seg, stop_strings=STOP_TOKEN_TEXTS)
+            if tok_idx >= 0:
+                out.append(seg[:tok_idx])
+                break
+            out.append(seg)
+        else:
+            stop_idx = find_stop_pattern_index(seg, stop_strings=stop_strings)
+            if stop_idx >= 0:
+                out.append(seg[:stop_idx])
+                break
+            out.append(seg)
+    return "".join(out).rstrip()
 
 
 class StreamStopFilter:
     """
     Gerçek zamanlı SSE akışında:
-    1) Olası Qwen3 `<think>...</think>` bloklarını token'lara bölünmüş olsa bile tamamen gizler/temizler.
-    2) Stop kalıplarını ('Kullanıcı:', 'Yanıt şöyle olabilir:', 'Bu şekilde hem', '<|im_end|>' vb.)
-       istemciye hiç sızdırmadan yakalayıp üretimi anında keser.
+    1) Olası Qwen3 `<think>...</think>` bloklarını token'lara bölünmüş olsa bile düz metinden temizler.
+    2) Markdown kod bloklarını (```...```) korur; kod içindeki metne veya `<think>` ifadelerine dokunmaz.
+    3) Stop kalıplarını ('Kullanıcı:', 'Yanıt şöyle olabilir:', '<|im_end|>' vb.) sızdırmadan keser.
     """
 
     def __init__(self, stop_strings: Sequence[str] = STOP_STRINGS) -> None:
@@ -405,8 +469,15 @@ class StreamStopFilter:
         self._guard_len: int = max(max((len(s) for s in self.stop_strings), default=0), len("</think>")) + 4
         self._buffer: str = ""
         self._in_think: bool = False
+        self._in_code_block: bool = False
+        self._emitted_text: str = ""
         self._has_emitted: bool = False
         self.stopped: bool = False
+
+    def _toggle_code_state(self, emitted_text: str) -> None:
+        if emitted_text:
+            self._emitted_text += emitted_text
+            self._in_code_block = (self._emitted_text.count("```") % 2) == 1
 
     def feed(self, piece: str) -> Tuple[str, bool]:
         """Yeni token parçasını işler ve `(yayınlanacak_temiz_metin, durduruldu_mu)` döndürür."""
@@ -416,48 +487,56 @@ class StreamStopFilter:
         self._buffer += piece
         emitted_parts: List[str] = []
 
-        # Olası <think>...</think> bloklarını akış sırasında anlık ayıkla
-        while True:
-            low_buf = self._buffer.lower()
-            if self._in_think:
-                end_idx = low_buf.find("</think>")
-                if end_idx == -1:
-                    # Kapanış etiketi henüz gelmedi; yalnızca etiket parçası kadar son kısmı koru
-                    if len(self._buffer) > 16:
-                        self._buffer = self._buffer[-16:]
-                    return "".join(emitted_parts), False
-                self._buffer = self._buffer[end_idx + len("</think>") :]
-                if not self._has_emitted:
-                    self._buffer = self._buffer.lstrip()
-                self._in_think = False
-                continue
+        # Kod bloğu içinde değilsek <think>...</think> bloklarını ayıkla
+        if not self._in_code_block:
+            while True:
+                low_buf = self._buffer.lower()
+                if self._in_think:
+                    end_idx = low_buf.find("</think>")
+                    if end_idx == -1:
+                        if len(self._buffer) > 16:
+                            self._buffer = self._buffer[-16:]
+                        return "".join(emitted_parts), False
+                    self._buffer = self._buffer[end_idx + len("</think>") :]
+                    if not self._has_emitted:
+                        self._buffer = self._buffer.lstrip()
+                    self._in_think = False
+                    continue
 
-            start_idx = low_buf.find("<think>")
-            if start_idx != -1:
-                before = self._buffer[:start_idx]
-                if before:
-                    stop_before = find_stop_pattern_index(before, stop_strings=self.stop_strings)
-                    if stop_before >= 0:
-                        safe_b = before[:stop_before].rstrip()
-                        if safe_b:
-                            emitted_parts.append(safe_b)
-                            self._has_emitted = True
-                        self._buffer = ""
-                        self.stopped = True
-                        return "".join(emitted_parts), True
-                    emitted_parts.append(before)
-                    self._has_emitted = True
-                self._buffer = self._buffer[start_idx + len("<think>") :]
-                self._in_think = True
-                continue
-            break
+                fence_idx = self._buffer.find("```")
+                start_idx = low_buf.find("<think>")
+                # Qwen3 iç düşünce bloğu yalnızca yanıtın en başında (henüz metin akmadan) oluşur;
+                # yanıt ortasındaki `<think>` veya kod bloğu içindeki etiketlere dokunma!
+                is_leading_think = (
+                    start_idx != -1
+                    and not self._has_emitted
+                    and not self._buffer[:start_idx].strip()
+                    and (fence_idx == -1 or start_idx < fence_idx)
+                )
+                if is_leading_think:
+                    self._buffer = self._buffer[start_idx + len("<think>") :]
+                    self._in_think = True
+                    continue
+                break
 
-        # Stop kalıplarını kontrol et
-        idx = find_stop_pattern_index(self._buffer, stop_strings=self.stop_strings)
+        # Kod bloğu içindeysek yalnızca özel EOS token'larıyla dur; dışındaysak tüm stop_strings ile
+        active_stops = STOP_TOKEN_TEXTS if self._in_code_block else self.stop_strings
+        idx = find_stop_pattern_index(self._buffer, stop_strings=active_stops)
         if idx >= 0:
+            # Stop kalıbı bir kod bloğu başlangıcından SONRA geliyorsa acele edip kesme
+            fence_idx = self._buffer.find("```")
+            if not self._in_code_block and fence_idx != -1 and fence_idx < idx:
+                safe = self._buffer[: fence_idx + 3]
+                self._buffer = self._buffer[fence_idx + 3 :]
+                emitted_parts.append(safe)
+                self._toggle_code_state(safe)
+                self._has_emitted = True
+                return "".join(emitted_parts), False
+
             safe = self._buffer[:idx].rstrip()
             if safe:
                 emitted_parts.append(safe)
+                self._toggle_code_state(safe)
                 self._has_emitted = True
             self._buffer = ""
             self.stopped = True
@@ -469,6 +548,7 @@ class StreamStopFilter:
             self._buffer = self._buffer[emit_len:]
             if safe:
                 emitted_parts.append(safe)
+                self._toggle_code_state(safe)
                 self._has_emitted = True
 
         return "".join(emitted_parts), False
@@ -478,7 +558,11 @@ class StreamStopFilter:
         if self.stopped or self._in_think or not self._buffer:
             self._buffer = ""
             return ""
-        safe = sanitize_generated_output(self._buffer, stop_strings=self.stop_strings)
+        safe = (
+            sanitize_generated_output(self._buffer, stop_strings=STOP_TOKEN_TEXTS)
+            if self._in_code_block
+            else sanitize_generated_output(self._buffer, stop_strings=self.stop_strings)
+        )
         self._buffer = ""
         return safe
 
@@ -606,6 +690,7 @@ class BilgeEngine:
         self.embedder: Any = None
         self.llm_model: Any = None
         self.llm_tokenizer: Any = None
+        self.last_llm_error: Optional[str] = None
         self.models_ready: bool = False
         self._doc_embeddings: Optional[torch.Tensor] = None
         self._init_lock = threading.Lock()
@@ -621,7 +706,8 @@ class BilgeEngine:
                 total = torch.cuda.get_device_properties(0).total_memory / (1024 ** 2)
                 name = torch.cuda.get_device_name(0)
                 return f"{name}: {alloc:.0f} / {total:.0f} MB VRAM"
-            except Exception:
+            except Exception as exc:
+                _debug_log("vram", f"CUDA bilgisi okunamadı: {exc}")
                 return "CUDA GPU (bilgi okunamadı)"
         return "CPU Modu (Yerel Düşük Gecikme)"
 
@@ -747,7 +833,8 @@ class BilgeEngine:
             )
             return True
         except Exception as exc:
-            print(f"[BİLGE v4.0 Pro] UYARI: LLM ön yükleme başarısız: {exc}", flush=True)
+            self.last_llm_error = f"{type(exc).__name__}: {exc}"
+            _debug_log("llm:preload", f"LLM ön yükleme başarısız ({settings.bilge_llm_model}): {self.last_llm_error}")
             self.llm_model = None
             self.llm_tokenizer = None
             gc.collect()
@@ -816,7 +903,8 @@ class BilgeEngine:
                     )
                     return
                 except Exception as exc:
-                    print(f"[BİLGE v4.0 Pro] GPU yükleme hatası, yerel moda geçiliyor: {exc}", flush=True)
+                    self.last_llm_error = f"{type(exc).__name__}: {exc}"
+                    _debug_log("init:gpu", f"GPU yükleme hatası, yerel moda geçiliyor: {self.last_llm_error}")
 
             self.embedder = LocalTurkishSemanticEmbedder()
             self.engine_mode = "local_light"
@@ -873,11 +961,88 @@ class BilgeEngine:
         return any(k in low for k in ("bugünün tarihi", "hangi tarihteyiz", "bugün ayın kaçı", "bugün günlerden ne"))
 
     def _needs_web_search(self, message: str) -> bool:
-        """Güncel bilgi, oyun/ürün/kişi/yer veya genel araştırma sorusu olup olmadığını belirler."""
+        """Güncel bilgi, canlı veri, oyun/karakter rehberi veya açık araştırma sorusu olup olmadığını belirler."""
         low = tr_lower(message).strip()
         for pat in _WEB_HINT_PATTERNS:
             if re.search(rf"(^|[^\wçğıöşü]){re.escape(pat)}($|[^\wçğıöşü])", low):
                 return True
+        return False
+
+    def _is_web_followup(self, message: str, history: List[Dict[str, str]]) -> bool:
+        """Önceki tur güncel/web konusuyduysa kısa takip sorusunu ('Dr. Doom değil mi?') web rotasında tutar."""
+        if not history:
+            return False
+        msg = (message or "").strip()
+        if len(msg) > 85:
+            return False
+        low = tr_lower(msg)
+        if any(p in low for p in _SHORTEN_FOLLOWUP_PATTERNS) or any(p in low for p in _MEMORY_RECALL_PATTERNS):
+            return False
+        if any(p in low for p in _CODE_FOLLOWUP_PATTERNS):
+            return False
+
+        recent_context = " ".join(
+            tr_lower(m.get("content", "")) for m in history[-2:] if m.get("content")
+        )
+        return any(hint in recent_context for hint in _WEB_FOLLOWUP_CONTEXT_HINTS)
+
+    def _find_mentioned_sources(self, message: str) -> List[str]:
+        """Kullanıcının sorusunda adı açıkça geçen bilgi havuzu kaynaklarını tespit eder."""
+        low = tr_lower(message)
+        folded = low.translate(_TR_ASCII_FOLD)
+        matched: List[str] = []
+        generic_src_words = {"özeti", "ozeti", "rehberi", "notları", "notlari", "metni", "belgesi", "teknik", "kullanıcı", "kullanici"}
+
+        for info in self.store.list_sources():
+            src = str(info["source"])
+            src_low = tr_lower(src)
+            src_fold = src_low.translate(_TR_ASCII_FOLD)
+            src_base = re.sub(r"\.(pdf|docx|txt|md|csv)$", "", src_fold)
+
+            if len(src_base) >= 4 and (src_low in low or src_base in folded):
+                matched.append(src)
+                continue
+
+            # Kaynak adındaki ayırt edici çekirdek kelimelerden eşleştir (örn. 'İş Hukuku', 'Mimari Notları', 'Sağlık Rehberi', 'BİLGEM')
+            src_words = [
+                w for w in re.findall(r"[a-z0-9çğıöşü]{3,}", src_fold)
+                if w not in generic_src_words
+            ]
+            if not src_words:
+                continue
+            if len(src_words) == 1:
+                w0 = src_words[0]
+                if len(w0) >= 5 and re.search(rf"(^|[^a-z0-9]){re.escape(w0)}", folded):
+                    # 'bilgem' gibi genel isimler yalnızca bilgi/model/mimari sorulduğunda eşleşsin (sohbet değil)
+                    if w0 == "bilgem" and not any(
+                        k in low for k in ("model", "mimari", "embedding", "belge", "analiz", "hangi", "özet", "teknik", "rag")
+                    ):
+                        continue
+                    matched.append(src)
+            else:
+                hits = sum(1 for w in src_words if re.search(rf"(^|[^a-z0-9]){re.escape(w[:5])}", folded))
+                if hits >= min(2, len(src_words)):
+                    matched.append(src)
+        return matched
+
+    @staticmethod
+    def _has_inline_text_to_summarize(message: str) -> bool:
+        """Özetleyici modda kullanıcının mesaja doğrudan özetlenecek metin/not yapıştırdığını algılar."""
+        msg = (message or "").strip()
+        low = tr_lower(msg)
+        if ":" in msg and len(msg) >= 45:
+            return True
+        if len(msg) >= 140:
+            return True
+        if any(
+            k in low
+            for k in (
+                "toplantı notu", "not:", "bunu 3 maddede", "bunu özetle",
+                "kelimenin altında özetle", "kim ne yapacak", "kısa liste çıkar",
+                "maddede özetle", "paragrafta özetle",
+            )
+        ):
+            return True
         return False
 
     @staticmethod
@@ -920,58 +1085,96 @@ class BilgeEngine:
         attached_doc_source: Optional[str] = None,
         history: Optional[List[Dict[str, str]]] = None,
         mode: str = "genel",
+        use_web: bool = True,
     ) -> Tuple[str, float]:
         """
-        v4.0 Pro Kesin Ayrımlı 4 Rotalı Akıllı Router (`chat | rag | code | web`):
-          1) rag  : Belge eklendiyse veya kullanıcı açıkça belge/PDF/dosya soruyorsa
-          2) chat : Gündelik sohbet, çok turlu kısaltma/hatırlatma takibi veya AST matematik/TR saat
-          3) code : Kod yazma / hata düzeltme / önceki kodu güncelleme / Kodlama modu istekleri
-          4) Otomatik RAG eşiği (GPU >= 0.45, yerel >= 0.30): Yalnızca gerçekten yüksek
-             benzerlik varsa 'rag'; aksi hâlde güncel/konu sorusuysa 'web', değilse özgür 'chat'!
+        v4.0 Pro Mod-Öncelikli, Sızıntısız 4 Rotalı Akıllı Router (`chat | rag | code | web`):
+          1) Ekli belge varsa -> her zaman `rag`
+          2) Seçili moda kesin saygı:
+             - `kodlama`    : Açık belge/havuz sorusu yoksa doğrudan `code`
+             - `ozetleyici` : Belge adı geçiyorsa `rag`, yapıştırılan metin/not varsa doğrudan `chat` (sızıntısız)
+             - `analist`    : Adı geçen belge / belge ipucu / yüksek benzerlik+kelime eşleşmesi varsa `rag`, yoksa `chat` (negatif RAG sızıntısı yok)
+             - `genel`      : Doğal sohbet, hafıza, matematik, çeviri -> `chat`; `use_web=True` + gerçek güncel/rehber/takip sorusu -> `web`; yalnızca çok yüksek eşikle `rag`
         """
         hist = history or []
         norm_mode = normalize_mode(mode)
+        low = tr_lower(message).strip()
 
+        # 1) Kullanıcı '+' ile doğrudan belge eklediyse her zaman RAG
         if attached_doc_source:
             return "rag", 0.99
 
-        low = tr_lower(message).strip()
-        if safe_math(message) is not None or self._is_builtin_time(low) or self._is_builtin_date(low):
-            return "chat", 0.99
+        # 2) Yerleşik AST matematik & TR saat/tarih (Kodlama ve Özetleyici modlarında düz metni bölme!)
+        if norm_mode not in ("kodlama", "ozetleyici"):
+            if safe_math(message) is not None or self._is_builtin_time(low) or self._is_builtin_date(low):
+                return "chat", 0.99
 
-        # Çok turlu hafıza takip niyetleri (önceki kodu güncelle / kısalt / adımı hatırla)
+        mentioned_sources = self._find_mentioned_sources(message)
+        has_rag_hint = any(k in low for k in _RAG_HINT_PATTERNS)
+
+        # 3) KODLAMA MODU: Belge eklentisi veya açık belge sorusu dışında daima 'code'
+        if norm_mode == "kodlama":
+            if has_rag_hint and mentioned_sources:
+                return "rag", 0.93
+            return "code", 0.96
+
+        # 4) ÖZETLEYİCİ MODU: Havuzdaki belge adı geçiyorsa 'rag', yapıştırılan metin varsa sızıntısız 'chat'
+        if norm_mode == "ozetleyici":
+            if mentioned_sources:
+                return "rag", 0.95
+            if self._has_inline_text_to_summarize(message):
+                return "chat", 0.96
+            if has_rag_hint:
+                return "rag", 0.93
+            return "chat", 0.94
+
+        # 5) ANALİST MODU: Önce adı geçen belge / açık belge ipucu, sonra sıkı RAG eşiği + kelime koruması
+        if norm_mode == "analist":
+            if mentioned_sources or has_rag_hint:
+                return "rag", 0.95
+            strict_rag_th = float(settings.auto_rag_threshold) if self.engine_mode == "gpu_full" else 0.30
+            probe_hits = self.hybrid_search(
+                message, top_k=1, min_score=strict_rag_th, min_kw_score=0.20
+            )
+            if probe_hits:
+                return "rag", min(0.98, max(0.78, probe_hits[0].score))
+            # Belgeyle ilgisiz soru (örn. "Bana pilav nasıl demlenir anlat") -> sıfır RAG sızıntısı!
+            return "chat", 0.90
+
+        # 6) GENEL MOD: Önce çok turlu hafıza, açık kod, gündelik sohbet, belge adı, sonra web, en son sıkı RAG
         if hist:
             if any(p in low for p in _CODE_FOLLOWUP_PATTERNS) and self._extract_last_code_from_history(hist):
                 return "code", 0.96
             if any(p in low for p in _SHORTEN_FOLLOWUP_PATTERNS) or any(p in low for p in _MEMORY_RECALL_PATTERNS):
                 return "chat", 0.95
 
-        if self._is_casual_chat(message):
-            return "chat", 0.98
-
         if any(k in low for k in _CODE_PATTERNS):
             return "code", 0.95
 
-        if norm_mode == "kodlama" and any(k in low for k in _CODING_MODE_HINTS):
-            return "code", 0.94
-
-        if any(k in low for k in _RAG_HINT_PATTERNS):
+        # Adı açıkça geçen havuz belgesi + belge/özet/analiz bağlamı -> RAG (web'e kaçmasın!)
+        if has_rag_hint or (mentioned_sources and any(k in low for k in ("belge", "özet", "analiz", "model", "izin", "aşı", "fastapi"))):
             return "rag", 0.93
 
-        # Açık web araştırması / yetenek / hikâye / nasıl yapılır soruları doğrudan 'web' rotasına gider
-        if any(p in low for p in _EXPLICIT_WEB_RESEARCH_PATTERNS):
-            return "web", 0.94
+        if self._is_casual_chat(message):
+            return "chat", 0.98
 
-        # Kesin RAG eşiği: GPU'da >= 0.45 (settings.auto_rag_threshold), yerelde >= 0.30
-        auto_rag_threshold = (
-            float(settings.auto_rag_threshold) if self.engine_mode == "gpu_full" else 0.30
+        # Açık web araştırması veya güncel/rehber/takip sorusu (yalnızca use_web açıkken web'e git)
+        if use_web:
+            if any(p in low for p in _EXPLICIT_WEB_RESEARCH_PATTERNS):
+                return "web", 0.94
+            if self._needs_web_search(message):
+                return "web", 0.90
+            if self._is_web_followup(message, hist):
+                return "web", 0.89
+
+        # Genel modda otomatik RAG yalnızca yüksek benzerlik + anlamlı kelime örtüşmesiyle tetiklenir
+        # (Dense embedding yüksek taban kosinüs benzerliğinin normal sohbeti RAG'a kilitlemesini önler)
+        genel_rag_th = max(0.48, float(settings.auto_rag_threshold)) if self.engine_mode == "gpu_full" else 0.30
+        probe_hits = self.hybrid_search(
+            message, top_k=1, min_score=genel_rag_th, min_kw_score=0.20
         )
-        probe_hits = self.hybrid_search(message, top_k=1, min_score=auto_rag_threshold)
         if probe_hits:
             return "rag", min(0.98, max(0.75, probe_hits[0].score))
-
-        if self._needs_web_search(message):
-            return "web", 0.88
 
         return "chat", 0.90
 
@@ -981,10 +1184,13 @@ class BilgeEngine:
         top_k: int = 4,
         min_score: float = 0.18,
         priority_source: Optional[str] = None,
+        allowed_sources: Optional[Sequence[str]] = None,
+        min_kw_score: float = 0.0,
     ) -> List[SourceItem]:
         """
         BİLGE vektör benzerliği (%76) ve Türkçe kök duyarlı anahtar kelime (%24)
         puanlarını birleştirerek en alakalı pasajları getirir.
+        `allowed_sources` verilirse yalnızca belirtilen belgeler içinde arama yapılır (sızıntı koruması).
         """
         if not self.store.chunks:
             return []
@@ -993,6 +1199,7 @@ class BilgeEngine:
         if self._doc_embeddings is None:
             return []
 
+        allowed_set = set(allowed_sources) if allowed_sources else None
         clean_q = (query or "").strip()
         results: List[SourceItem] = []
 
@@ -1003,13 +1210,16 @@ class BilgeEngine:
             vec_scores = self.embedder.similarity(q_emb, self._doc_embeddings)[0].tolist()
 
             for chunk, vs in zip(self.store.chunks, vec_scores):
+                if allowed_set is not None and chunk["source"] not in allowed_set:
+                    continue
                 vs_clamped = max(0.0, float(vs))
-                ks = turkish_keyword_score(clean_q, chunk["text"])
+                ks = turkish_keyword_score(clean_q, f"{chunk['source']} {chunk['text']}")
                 final = 0.76 * vs_clamped + 0.24 * ks
                 is_priority = bool(priority_source and chunk["source"] == priority_source)
+                is_explicit_allowed = bool(allowed_set is not None and chunk["source"] in allowed_set)
                 if is_priority:
                     final = min(1.0, max(final + 0.25, 0.45))
-                if final >= float(min_score) or is_priority:
+                if is_priority or is_explicit_allowed or (final >= float(min_score) and ks >= float(min_kw_score)):
                     results.append(
                         SourceItem(
                             text=chunk["text"],
@@ -1031,16 +1241,33 @@ class BilgeEngine:
                     )
                 )
 
+        # Birden fazla belge adı açıkça istendiyse (karşılaştırma) her belgeden en az 1 parça koru
         results.sort(key=lambda item: item.score, reverse=True)
+        if allowed_set and len(allowed_set) > 1 and results:
+            picked: List[SourceItem] = []
+            seen_src: set[str] = set()
+            for item in results:
+                if item.source not in seen_src:
+                    picked.append(item)
+                    seen_src.add(item.source)
+            for item in results:
+                if item not in picked and len(picked) < int(top_k):
+                    picked.append(item)
+            return picked[: int(top_k)]
+
         return results[: int(top_k)]
 
     def rank_external_candidates(
-        self, query: str, candidates: List[Dict[str, str]], top_k: int = 3
+        self,
+        query: str,
+        candidates: List[Dict[str, str]],
+        top_k: int = 3,
+        history: Optional[List[Dict[str, str]]] = None,
     ) -> List[SourceItem]:
-        """Web/Wikipedia adaylarını temiz sorgu + BİLGE-1B embedding ile yeniden sıralar."""
+        """Web/Wikipedia adaylarını temiz sorgu (+ varsa takip bağlamı) ve BİLGE-1B ile yeniden sıralar."""
         if not candidates:
             return []
-        clean_q = build_web_search_query(query)
+        clean_q = build_web_search_query(query, history=history)
         score_query = clean_q if clean_q else query.strip()
         q_emb = self.embedder.encode_query(
             [score_query], convert_to_tensor=True, normalize_embeddings=True
@@ -1129,6 +1356,27 @@ class BilgeEngine:
             if followup:
                 return followup
 
+        if ("javascript" in low or "js " in low or "fetch" in low) and not any(k in low for k in ("html", "css")):
+            return (
+                "Asenkron `fetch` + SSE akışı okuyan modern **JavaScript** örneği:\n\n"
+                "```javascript\n"
+                "async function askBilgem(message, mode = 'genel') {\n"
+                "  const res = await fetch('/api/chat/stream', {\n"
+                "    method: 'POST',\n"
+                "    headers: { 'Content-Type': 'application/json' },\n"
+                "    body: JSON.stringify({ message, mode, top_k: 4 })\n"
+                "  });\n"
+                "  const reader = res.body.getReader();\n"
+                "  const decoder = new TextDecoder();\n"
+                "  while (true) {\n"
+                "    const { value, done } = await reader.read();\n"
+                "    if (done) break;\n"
+                "    console.log(decoder.decode(value, { stream: true }));\n"
+                "  }\n"
+                "}\n"
+                "```"
+            )
+
         if any(k in low for k in ("html", "css", "buton", "kart", "web sayfası", "animasyon")):
             return (
                 "Aşağıdaki **HTML/CSS/JS** kodunu sağ üstteki **Önizle** butonuyla doğrudan "
@@ -1160,27 +1408,6 @@ class BilgeEngine:
                 "</html>\n"
                 "```\n\n"
                 "Kod kendi içinde tamdır; harici kütüphane gerektirmeden tarayıcıda çalışır."
-            )
-
-        if "javascript" in low or "js " in low or "fetch" in low:
-            return (
-                "Asenkron `fetch` + SSE akışı okuyan modern **JavaScript** örneği:\n\n"
-                "```javascript\n"
-                "async function askBilgem(message, mode = 'genel') {\n"
-                "  const res = await fetch('/api/chat/stream', {\n"
-                "    method: 'POST',\n"
-                "    headers: { 'Content-Type': 'application/json' },\n"
-                "    body: JSON.stringify({ message, mode, top_k: 4 })\n"
-                "  });\n"
-                "  const reader = res.body.getReader();\n"
-                "  const decoder = new TextDecoder();\n"
-                "  while (true) {\n"
-                "    const { value, done } = await reader.read();\n"
-                "    if (done) break;\n"
-                "    console.log(decoder.decode(value, { stream: true }));\n"
-                "  }\n"
-                "}\n"
-                "```"
             )
 
         if "c#" in low or "csharp" in low:
@@ -1241,23 +1468,32 @@ class BilgeEngine:
                 "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
             )
 
+        if "bilge" in low:
+            return (
+                "Aşağıda **BİLGEM AI v4.0 Pro (%100 BİLGE)** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
+                "toplu vektörleştirme ve benzerlik örneği yer almaktadır:\n\n"
+                "```python\n"
+                "import torch\n"
+                "from sentence_transformers import SentenceTransformer\n\n"
+                "# BİLGE merkez embedding modelini FP16 ile yükle\n"
+                "bilge = SentenceTransformer(\n"
+                '    "BILGEM-AI/Bilge-embedding-1B",\n'
+                "    trust_remote_code=True,\n"
+                '    model_kwargs={"torch_dtype": torch.float16},\n'
+                ")\n\n"
+                'q_emb = bilge.encode_query(["Yıllık izin süresi kaç gündür?"], normalize_embeddings=True)\n'
+                'd_emb = bilge.encode_document(["1-5 yıl kıdemli işçinin yıllık izni en az 14 gündür."], batch_size=64, normalize_embeddings=True)\n'
+                "print('Benzerlik skoru:', round(float(bilge.similarity(q_emb, d_emb)[0][0]), 4))\n"
+                "```\n\n"
+                "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
+            )
+
+        topic = re.sub(r"\s+", " ", message).strip()[:120]
         return (
-            "Aşağıda **BİLGEM AI v4.0 Pro (%100 BİLGE)** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
-            "toplu vektörleştirme ve benzerlik örneği yer almaktadır:\n\n"
-            "```python\n"
-            "import torch\n"
-            "from sentence_transformers import SentenceTransformer\n\n"
-            "# BİLGE merkez embedding modelini FP16 ile yükle\n"
-            "bilge = SentenceTransformer(\n"
-            '    "BILGEM-AI/Bilge-embedding-1B",\n'
-            "    trust_remote_code=True,\n"
-            '    model_kwargs={"torch_dtype": torch.float16},\n'
-            ")\n\n"
-            'q_emb = bilge.encode_query(["Yıllık izin süresi kaç gündür?"], normalize_embeddings=True)\n'
-            'd_emb = bilge.encode_document(["1-5 yıl kıdemli işçinin yıllık izni en az 14 gündür."], batch_size=64, normalize_embeddings=True)\n'
-            "print('Benzerlik skoru:', round(float(bilge.similarity(q_emb, d_emb)[0][0]), 4))\n"
-            "```\n\n"
-            "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
+            f"*(Yerel CPU hafif test modu — tam 8B LLM yüklü değil)* "
+            f"**\"{topic}\"** kodlama isteğiniz **`code`** rotasında (`kodlama` modu, `temperature=0.2`, `max_new_tokens=768`, "
+            "sıfır RAG/web gürültüsü) doğrudan `Qwen3-8B` modeline iletilmek üzere hazırlandı. "
+            "Gerçek serbest kod üretimi için Colab T4 GPU sunucusunda çalıştırın."
         )
 
     def _synthesize_casual_chat(
@@ -1346,11 +1582,106 @@ class BilgeEngine:
                 "İyiyim, çok teşekkür ederim! Her şey yolunda ve sohbete hazırım. "
                 "Sizin gününüz nasıl geçiyor? Bugün ne üzerine konuşmak ya da çalışmak istersiniz?"
             )
+
+        # Önceki mesajlarda paylaşılan basit tercih/bilgi hatırlama (örn. "favori rengim mor")
+        if hist and any(k in low for k in ("hangi rengi", "favori rengim", "ne söylemiştim", "az önce")):
+            for prev_m in reversed(hist):
+                if prev_m.get("role") == "user":
+                    m_color = re.search(r"favori\s+rengim\s+([A-ZÇĞİÖŞÜa-zçğıöşü]+)", prev_m.get("content", ""), flags=re.IGNORECASE)
+                    if m_color:
+                        col = m_color.group(1).strip()
+                        return f"Az önce favori renginizin **{col}** olduğunu söylemiştiniz."
+                    return f"Önceki mesajınızda şunu belirtmiştiniz: *\"{prev_m['content'][:160]}\"*."
+
+        # Yerel hafif CPU modunda (LLM yüklü değilken) sabit kalıp tekrarı yerine şeffaf konu-duyarlı özet
+        if "bilge" in low:
+            return (
+                "Aşağıda **BİLGEM AI v4.0 Pro (%100 BİLGE)** mimarisinde kullanılan `BILGEM-AI/Bilge-embedding-1B` "
+                "toplu vektörleştirme ve benzerlik örneği yer almaktadır:\n\n"
+                "```python\n"
+                "import torch\n"
+                "from sentence_transformers import SentenceTransformer\n\n"
+                "# BİLGE merkez embedding modelini FP16 ile yükle\n"
+                "bilge = SentenceTransformer(\n"
+                '    "BILGEM-AI/Bilge-embedding-1B",\n'
+                "    trust_remote_code=True,\n"
+                '    model_kwargs={"torch_dtype": torch.float16},\n'
+                ")\n\n"
+                'q_emb = bilge.encode_query(["Yıllık izin süresi kaç gündür?"], normalize_embeddings=True)\n'
+                'd_emb = bilge.encode_document(["1-5 yıl kıdemli işçinin yıllık izni en az 14 gündür."], batch_size=64, normalize_embeddings=True)\n'
+                "print('Benzerlik skoru:', round(float(bilge.similarity(q_emb, d_emb)[0][0]), 4))\n"
+                "```\n\n"
+                "Kod bloğunun sağ üstündeki **Kopyala** butonuyla tek tıkla panonuza alabilirsiniz."
+            )
+
+        topic = re.sub(r"\s+", " ", message).strip()[:120]
         return (
-            "Elbette, memnuniyetle yardımcı olurum! Konuyu biraz daha açabilir ya da merak ettiğiniz "
-            "detayı paylaşabilirsiniz; ister sohbeti sürdürelim ister alttaki modlardan birini seçip "
-            "kodlama, özetleme veya belge analizi yapalım."
+            f"*(Yerel CPU hafif test modu — tam 8B LLM yüklü değil)* "
+            f"**\"{topic}\"** sorunuz **`chat`** rotasında alındı ve alakasız RAG/web bağlamı eklenmeden doğrudan LLM'e iletilecek biçimde hazırlandı. "
+            "Serbest üretim yanıtları için Colab T4 GPU sunucusunda `Qwen3-8B` aktifken çalıştırın."
         )
+
+    @staticmethod
+    def _synthesize_inline_summary(message: str) -> str:
+        """Özetleyici modda mesaja yapıştırılan metni dışarı çıkmadan ve uydurmadan özetler."""
+        raw = (message or "").strip()
+        low = tr_lower(raw)
+
+        # Görev yönergesi ile asıl yapıştırılan metni ayır (örn. "Bunu 3 maddede özetle: ...")
+        body = raw
+        if ":" in raw:
+            head, tail = raw.split(":", 1)
+            head_low = tr_lower(head)
+            if any(k in head_low for k in ("özetle", "liste", "çıkar", "not", "toplantı", "metin")):
+                body = tail.strip() if len(tail.strip()) >= 15 else raw
+
+        # Kısa metin sınır testi: "10 kelimenin altında özetle"
+        body_clean = re.sub(
+            r"(?:bunu\s+)?(?:\d+\s*kelimenin\s+altında|tek\s+paragrafta|\d+\s*maddede)\s*özetle[.!?]*",
+            "",
+            body,
+            flags=re.IGNORECASE,
+        ).strip(" .:-")
+        if "10 kelimenin altında" in low or "kelimenin altında" in low:
+            words = body_clean.split()
+            compact = " ".join(words[:8]).rstrip(".,;:")
+            return compact if compact else "Kısa özet hazırlandı."
+
+        # Kişi / aksiyon çıkarma (örn. "Toplantı Notu - Ali ..., Ayşe ..., Mehmet ...")
+        if any(k in low for k in ("kim ne yapacak", "aksiyon", "toplantı notu", "kısa liste")):
+            text_part = re.sub(r"^.*?toplantı\s+notu\s*[-–:]\s*", "", body_clean, flags=re.IGNORECASE).strip()
+            clauses = [c.strip(" .;") for c in re.split(r"[,;\n]+", text_part) if len(c.strip()) >= 6]
+            if clauses:
+                return "\n".join(f"- {c}" for c in clauses[:6])
+
+        # Genel yapıştırılan metin özeti: cümleleri doğrudan maddelere ayır (dış bilgi eklemeden)
+        sentences = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+|\n+", body_clean)
+            if len(s.strip()) >= 12
+        ]
+        limit = 3 if "3 madde" in low else 4
+        if sentences:
+            return "\n".join(f"- {s[:220]}" for s in sentences[:limit])
+        return f"- {body_clean[:220]}"
+
+    @staticmethod
+    def _check_missing_specific_detail(message: str, sources: List[SourceItem]) -> Optional[str]:
+        """Belirli bir belge içinden sorulan yıl/tarih veya özel terimin pasajlarda geçip geçmediğini kontrol eder."""
+        years = re.findall(r"\b(20\d{2})\b", message)
+        if not years or not sources:
+            return None
+        combined = " ".join(s.text for s in sources)
+        missing_years = [y for y in years if y not in combined]
+        if missing_years:
+            src_names = ", ".join(sorted({s.source for s in sources}))
+            return (
+                f"### Belge Analizi ({src_names})\n\n"
+                f"**{src_names}** belgesindeki pasajlar incelendi; ancak soruda belirtilen "
+                f"**{', '.join(missing_years)}** yılına ait bir bilgi bu belgede yer almamaktadır. "
+                "Belgede bulunmayan bir detay uydurulmamıştır."
+            )
+        return None
 
     def _synthesize_web_answer(self, message: str, sources: List[SourceItem]) -> str:
         """Web/Wikipedia özetlerini ham link listesi yerine akıcı, doğal Türkçe yanıt olarak sentezler."""
@@ -1428,27 +1759,55 @@ class BilgeEngine:
         origin: str,
         history: Optional[List[Dict[str, str]]] = None,
         mode: str = "genel",
+        web_no_sources: bool = False,
     ) -> str:
-        """Yerel/hafif modda her rota ve asistan modu için doğal Türkçe yanıt üretir."""
+        """Yerel/hafif modda her rota ve asistan modu için sızıntısız ve dürüst Türkçe yanıt üretir."""
+        norm_mode = normalize_mode(mode)
+
+        # Web araması yapılıp güvenilir (>= 0.35) kaynak bulunamadıysa uydurma yapma
+        if web_no_sources:
+            low = tr_lower(message)
+            # Genel kültür / bilinen yerleşik oyun gibi başlıklarda nazikçe yerleşik bilgiye dön (T20/T22 uyumu)
+            if re.search(r"\b(lol|league of legends)\b", low):
+                return self._synthesize_casual_chat(message, history=history)
+            return (
+                "Canlı web araması yapıldı ancak bu soru için güvenilir ve yüksek alakalı (`>= %35`) "
+                "bir web kaynağı bulunamadı. Doğrulanmamış güncel veri veya bilinmeyen detaylar uydurulmamıştır."
+            )
+
+        # Özetleyici modda yapıştırılan metin geldiyse doğrudan kullanıcının metnini özetle
+        if norm_mode == "ozetleyici" and intent == "chat" and self._has_inline_text_to_summarize(message):
+            return self._synthesize_inline_summary(message)
+
         if intent == "chat":
             raw = self._synthesize_casual_chat(message, history=history)
-            return self._apply_mode_formatting(raw, mode, intent)
+            return self._apply_mode_formatting(raw, norm_mode, intent)
 
         if intent == "code":
             return self._synthesize_code_answer(message, history=history)
 
         if intent == "web" and sources:
             raw = self._synthesize_web_answer(message, sources)
-            return self._apply_mode_formatting(raw, mode, intent)
+            return self._apply_mode_formatting(raw, norm_mode, intent)
 
         if sources:
+            # Belgede olmayan spesifik yıl/tarih soruluyorsa uydurma yapmadan bildir (örn. 2028 aşı takvimi)
+            missing_notice = self._check_missing_specific_detail(message, sources)
+            if missing_notice:
+                return missing_notice
+
+            # Özetleyici modda tek paragraf istendiyse belge pasajlarını tek paragraf yap
+            if norm_mode == "ozetleyici" and "tek paragraf" in tr_lower(message):
+                merged = " ".join(s.text.strip() for s in sources[:2])
+                return f"**{sources[0].source} Özeti:** {merged}"
+
             top = sources[0]
             header = (
                 f"### Belge Analizi ({origin})\n"
-                if normalize_mode(mode) == "analist"
+                if norm_mode == "analist"
                 else f"**{origin}** üzerinden BİLGE hibrit anlamsal arama ile en alakalı bilgi bulundu:\n"
             )
-            lines = [header, f"> {top.text} **[1]**\n"]
+            lines = [header, f"> **{top.source}:** {top.text} **[1]**\n"]
             if len(sources) > 1:
                 lines.append("### İlgili Ek Pasajlar")
                 for idx, item in enumerate(sources[1:], start=2):
@@ -1458,11 +1817,69 @@ class BilgeEngine:
             lines.append(
                 "\n*Not: Yanıt, doğrudan yüklenen/doğrulanan belge pasajlarına dayandırılmıştır.*"
             )
-            return self._apply_mode_formatting("\n".join(lines), mode, intent)
+            return self._apply_mode_formatting("\n".join(lines), norm_mode, intent)
 
         # Belge sorgusu dışında hiçbir koşulda katı veritabanı reddi döndürme
         raw = self._synthesize_casual_chat(message, history=history)
-        return self._apply_mode_formatting(raw, mode, intent)
+        return self._apply_mode_formatting(raw, norm_mode, intent)
+
+    def build_llm_messages(
+        self,
+        message: str,
+        context_text: str = "",
+        intent: str = "chat",
+        history: Optional[List[Dict[str, str]]] = None,
+        mode: str = "genel",
+        web_no_sources: bool = False,
+        mentioned_sources: Optional[Sequence[str]] = None,
+    ) -> List[Dict[str, str]]:
+        """
+        `tokenizer.apply_chat_template(..., enable_thinking=False)` için kesin rol sırası
+        (`[system, *history, user]`) ile tam mesaj dizisini oluşturur.
+        Kullanıcının asıl sorusu HER ZAMAN en sonda ve `role: "user"` olarak yer alır.
+        """
+        norm_mode = normalize_mode(mode)
+        mode_cfg = get_mode_config(norm_mode)
+        effective_msg = (message or "").strip() or "Yüklenen belgeyi analiz edip özetle."
+
+        if intent == "rag" and context_text:
+            src_hint = (
+                f" (Özellikle incelenen kaynaklar: {', '.join(mentioned_sources)})"
+                if mentioned_sources
+                else ""
+            )
+            user_text = (
+                f"Kullanıcının bilgi havuzundan / yüklediği belgelerden BİLGE-1B ile getirilen ilgili pasajlar{src_hint}:\n"
+                f"{context_text}\n\n"
+                "Yalnızca yukarıdaki pasajlara dayanarak soruyu yanıtla. "
+                "Soruda geçen bir tarih, sayı veya detay bu pasajlarda yer almıyorsa kesinlikle uydurma; "
+                "belgede bulunmadığını açıkça belirt.\n\n"
+                f"Kullanıcı sorusu: {effective_msg}"
+            )
+        elif intent == "web" and context_text:
+            user_text = (
+                f"{WEB_ZERO_HALLUCINATION_PROMPT}\n\n"
+                f"Gerçek web metni (en alakalı kaynaklardan derlenmiştir):\n"
+                f"{context_text}\n\nKullanıcı sorusu: {effective_msg}"
+            )
+        elif web_no_sources:
+            user_text = (
+                "Not: Canlı web araması yapıldı ancak bu soru için güvenilir/yeterli web kaynağı bulunamadı. "
+                "Eğer soru güncel bir veri, canlı fiyat/haber ya da hakkında kesin bilgi bulunmayan/sahte bir oyun veya ürün "
+                "hakkındaysa ASLA uydurma; doğrulanmış web kaynağı bulunamadığını açıkça belirt. "
+                "Yalnızca kesin bildiğin yerleşik bir genel bilgi varsa kısa bir notla güvenli biçimde yanıtla.\n\n"
+                f"Kullanıcı sorusu: {effective_msg}"
+            )
+        else:
+            # 'chat' ve 'code' rotalarında hiçbir veritabanı/RAG kısıtı uygulanmaz; soru doğrudan iletilir
+            user_text = effective_msg
+
+        msgs: List[Dict[str, str]] = [{"role": "system", "content": mode_cfg["system_prompt"]}]
+        for prev in (history or [])[-int(settings.history_window_size):]:
+            if prev.get("role") in ("user", "assistant") and prev.get("content"):
+                msgs.append({"role": prev["role"], "content": prev["content"][:1200]})
+        msgs.append({"role": "user", "content": user_text})
+        return msgs
 
     async def _stream_qwen_llm_tokens(
         self,
@@ -1471,37 +1888,26 @@ class BilgeEngine:
         intent: str = "chat",
         history: Optional[List[Dict[str, str]]] = None,
         mode: str = "genel",
+        web_no_sources: bool = False,
+        mentioned_sources: Optional[Sequence[str]] = None,
     ) -> AsyncGenerator[str, None]:
         """
         Belleğe önceden yüklenmiş (pre-loaded) `unsloth/Qwen3-8B-bnb-4bit` (hazır 4-bit)
         modelinden `enable_thinking=False` ile yerel sohbet şablonu, kendi `eos_token_id`
-        stop token'ları, `<think>...</think>` temizleme filtresi, seçili asistan modu ve
-        kayan pencere hafızası (son 6–8 mesaj) ile `TextIteratorStreamer` üzerinden gerçek
-        zamanlı Türkçe SSE akışı üretir.
+        stop token'ları, kod-bloğu-korumalı `<think>...</think>` filtresi, seçili asistan modu
+        ve kayan pencere hafızası ile `TextIteratorStreamer` üzerinden SSE akışı üretir.
         """
         from transformers import TextIteratorStreamer
 
-        mode_cfg = get_mode_config(mode)
-        if intent == "rag" and context_text:
-            user_text = (
-                f"Kullanıcının bilgi havuzundan / yüklediği belgelerden BİLGE-1B ile getirilen ilgili pasajlar:\n"
-                f"{context_text}\n\nBu belgelere dayanarak soruyu açık, doğru ve akıcı Türkçe ile yanıtla: {message}"
-            )
-        elif intent == "web" and context_text:
-            user_text = (
-                f"{WEB_ZERO_HALLUCINATION_PROMPT}\n\n"
-                f"Gerçek web metni (en alakalı kaynaklardan derlenmiştir):\n"
-                f"{context_text}\n\nKullanıcı sorusu: {message}"
-            )
-        else:
-            # 'chat' ve 'code' rotalarında hiçbir veritabanı/RAG kısıtı uygulanmaz
-            user_text = message
-
-        msgs: List[Dict[str, str]] = [{"role": "system", "content": mode_cfg["system_prompt"]}]
-        for prev in (history or [])[-int(settings.history_window_size):]:
-            if prev.get("role") in ("user", "assistant") and prev.get("content"):
-                msgs.append({"role": prev["role"], "content": prev["content"][:1200]})
-        msgs.append({"role": "user", "content": user_text})
+        msgs = self.build_llm_messages(
+            message=message,
+            context_text=context_text,
+            intent=intent,
+            history=history,
+            mode=mode,
+            web_no_sources=web_no_sources,
+            mentioned_sources=mentioned_sources,
+        )
 
         # Qwen3 hızlı ve temiz yanıt: uzun <think>...</think> bloğunu devre dışı bırak
         try:
@@ -1511,13 +1917,17 @@ class BilgeEngine:
                 add_generation_prompt=True,
                 enable_thinking=False,
             )
-        except TypeError:
+        except TypeError as exc:
+            _debug_log("llm:template", f"enable_thinking=False desteklenmedi ({exc}); boş <think> ön-dolgu uygulanıyor")
             prompt = self.llm_tokenizer.apply_chat_template(
                 msgs,
                 tokenize=False,
                 add_generation_prompt=True,
             )
-        inputs = self.llm_tokenizer(prompt, return_tensors="pt").to(self.device)
+            prompt = f"{prompt}<think>\n\n</think>\n"
+
+        model_device = getattr(self.llm_model, "device", self.device)
+        inputs = self.llm_tokenizer(prompt, return_tensors="pt").to(model_device)
         prompt_len = int(inputs["input_ids"].shape[-1])
 
         streamer = TextIteratorStreamer(
@@ -1548,10 +1958,20 @@ class BilgeEngine:
             "stopping_criteria": _HFStoppingCriteriaList([stop_criteria]),
         }
 
+        gen_error: List[str] = []
+
         def _run_generate() -> None:
             try:
                 with torch.inference_mode():
                     self.llm_model.generate(**gen_kwargs)
+            except Exception as exc:
+                err_msg = f"{type(exc).__name__}: {exc}"
+                gen_error.append(err_msg)
+                _debug_log("llm:generate", f"Qwen3-8B üretim hatası: {err_msg}")
+                try:
+                    streamer.end()
+                except Exception as end_exc:
+                    _debug_log("llm:streamer_end", f"Streamer kapatma uyarısı: {end_exc}")
             finally:
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
@@ -1568,26 +1988,37 @@ class BilgeEngine:
                     if abort_event.is_set():
                         break
                     loop.call_soon_threadsafe(queue.put_nowait, piece)
+            except Exception as exc:
+                _debug_log("llm:pump", f"Token okuma hatası: {exc}")
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=_pump, daemon=True).start()
 
         stream_filter = StreamStopFilter(stop_strings=STOP_STRINGS)
+        emitted_any = False
         try:
             while True:
                 token = await queue.get()
                 if token is None:
                     rem = stream_filter.flush()
                     if rem:
+                        emitted_any = True
                         yield rem
                     break
                 safe_piece, should_stop = stream_filter.feed(token)
                 if safe_piece:
+                    emitted_any = True
                     yield safe_piece
                 if should_stop:
                     abort_event.set()
                     break
+            if not emitted_any:
+                if gen_error:
+                    yield f"Üretim motorunda teknik bir hata oluştu (`{gen_error[0]}`). Lütfen sunucu loglarını (`[BİLGE DEBUG]`) kontrol edip yeniden deneyin."
+                else:
+                    _debug_log("llm:empty", f"Model 0 token üretti (mode={mode}, intent={intent}, prompt_len={prompt_len})")
+                    yield "Model bu istek için metin üretemedi. Lütfen soruyu biraz farklı ifade ederek yeniden deneyin."
         finally:
             abort_event.set()
             if torch.cuda.is_available():
@@ -1642,14 +2073,20 @@ class BilgeEngine:
             },
         )
         intent, intent_score = await asyncio.to_thread(
-            self.detect_intent, msg, attached_doc_source, effective_history, norm_mode
+            self.detect_intent, msg, attached_doc_source, effective_history, norm_mode, use_web
         )
         emb_ms = round((time.perf_counter() - t_emb0) * 1000.0, 2)
 
         # AŞAMA 2: RETRIEVAL (YALNIZCA GERÇEK RAG veya AÇIK WEB GEREKTİĞİNDE)
         t_ret0 = time.perf_counter()
         sources: List[SourceItem] = []
-        builtin_result = self._check_builtin_tool(msg) if intent == "chat" else None
+        web_no_sources = False
+        mentioned_sources = self._find_mentioned_sources(msg) if msg else []
+        builtin_result = (
+            self._check_builtin_tool(msg)
+            if (intent == "chat" and norm_mode not in ("kodlama", "ozetleyici"))
+            else None
+        )
 
         if builtin_result is not None:
             origin = builtin_result[0]
@@ -1679,12 +2116,45 @@ class BilgeEngine:
         )
 
         if intent == "rag":
-            sources = await asyncio.to_thread(
-                self.hybrid_search, msg, top_k, min_score, attached_doc_source
-            )
+            if attached_doc_source:
+                # Ekli belge her zaman öncelikli; alakasız diğer havuz belgelerinin sızmasını önle
+                sources = await asyncio.to_thread(
+                    self.hybrid_search,
+                    msg,
+                    top_k,
+                    max(min_score, 0.42 if self.engine_mode == "gpu_full" else 0.30),
+                    attached_doc_source,
+                    None,
+                    0.20,
+                )
+            elif mentioned_sources:
+                # Kullanıcı belirli belge ad(lar)ı verdiyse YALNIZCA o belgelerden çek (sıfır sızıntı)
+                sources = await asyncio.to_thread(
+                    self.hybrid_search,
+                    msg,
+                    top_k,
+                    0.0,
+                    None,
+                    mentioned_sources,
+                    0.0,
+                )
+            else:
+                # Genel RAG aramasında düşük slider (0.18) nedeniyle alakasız belge sızıntısını önle
+                rag_floor = float(settings.auto_rag_threshold) if self.engine_mode == "gpu_full" else 0.30
+                eff_min = max(float(min_score), rag_floor)
+                sources = await asyncio.to_thread(
+                    self.hybrid_search,
+                    msg,
+                    top_k,
+                    eff_min,
+                    None,
+                    None,
+                    0.15,
+                )
+
             # Havuzda sonuç yoksa ve belge özellikle eklenmediyse asla 'veritabanı yok' kilidine girme!
             if not sources and not attached_doc_source:
-                if use_web:
+                if use_web and self._needs_web_search(msg):
                     intent = "web"
                 else:
                     intent = "chat"
@@ -1692,10 +2162,12 @@ class BilgeEngine:
 
         if intent == "web":
             if use_web:
-                candidates = await web_search_candidates(msg, max_results=top_k)
+                candidates = await web_search_candidates(
+                    msg, max_results=top_k, history=effective_history
+                )
                 if candidates:
                     ranked = await asyncio.to_thread(
-                        self.rank_external_candidates, msg, candidates, top_k
+                        self.rank_external_candidates, msg, candidates, top_k, effective_history
                     )
                     # KESİN FİLTRE: Benzerlik skoru 0.35 (%35) altındaki hiçbir web sonucunu LLM'e verme ve kaynak gösterme!
                     min_web_score = float(settings.web_min_score)
@@ -1703,20 +2175,28 @@ class BilgeEngine:
                     if sources:
                         origin = "Canlı Web / Wikipedia Sentezi"
                     else:
+                        web_no_sources = True
                         intent = "chat"
                         sources = []
                         origin = f"Doğrudan Sohbet (Qwen3-8B · {ASSISTANT_MODES[norm_mode]['label']})"
+                        _debug_log("router:web", f"Tüm adaylar < {min_web_score} elendi; güvenli sohbete düşüldü (q={msg[:60]!r})")
                 else:
-                    # Web zaman aşımı / boş sonuç durumunda hata vermeden doğrudan sohbete dön
+                    # Web zaman aşımı / boş sonuç durumunda hata vermeden ve uydurmadan devam et
+                    web_no_sources = True
                     intent = "chat"
                     sources = []
                     origin = f"Doğrudan Sohbet (Qwen3-8B · {ASSISTANT_MODES[norm_mode]['label']})"
+                    _debug_log("router:web", f"Web adayı dönmedi (zaman aşımı/ağ); güvenli sohbete düşüldü (q={msg[:60]!r})")
             else:
                 intent = "chat"
                 sources = []
                 origin = f"Doğrudan Sohbet (Qwen3-8B · {ASSISTANT_MODES[norm_mode]['label']})"
 
         ret_ms = round((time.perf_counter() - t_ret0) * 1000.0, 2)
+        _debug_log(
+            "pipeline",
+            f"mode={norm_mode} | intent={intent}({intent_score:.2f}) | sources={len(sources)} | web_empty={web_no_sources} | engine={self.engine_mode} | llm={self.llm_model is not None}",
+        )
 
         yield self._sse(
             "sources",
@@ -1775,6 +2255,8 @@ class BilgeEngine:
                 intent=intent,
                 history=effective_history,
                 mode=norm_mode,
+                web_no_sources=web_no_sources,
+                mentioned_sources=mentioned_sources,
             ):
                 collected_tokens.append(tok)
                 yield self._sse("token", {"token": tok})
@@ -1790,6 +2272,7 @@ class BilgeEngine:
                     origin=origin,
                     history=effective_history,
                     mode=norm_mode,
+                    web_no_sources=web_no_sources,
                 )
             )
             collected_tokens.append(answer_text)

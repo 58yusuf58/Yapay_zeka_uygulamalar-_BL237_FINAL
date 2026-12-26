@@ -946,6 +946,7 @@ async function streamAssistantReply({ chat, text, doc, historyPayload, mode }) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, "\n");
 
       const frames = buffer.split("\n\n");
       buffer = frames.pop() || "";
@@ -995,23 +996,25 @@ async function streamAssistantReply({ chat, text, doc, historyPayload, mode }) {
       }
     }
 
-    if (fullText) {
-      assistant.bodyEl.innerHTML = renderMarkdown(fullText);
-      const assistantIdx = chat.messages.length;
-      chat.messages.push({
-        role: "assistant",
-        content: fullText,
-        meta: latestMeta,
-        sources: latestSources,
-        origin: latestOrigin,
-        mode,
-      });
-      chat.updatedAt = Date.now();
-      saveChatsToStorage();
-      renderChatHistorySidebar();
-      renderMessageActionsBar(assistant.actionsEl, fullText, assistantIdx);
+    if (!fullText.trim()) {
+      fullText = "*Sunucudan metin akışı alınamadı. Lütfen yeniden deneyin veya sunucu loglarını kontrol edin.*";
     }
+    assistant.bodyEl.innerHTML = renderMarkdown(fullText);
+    const assistantIdx = chat.messages.length;
+    chat.messages.push({
+      role: "assistant",
+      content: fullText,
+      meta: latestMeta,
+      sources: latestSources,
+      origin: latestOrigin,
+      mode,
+    });
+    chat.updatedAt = Date.now();
+    saveChatsToStorage();
+    renderChatHistorySidebar();
+    renderMessageActionsBar(assistant.actionsEl, fullText, assistantIdx);
   } catch (err) {
+    console.error("[BİLGE DEBUG] SSE/chat hatası:", err);
     setPipelineStage("idle");
     if (err.name === "AbortError") {
       const partial = fullText || "*Yanıt üretimi kullanıcı tarafından durduruldu (Esc).*";

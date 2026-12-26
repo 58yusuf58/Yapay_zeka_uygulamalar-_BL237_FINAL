@@ -18,7 +18,8 @@ import httpx
 # Türkiye saat dilimi (tzdata olmayan Windows ortamları için güvenli UTC+3 yedeği)
 try:
     TZ_TR = ZoneInfo("Europe/Istanbul")
-except Exception:
+except Exception as _tz_exc:
+    print(f"[BİLGE DEBUG] [tools:tz] ZoneInfo fallback UTC+3: {_tz_exc}", flush=True)
     TZ_TR = timezone(timedelta(hours=3))
 
 
@@ -87,11 +88,12 @@ def safe_math(text: str) -> Optional[float]:
     for pattern, repl in replacements:
         s = re.sub(pattern, repl, s)
 
-    # Kelimelere bitişik tireleri (örn. "Bilge-embedding-1B" veya "1-5 yıl") işlem sanma
-    s_clean = re.sub(r"[a-zçğıöşü]+-[a-zçğıöşü0-9]+", " ", s)
+    # Saat aralıklarını ("03:00-04:00") ve kelimelere bitişik tireleri ("Bilge-embedding-1B", "1-5 yıl") işlem sanma
+    s_clean = re.sub(r"\b\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\b", " ", s)
+    s_clean = re.sub(r"[a-zçğıöşü]+-[a-zçğıöşü0-9]+", " ", s_clean)
     if not has_math_word:
         # "1-5 yıl", "3-4 gün" gibi Türkçe aralık ifadelerini çıkarma olarak alma
-        s_clean = re.sub(r"\b\d+\s*-\s*\d+\s*(yıl|gün|ay|hafta|saat|kişi|parça)\b", " ", s_clean)
+        s_clean = re.sub(r"\b\d+\s*-\s*\d+\s*(yıl|gün|ay|hafta|saat|kişi|parça|madde|kelime)\b", " ", s_clean)
 
     # Bağımsız matematiksel alt ifadeleri ayıkla (harflere bitişik olmayan)
     candidates = [
@@ -137,7 +139,8 @@ def safe_math(text: str) -> Optional[float]:
         if math.isnan(result) or math.isinf(result):
             return None
         return result
-    except Exception:
+    except Exception as exc:
+        print(f"[BİLGE DEBUG] [tools:safe_math] İfade değerlendirilemedi ({expr!r}): {exc}", flush=True)
         return None
 
 
@@ -168,21 +171,40 @@ _WEB_QUERY_NOISE_RE = re.compile(
 )
 
 
-def build_web_search_query(raw_query: str) -> str:
+def build_web_search_query(raw_query: str, history: Optional[List[Dict[str, str]]] = None) -> str:
     """
-    Sohbet cümlesini ("LoL oyununu biliyor musun? Kısaca anlatır mısın?") temiz,
-    yüksek isabetli DuckDuckGo/Wikipedia arama anahtar kelimelerine ("League of Legends") dönüştürür.
+    Sohbet cümlesini ("LoL oyununu biliyor musun? Kısaca anlatır mısın?") veya
+    kısa takip sorularını (Tur 1: "En son çıkan Marvel filmi hangisi?" -> Tur 2: "Dr. Doom değil mi?")
+    temiz, yüksek isabetli DuckDuckGo/Wikipedia arama anahtar kelimelerine dönüştürür.
     """
     q = (raw_query or "").strip()
+
+    # Kısa takip sorusunda önceki kullanıcı mesajının ana konusunu birleştir
+    if history and len(q) <= 70:
+        q_clean_words = re.findall(r"[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+", q)
+        if len(q_clean_words) <= 6:
+            prev_users = [
+                str(m.get("content", "")).strip()
+                for m in history
+                if m.get("role") == "user" and str(m.get("content", "")).strip()
+            ]
+            if prev_users:
+                prev_q = _WEB_QUERY_NOISE_RE.sub(" ", prev_users[-1])
+                prev_q = re.sub(r"[?!.,;:\"'()\[\]]+", " ", prev_q)
+                prev_words = [w for w in prev_q.split() if len(w) >= 3][:5]
+                if prev_words and not all(w.lower() in q.lower() for w in prev_words[:2]):
+                    q = f"{' '.join(prev_words)} {q}"
+
     # Yaygın kısaltmaları arama kalitesi için genişlet
     q = re.sub(r"\blol\b", "League of Legends", q, flags=re.IGNORECASE)
     q = re.sub(r"\bcs2\b", "Counter-Strike 2", q, flags=re.IGNORECASE)
     q = re.sub(r"\bgta\b", "Grand Theft Auto", q, flags=re.IGNORECASE)
     # Sohbet dolgu kalıplarını temizle
     q = _WEB_QUERY_NOISE_RE.sub(" ", q)
+    q = re.sub(r"\b(değil\s+mi|nelerdir|neler|hangisi|var\s+mı)\b", " ", q, flags=re.IGNORECASE)
     q = re.sub(r"[?!.,;:\"'()\[\]]+", " ", q)
     words = [w for w in q.split() if len(w) >= 2]
-    cleaned = " ".join(words[:8]).strip()
+    cleaned = " ".join(words[:9]).strip()
     return cleaned or raw_query.strip()
 
 
@@ -282,7 +304,8 @@ def extract_clean_html_text(html: str, max_chars: int = 2200) -> str:
         if not joined:
             joined = re.sub(r"\s+", " ", root.get_text(" ", strip=True)).strip()
         return joined[:max_chars].strip()
-    except Exception:
+    except Exception as exc:
+        print(f"[BİLGE DEBUG] [tools:html_clean] BeautifulSoup hatası, regex yedeği kullanılıyor: {exc}", flush=True)
         # BeautifulSoup yoksa veya HTML bozuksa basit etiket temizleme yedeği
         plain = re.sub(r"<(script|style|nav|header|footer)[\s\S]*?</\1>", " ", html, flags=re.IGNORECASE)
         plain = re.sub(r"<[^>]+>", " ", plain)
@@ -317,7 +340,8 @@ async def fetch_webpage_text(url: str, timeout: float = 4.0, max_chars: int = 22
             if "html" not in ctype and "text" not in ctype:
                 return ""
             return extract_clean_html_text(resp.text[:250_000], max_chars=max_chars)
-    except Exception:
+    except Exception as exc:
+        print(f"[BİLGE DEBUG] [tools:fetch_webpage] Sayfa okunamadı ({url}): {exc}", flush=True)
         return ""
 
 
@@ -359,8 +383,8 @@ def _ddgs_search_sync(query: str, max_results: int = 4) -> List[Dict[str, str]]:
                     results.append({"source": f"Web: {title}", "text": body[:600], "url": href})
                     if len(results) >= max_results + 2:
                         break
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[BİLGE DEBUG] [tools:ddgs] DuckDuckGo araması başarısız ({query!r}): {exc}", flush=True)
     results.sort(key=lambda r: _url_priority_score(r.get("url", "")), reverse=True)
     return results[:max_results]
 
@@ -401,12 +425,16 @@ async def _wiki_search_async(query: str, max_results: int = 3) -> List[Dict[str,
                         results.append({"source": f"Wikipedia: {title}", "text": extract[:2000], "url": url})
                         if len(results) >= max_results:
                             break
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[BİLGE DEBUG] [tools:wiki] Wikipedia TR araması başarısız ({query!r}): {exc}", flush=True)
     return results
 
 
-async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[str, str]]:
+async def web_search_candidates(
+    query: str,
+    max_results: int = 3,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> List[Dict[str, str]]:
     """
     Temizlenmiş anahtar kelimelerle DuckDuckGo (`ddgs`, `region="tr-tr"`) ve
     Türkçe Wikipedia API aramalarını paralel çalıştırır; en alakalı ilk 2 web
@@ -416,7 +444,7 @@ async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[s
     if not query or not query.strip():
         return []
 
-    search_q = build_web_search_query(query)
+    search_q = build_web_search_query(query, history=history)
     ddg_task = asyncio.wait_for(
         asyncio.to_thread(_ddgs_search_sync, search_q, max(3, max_results)),
         timeout=4.5,
@@ -424,20 +452,32 @@ async def web_search_candidates(query: str, max_results: int = 3) -> List[Dict[s
     wiki_task = _wiki_search_async(search_q, max_results=max_results)
 
     ddg_res, wiki_res = await asyncio.gather(ddg_task, wiki_task, return_exceptions=True)
+    if isinstance(ddg_res, Exception):
+        print(f"[BİLGE DEBUG] [tools:web] DDGS görev hatası ({search_q!r}): {ddg_res}", flush=True)
+    if isinstance(wiki_res, Exception):
+        print(f"[BİLGE DEBUG] [tools:web] Wiki görev hatası ({search_q!r}): {wiki_res}", flush=True)
     ddg_list = ddg_res if isinstance(ddg_res, list) else []
     wiki_list = wiki_res if isinstance(wiki_res, list) else []
 
     # En alakalı ilk 2 web sayfasının tam içeriğini paralel çek (4 sn timeout)
     scrape_targets = [c for c in ddg_list if c.get("url")][:2]
+    scraped_ok = 0
     if scrape_targets:
         scraped_texts = await asyncio.gather(
             *(fetch_webpage_text(c["url"], timeout=4.0, max_chars=2100) for c in scrape_targets),
             return_exceptions=True,
         )
         for cand, full_txt in zip(scrape_targets, scraped_texts):
-            if isinstance(full_txt, str) and len(full_txt) > len(cand["text"]) and _is_quality_snippet(cand["source"], full_txt):
+            if isinstance(full_txt, Exception):
+                print(f"[BİLGE DEBUG] [tools:scrape] Hata ({cand.get('url')}): {full_txt}", flush=True)
+            elif isinstance(full_txt, str) and len(full_txt) > len(cand["text"]) and _is_quality_snippet(cand["source"], full_txt):
                 cand["text"] = full_txt[:2000]
+                scraped_ok += 1
 
+    print(
+        f"[BİLGE DEBUG] [tools:web] q={search_q!r} | ddg={len(ddg_list)} | wiki={len(wiki_list)} | scraped={scraped_ok}",
+        flush=True,
+    )
     candidates: List[Dict[str, str]] = []
     for item in wiki_list + ddg_list:
         candidates.append({"source": item["source"], "text": item["text"][:2000]})
