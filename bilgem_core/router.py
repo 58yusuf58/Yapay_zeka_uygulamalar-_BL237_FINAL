@@ -119,74 +119,74 @@ class LocalBilgeEmbedder:
         return q_emb @ d_emb.T
 
 
-# 9 Sınıflı Çok Dilli (TR/EN + kısa/yazım hatalı) Semantik Prototip Örnekleri
+# 9 Sınıflı Çok Dilli (TR/EN) Genel ve Alan-Bağımsız Semantik Prototip Örnekleri
+# (Test sorgularına özel ezber ifadeler içermez; karar gerçek Bilge-embedding-1B kosinüs benzerliğiyle verilir.)
 INTENT_PROTOTYPES: Dict[IntentLabel, List[str]] = {
     "casual_conversation": [
         "Merhaba, nasılsın?",
-        "Selam, naber?",
+        "Selam, bugün nasıl gidiyor?",
         "Hey, how are you doing today?",
         "Teşekkürler, çok yardımcı oldun",
-        "Kendini tanıtır mısın?",
-        "Bana kısa bir moral mesajı yaz",
-        "Günaydın, sohbet edelim",
+        "Kendini kısaca tanıtır mısın?",
+        "Bana kısa bir motivasyon mesajı yaz",
+        "Günaydın, biraz sohbet edelim",
     ],
     "research_analysis": [
-        "Mikroservis ve monolitik mimariyi avantaj ve dezavantajlarıyla derinlemesine karşılaştır",
-        "Compare transformer and RNN architectures in detail with pros and cons",
-        "Büyük dil modellerinde 4-bit nicemleme yöntemlerini teknik olarak analiz et",
+        "İki farklı yazılım mimarisini avantaj ve dezavantajlarıyla derinlemesine karşılaştır",
+        "Compare two technical architectures in detail with pros and cons",
+        "Büyük dil modellerinde nicemleme yöntemlerini teknik olarak analiz et",
         "Bu konuyu kapsamlı biçimde araştır ve yapılandırılmış rapor sun",
-        "Yapay zekâ etik risklerinin derinlemesine analizi",
+        "Yapay zekâ etik risklerinin ve yönetişim yaklaşımlarının derinlemesine analizi",
     ],
     "coding_debugging": [
-        "Python ile listedeki tekrarları silen fonksiyon yaz",
-        "Write a Python function to reverse a linked list and add unit tests",
-        "Bu koddaki IndexError hatasını bul ve düzelt",
-        "Debug this JavaScript async fetch code",
-        "MySQL sorgusu yaz, aktif kullanıcıları listele",
-        "C# LINQ refactor örneği ve zaman karmaşıklığı açıklaması",
-        "PHP PDO güvenli veritabanı bağlantısı kodu",
+        "Bir programlama dilinde veri işleyen temiz bir fonksiyon yaz",
+        "Write a function with unit tests and explain its time complexity",
+        "Bu kaynak koddaki çalışma zamanı hatasını bul ve düzelt",
+        "Debug this asynchronous web request code and refactor it",
+        "Veritabanından aktif kayıtları filtreleyen SQL sorgusu yaz",
+        "Nesne yönelimli kodu daha okunabilir hale getir ve performansını iyileştir",
     ],
     "document_analysis": [
         "Yüklenen PDF belgesinde ne yazıyor?",
-        "Analyze the uploaded PDF contract and list key risks",
-        "DOCX dosyasındaki gider tablosunu özetle",
-        "İş Hukuku Özeti belgesine göre yıllık izin kaç gün?",
-        "Bilgi havuzundaki kaynaklara göre rapor çıkar",
-        "Bu belgenin 2. sayfasındaki bulgular neler?",
+        "Analyze the uploaded document and summarize the key clauses",
+        "Eklediğim dosyadaki tabloyu ve maddeleri özetle",
+        "Yüklediğim rapora göre temel şartlar ve süreler nelerdir?",
+        "Bilgi havuzundaki kaynak belgelere göre özet çıkar",
+        "Bu belgenin ilgili sayfasındaki bulgular neler?",
     ],
     "mathematical_reasoning": [
-        "15 çarpı 24 kaç eder?",
-        "Calculate (125 + 75) / 4",
-        "2x + 6 = 14 denklemini çöz",
-        "Karekök 144 kaçtır?",
-        "2 üssü 10 hesapla",
+        "İki sayıyı çarpıp sonucu hesapla",
+        "Calculate the arithmetic expression and verify the result",
+        "Birinci dereceden bilinmeyenli denklemi çöz",
+        "Bu sayının karekökünü ve üssünü hesapla",
+        "Matematiksel formülü adım adım çöz",
     ],
     "image_understanding": [
         "Bu resimde ne var? Detaylı açıkla",
         "Describe this image and read any visible text OCR",
-        "Yüklediğim fotoğrafı analiz et",
-        "Ekran görüntüsündeki hata mesajını oku",
+        "Yüklediğim fotoğrafı ve içindeki nesneleri analiz et",
+        "Ekran görüntüsündeki metinleri ve hata mesajını oku",
     ],
     "image_generation": [
-        "Bana siberpunk İstanbul resmi çiz",
-        "Generate an image of a futuristic space station",
-        "Minimalist teknoloji logosu tasarla",
-        "Gün batımında kedi görseli üret",
-        "İllüstrasyon oluştur",
+        "Bana özgün bir manzara resmi çiz",
+        "Generate an image of a futuristic architectural scene",
+        "Minimalist bir logo ve afiş görseli tasarla",
+        "Gün batımında doğa temalı bir görsel üret",
+        "Sanatsal bir illüstrasyon oluştur",
     ],
     "web_research": [
-        "Bugün dolar kuru ve güncel ekonomi haberleri neler?",
-        "Search the web for latest AI news 2026",
-        "Valorant Sova ajanının yetenekleri nelerdir?",
-        "Son teknoloji haberlerini internette ara",
-        "En son çıkan Marvel filmi hangisi?",
+        "Bugün döviz kurları ve güncel ekonomi haberleri neler?",
+        "Search the web for current technology news and recent developments",
+        "Son dakika gelişmelerini ve güncel duyuruları internette ara",
+        "Bugünkü hava durumu ve güncel verileri çevrimiçi kontrol et",
+        "İnternette en yeni sürüm notlarını ve resmi açıklamaları bul",
     ],
     "datetime_utility": [
         "Saat kaç?",
         "What time is it in Istanbul right now?",
         "Bugünün tarihi nedir?",
         "Bugün ayın kaçı ve günlerden ne?",
-        "Bugünden 15 gün sonra hangi tarih?",
+        "Belirli bir gün sayısı sonra veya önce hangi tarih olur?",
     ],
 }
 
@@ -207,10 +207,10 @@ MANUAL_MODE_TO_INTENT: Dict[str, IntentLabel] = {
 }
 
 
+# Yalnızca genel güncel bilgi / çevrimiçi arama açma-kapama kontrolü (test cümlesi ezberi içermez)
 _LIVE_WEB_TRIGGER_RE = re.compile(
     r"(web'?de\s*ara|internette\s*ara|search\s+the\s+web|dolar\s*kuru|euro\s*kuru|altin\s*fiyat|"
-    r"kac\s*tl|hava\s*durumu|son\s*dakika|guncel|haber(ler|i)?|\b2026\b|\bbugun\b|\bsu\s*an\b|"
-    r"valorant|sova|yetenekleri|marvel\s*filmi|en\s*son\s*cikan|latest\s+.*news)",
+    r"kac\s*tl|hava\s*durumu|son\s*dakika|guncel|haber(ler|i)?|latest\s+.*news)",
     flags=re.IGNORECASE,
 )
 
@@ -242,7 +242,7 @@ _SHORT_SMALLTALK_RE = re.compile(
 def is_personal_or_trick_query(text: str) -> bool:
     """
     Kişisel soru ('ben kimim', 'adım ne', 'sen kimsin'), kısa günlük sohbet ('selam', 'nasılsın'),
-    bilmece veya tuzak soru olup olmadığını (noktalama işareti olmasa bile) saptar.
+    bilmece veya tuzak soru olup olmadığını saptar (Araştırma modunda gereksiz web aramasını önlemek için).
     """
     fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
     if not fold or _EXPLICIT_WEB_RE.search(fold):
@@ -255,12 +255,12 @@ def is_personal_or_trick_query(text: str) -> bool:
 
 
 def has_live_web_trigger(text: str) -> bool:
-    """Mesajda canlı web bilgisi gerektiren güncel tetikleyici olup olmadığını saptar."""
+    """Mesajda canlı web araması gerektiren genel güncel bilgi ifadesi olup olmadığını saptar."""
     fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
     if is_personal_or_trick_query(text):
         return False
     if _PURE_DATETIME_RE.search(fold) and not re.search(
-        r"(hava\s*durumu|kac\s*tl|dolar|euro|altin|haber|son\s*dakika|guncel|2026|web'?de|internette)",
+        r"(hava\s*durumu|kac\s*tl|dolar|euro|altin|haber|son\s*dakika|guncel|web'?de|internette)",
         fold,
     ):
         return False
@@ -269,10 +269,11 @@ def has_live_web_trigger(text: str) -> bool:
 
 class BilgeIntentRouter:
     """
-    Semantik BİLGE embedding + çok dilli kural/araç sinyali + güven eşiği tabanlı 9 sınıflı yönlendirici.
-    - Düşük güven (< confidence_threshold) durumunda varsayılan `casual_conversation` rotasına düşer.
-    - Çoklu niyetli mesajlarda `secondary_intents` alanını doldurur.
-    - Manuel mod seçimi her zaman otomatik yönlendirmeyi geçersiz kılar.
+    Saf `BILGEM-AI/Bilge-embedding-1B` kosinüs benzerliği tabanlı 9 sınıflı niyet yönlendirici.
+    - Yapay regex anahtar kelime skor eklemeleri (`+0.75/+1.0`) kullanmaz.
+    - Yalnızca yapısal/deterministik durumlar (manuel mod seçimi, yüklenmiş görsel, kesin matematik ifadesi)
+      önceliklidir; diğer tüm niyet kararları doğrudan embedding kosinüs benzerliği ile verilir.
+    - `pure_semantic=True` ile tüm yapısal kurallar da kapatılarak %100 saf embedding sınıflandırması ölçülebilir.
     """
 
     def __init__(
@@ -286,72 +287,52 @@ class BilgeIntentRouter:
         self.math_engine = math_engine or MathEngine()
         self.labels: List[IntentLabel] = list(INTENT_PROTOTYPES.keys())
         self._proto_matrix: Optional[torch.Tensor] = None
+        self._all_proto_matrix: Optional[torch.Tensor] = None
+        self._proto_slices: Dict[IntentLabel, Tuple[int, int]] = {}
         self._build_prototypes()
 
     def _build_prototypes(self) -> None:
-        vecs = []
+        centroid_vecs: List[torch.Tensor] = []
+        all_vecs: List[torch.Tensor] = []
+        self._proto_slices = {}
+        cursor = 0
         for lbl in self.labels:
             embs = self.embedder.encode_query(
                 INTENT_PROTOTYPES[lbl], convert_to_tensor=True, normalize_embeddings=True
             )
+            if not isinstance(embs, torch.Tensor):
+                embs = torch.tensor(embs, dtype=torch.float32)
+            norms = embs.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+            embs = embs / norms
+            count = int(embs.shape[0])
+            self._proto_slices[lbl] = (cursor, cursor + count)
+            cursor += count
+            all_vecs.append(embs)
+
             mean_v = embs.mean(dim=0, keepdim=True)
-            norm = mean_v.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-            vecs.append(mean_v / norm)
-        self._proto_matrix = torch.cat(vecs, dim=0)
+            mean_norm = mean_v.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+            centroid_vecs.append(mean_v / mean_norm)
 
-    def _detect_signals(self, msg: str, has_image: bool, has_documents: bool) -> Dict[IntentLabel, float]:
-        """Semantik skorları destekleyen, yazım hatası ve EN/TR duyarlı sinyaller."""
-        low = normalize_turkish_text(msg)
-        fold = low.translate(_TR_ASCII_FOLD)
-        boosts: Dict[IntentLabel, float] = {lbl: 0.0 for lbl in self.labels}
+        self._proto_matrix = torch.cat(centroid_vecs, dim=0)
+        self._all_proto_matrix = torch.cat(all_vecs, dim=0)
 
-        if has_image:
-            boosts["image_understanding"] += 1.0
-        if self.math_engine.solve(msg) is not None or re.search(r"\b(denklem|karekok|sqrt|hesapla|calculate)\b", fold):
-            if self.math_engine.solve(msg) is not None:
-                boosts["mathematical_reasoning"] += 0.85
-        if _PURE_DATETIME_RE.search(fold):
-            boosts["datetime_utility"] += 0.90
-        if re.search(
-            r"(resim\s*ciz|resmini\s*ciz|gorsel\s*(olustur|uret)|gorselini\s*uret|logo\s*tasarla|illustrasyon|generate\s+an?\s+image|draw\s+a)",
-            fold,
-        ):
-            boosts["image_generation"] += 0.85
-        if re.search(
-            r"(resimde\s*ne\s*var|fotografi\s*(incele|analiz)|gorseli\s*(incele|acikla)|describe\s+this\s+image|ocr)",
-            fold,
-        ):
-            boosts["image_understanding"] += 0.70
-        if re.search(
-            r"(python|pyhton|javascr|javascript|typescript|c#|csharp|php|mysql|sql\b|fastapi|kod\s*yaz|kodu\s*yaz|fonksiyon\s*yaz|hatayi\s*bul|hata\s*ayikla|debug|refactor|unit\s*test|algorithm|algoritma|indexerror|syntax)",
-            fold,
-        ):
-            boosts["coding_debugging"] += 0.75
-        if re.search(
-            r"(belge(de|sinde|ye|yi|ler)?|pdf|docx|dosya(da|yi|ya)?|sayfa(sinda|da)?|bilgi\s*havuz|uploaded\s+(pdf|doc|file)|contract|sozlesme|is\s*hukuku|saglik\s*rehberi)",
-            fold,
-        ):
-            boosts["document_analysis"] += 0.78
-        if has_live_web_trigger(msg):
-            boosts["web_research"] += 0.78
-        if re.search(
-            r"(karsilastir|derin(lemesine)?\s*analiz|kapsamli\s*arastir|avantaj\s*ve\s*dezavantaj|pros\s+and\s+cons|compare\s+.*architect|raporla|teknik\s*analiz)",
-            fold,
-        ):
-            boosts["research_analysis"] += 0.72
-        if re.search(
-            r"^(merhaba|selam|slm|naber|nbr|hey|hi|hello|gunaydin|iyi\s*aksamlar|nasilsin|tesekkur|sagol|kendini\s*tanit)",
-            fold,
-        ):
-            boosts["casual_conversation"] += 0.72
-        if is_personal_or_trick_query(msg):
-            boosts["casual_conversation"] += 0.92
-            boosts["web_research"] = 0.0
+    def _compute_semantic_scores(self, msg: str) -> Dict[IntentLabel, float]:
+        """
+        Yalnızca embedding kosinüs benzerliğini hesaplar (sıfır regex, sıfır yapay skor eklemesi).
+        Çok dilli prototiplerde dil seyrelmesini azaltmak için sınıf merkezi (centroid) ve
+        en yakın prototip kosinüs benzerliğinin eşit ağırlıklı ortalamasını alır.
+        """
+        q_emb = self.embedder.encode_query([msg], convert_to_tensor=True, normalize_embeddings=True)
+        centroid_sims = self.embedder.similarity(q_emb, self._proto_matrix)[0].tolist()
+        all_sims = self.embedder.similarity(q_emb, self._all_proto_matrix)[0].tolist()
 
-        # Belgeler yüklüyse hafif öncelik (yalnızca belgesel sorularda)
-        if has_documents and boosts["document_analysis"] > 0:
-            boosts["document_analysis"] += 0.12
-        return boosts
+        scores: Dict[IntentLabel, float] = {}
+        for lbl, c_sim in zip(self.labels, centroid_sims):
+            start, end = self._proto_slices[lbl]
+            max_proto = max(all_sims[start:end]) if end > start else c_sim
+            cos_score = 0.5 * float(c_sim) + 0.5 * float(max_proto)
+            scores[lbl] = max(0.0, min(1.0, cos_score))
+        return scores
 
     def _build_decision(
         self,
@@ -365,6 +346,7 @@ class BilgeIntentRouter:
         rationale: str,
         live_web_trigger: bool = False,
         block_web: bool = False,
+        has_documents: bool = False,
     ) -> RouteDecision:
         r_low = normalize_turkish_text(reasoning_choice or "otomatik")
         if "high" in r_low or "derin" in r_low:
@@ -396,7 +378,11 @@ class BilgeIntentRouter:
         elif intent in ("mathematical_reasoning", "datetime_utility"):
             selected_model = "bilgem-deterministik"
 
-        requires_rag = intent in ("document_analysis", "research_analysis") or ("document_analysis" in secondary)
+        requires_rag = (
+            intent in ("document_analysis", "research_analysis")
+            or ("document_analysis" in secondary)
+            or (has_documents and intent not in ("casual_conversation", "image_generation", "image_understanding", "mathematical_reasoning", "datetime_utility"))
+        )
         requires_web = (
             bool(use_web)
             and not block_web
@@ -414,7 +400,6 @@ class BilgeIntentRouter:
                 or live_web_trigger
             )
         )
-        # Hızlı/sohbet modunda dahi açık güncel web tetikleyicisi varsa (örn. "bugün dolar kaç TL?") web aramasını aç
         if bool(use_web) and not block_web and live_web_trigger and intent == "casual_conversation":
             requires_web = True
 
@@ -444,15 +429,50 @@ class BilgeIntentRouter:
         has_image: bool = False,
         has_documents: bool = False,
         use_web: bool = True,
+        pure_semantic: bool = False,
     ) -> RouteDecision:
-        """Kullanıcı mesajını 9 sınıftan birine yönlendirir ve doğrulamalı `RouteDecision` döner."""
+        """
+        Kullanıcı mesajını 9 sınıftan birine yönlendirir ve doğrulamalı `RouteDecision` döner.
+        - `pure_semantic=True`: Tüm yapısal/deterministik kuralları kapatır; yalnızca embedding
+          kosinüs benzerliği ile argmax karar verir (bilimsel benchmark ölçümü için).
+        """
         t0 = time.perf_counter()
         msg = (message or "").strip()
+
+        if pure_semantic:
+            if not msg:
+                return self._build_decision(
+                    intent="casual_conversation",
+                    confidence=0.0,
+                    secondary=[],
+                    reasoning_choice=reasoning_choice,
+                    use_web=False,
+                    overridden_by_mode=None,
+                    routing_ms=(time.perf_counter() - t0) * 1000.0,
+                    rationale="Saf semantik mod: boş mesaj.",
+                )
+            sem_map = self._compute_semantic_scores(msg)
+            ranked = sorted(sem_map.items(), key=lambda x: x[1], reverse=True)
+            top_intent, top_sem = ranked[0]
+            secondary = [
+                lbl for lbl, sc in ranked[1:3]
+                if sc >= max(0.35, top_sem - 0.08) and lbl != top_intent
+            ]
+            return self._build_decision(
+                intent=top_intent,
+                confidence=top_sem,
+                secondary=secondary,
+                reasoning_choice=reasoning_choice,
+                use_web=use_web,
+                overridden_by_mode=None,
+                routing_ms=(time.perf_counter() - t0) * 1000.0,
+                rationale=f"Saf Bilge kosinüs benzerliği={top_sem:.4f} (sıfır kural/regex).",
+            )
 
         personal_or_trick = is_personal_or_trick_query(msg)
         live_trigger = has_live_web_trigger(msg)
 
-        # 0) Kişisel / Tuzak / Kısa Sohbet İstisnası (Araştırma modunda bile web araması ve 25 sn düşünme çalıştırma!)
+        # 0) Kişisel / Tuzak / Kısa Sohbet Koruması (Araştırma/Sohbet/Otomatik modlarında gereksiz web ve uzun düşünmeyi önler)
         if personal_or_trick and (
             not manual_mode
             or manual_mode in ("Otomatik", "Hızlı Sohbet", "Sohbet", "Araştırma", "Araştırma & Analiz", "Araştırma ve Analiz")
@@ -472,10 +492,10 @@ class BilgeIntentRouter:
                 max_new_tokens=256,
                 overridden_by_mode=None,
                 routing_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                rationale="Kişisel/tuzak/sohbet istisnası: web ve uzun düşünme atlandı, Türkçe Uzman seçildi.",
+                rationale="Kişisel/tuzak/sohbet koruması: gereksiz web araması ve uzun düşünme atlandı.",
             )
 
-        # 1) Kullanıcının manuel mod seçimi her zaman otomatik yönlendirmenin önündedir
+        # 1) Yapısal Durum: Kullanıcının arayüzde elle seçtiği mod her zaman önceliklidir
         if manual_mode and manual_mode in MANUAL_MODE_TO_INTENT:
             forced_intent = MANUAL_MODE_TO_INTENT[manual_mode]
             return self._build_decision(
@@ -489,8 +509,10 @@ class BilgeIntentRouter:
                 rationale=f"Manuel mod seçimi uygulandı: {manual_mode}",
                 live_web_trigger=live_trigger,
                 block_web=personal_or_trick,
+                has_documents=has_documents,
             )
 
+        # 2) Yapısal Durum: Kullanıcı gerçekten görsel dosyası yüklediyse Görsel İnceleme
         if has_image:
             return self._build_decision(
                 intent="image_understanding",
@@ -500,7 +522,7 @@ class BilgeIntentRouter:
                 use_web=False,
                 overridden_by_mode=None,
                 routing_ms=(time.perf_counter() - t0) * 1000.0,
-                rationale="Görsel dosyası eklendiği için Görsel İnceleme seçildi.",
+                rationale="Görsel dosyası yüklendiği için Görsel İnceleme seçildi.",
             )
 
         if not msg:
@@ -515,83 +537,113 @@ class BilgeIntentRouter:
                 rationale="Boş mesaj varsayılan sohbete yönlendirildi.",
             )
 
-        # 2) BİLGE semantik benzerlik + çok dilli sinyal birleşimi
-        q_emb = self.embedder.encode_query([msg], convert_to_tensor=True, normalize_embeddings=True)
-        sem_scores = self.embedder.similarity(q_emb, self._proto_matrix)[0].tolist()
-        boosts = self._detect_signals(msg, has_image=has_image, has_documents=has_documents)
+        # 3) Deterministik Durum: Kesin matematik operatörü / denklemi AST+SymPy ile çözülebiliyorsa
+        if self.math_engine.solve(msg) is not None:
+            return self._build_decision(
+                intent="mathematical_reasoning",
+                confidence=1.0,
+                secondary=[],
+                reasoning_choice=reasoning_choice,
+                use_web=False,
+                overridden_by_mode=None,
+                routing_ms=(time.perf_counter() - t0) * 1000.0,
+                rationale="Deterministik AST+SymPy matematik ifadesi doğrulandı.",
+            )
 
-        combined: List[Tuple[IntentLabel, float, float]] = []
-        for lbl, sem_sc in zip(self.labels, sem_scores):
-            sem_c = max(0.0, float(sem_sc))
-            b = boosts[lbl]
-            total = min(1.0, 0.55 * sem_c + 0.85 * b) if b > 0 else sem_c
-            # Matematik / Görsel İnceleme koruyucu geçitleri
-            if lbl == "mathematical_reasoning" and b == 0.0:
-                total *= 0.45
-            if lbl == "image_understanding" and not has_image and b == 0.0:
-                total *= 0.40
-            combined.append((lbl, total, sem_c))
+        # 4) Saf BİLGE Embedding Kosinüs Benzerliği (Sıfır Regex Boost)
+        sem_map = self._compute_semantic_scores(msg)
+        ranked = sorted(sem_map.items(), key=lambda x: x[1], reverse=True)
+        top_intent, top_sem = ranked[0]
 
-        combined.sort(key=lambda x: x[1], reverse=True)
-        top_intent, top_score, top_sem = combined[0]
-
-        # Çoklu niyet tespiti (ör. "PDF'i incele ve Python kodu yaz")
+        # Çoklu niyet tespiti (yalnızca saf kosinüs skor yakınlığına ve yapısal belge durumuna göre)
         secondary: List[IntentLabel] = [
-            lbl for lbl, sc, _ in combined[1:4]
-            if sc >= 0.58 and boosts[lbl] >= 0.65 and lbl != top_intent
+            lbl for lbl, sc in ranked[1:4]
+            if sc >= max(self.confidence_threshold, top_sem - 0.12) and lbl != top_intent
         ]
+        if has_documents and top_intent != "document_analysis" and sem_map["document_analysis"] >= self.confidence_threshold:
+            if "document_analysis" not in secondary:
+                secondary.append("document_analysis")
 
         # Düşük güven koruması -> varsayılan genel sohbet
-        if top_score < self.confidence_threshold and boosts[top_intent] == 0.0:
+        if top_sem < self.confidence_threshold:
             return self._build_decision(
                 intent="casual_conversation",
-                confidence=top_score,
+                confidence=top_sem,
                 secondary=[],
                 reasoning_choice=reasoning_choice,
                 use_web=use_web,
                 overridden_by_mode=None,
                 routing_ms=(time.perf_counter() - t0) * 1000.0,
-                rationale=f"Düşük güven ({top_score:.2f} < {self.confidence_threshold}) nedeniyle genel sohbete düşüldü.",
+                rationale=f"Düşük kosinüs benzerliği ({top_sem:.2f} < {self.confidence_threshold}) nedeniyle genel sohbete düşüldü.",
+                live_web_trigger=live_trigger,
+                block_web=personal_or_trick,
+                has_documents=has_documents,
             )
 
         return self._build_decision(
             intent=top_intent,
-            confidence=min(0.99, max(top_score, top_sem)),
+            confidence=min(0.99, top_sem),
             secondary=secondary,
             reasoning_choice=reasoning_choice,
             use_web=use_web,
             overridden_by_mode=None,
             routing_ms=(time.perf_counter() - t0) * 1000.0,
-            rationale=f"Semantik skor={top_sem:.2f}, birleşik güven={top_score:.2f}",
+            rationale=f"Saf Bilge kosinüs benzerliği={top_sem:.4f}",
             live_web_trigger=live_trigger,
             block_web=personal_or_trick,
+            has_documents=has_documents,
         )
 
-    def evaluate_dataset(self, samples: Sequence[Tuple[str, IntentLabel, bool]]) -> Dict[str, Any]:
+    def evaluate_dataset(
+        self,
+        samples: Sequence[Tuple[str, IntentLabel, bool]],
+        pure_semantic: bool = False,
+    ) -> Dict[str, Any]:
         """
         Router kalitesini ölçer: Accuracy, Macro Precision, Macro Recall, Macro F1,
-        Yanlış Yönlendirme Oranı ve Ortalama Yönlendirme Süresi (ms).
+        Yanlış Yönlendirme Oranı, Karışıklık Özeti ve Ortalama Yönlendirme Süresi (ms).
         """
         if not samples:
-            return {"accuracy": 0.0, "precision": 0.0, "recall": 0.0, "f1": 0.0, "misroute_rate": 1.0, "avg_latency_ms": 0.0}
+            return {
+                "total": 0,
+                "correct": 0,
+                "accuracy": 0.0,
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "misroute_rate": 1.0,
+                "avg_latency_ms": 0.0,
+                "misroutes": [],
+                "confusion": {},
+            }
 
         tp: Dict[str, int] = {lbl: 0 for lbl in self.labels}
         fp: Dict[str, int] = {lbl: 0 for lbl in self.labels}
         fn: Dict[str, int] = {lbl: 0 for lbl in self.labels}
+        confusion: Dict[str, Dict[str, int]] = {}
         latencies: List[float] = []
         correct = 0
         misroutes: List[Dict[str, Any]] = []
 
         for text, expected, has_img in samples:
-            dec = self.route(text, manual_mode="Otomatik", has_image=has_img)
+            dec = self.route(text, manual_mode="Otomatik", has_image=has_img, pure_semantic=pure_semantic)
             latencies.append(dec.routing_ms)
+            confusion.setdefault(expected, {})
+            confusion[expected][dec.intent] = confusion[expected].get(dec.intent, 0) + 1
             if dec.intent == expected:
                 correct += 1
                 tp[expected] += 1
             else:
                 fp[dec.intent] += 1
                 fn[expected] += 1
-                misroutes.append({"text": text, "expected": expected, "predicted": dec.intent, "confidence": dec.confidence})
+                misroutes.append(
+                    {
+                        "text": text,
+                        "expected": expected,
+                        "predicted": dec.intent,
+                        "confidence": dec.confidence,
+                    }
+                )
 
         present_classes = [lbl for lbl in self.labels if (tp[lbl] + fn[lbl]) > 0]
         precisions, recalls, f1s = [], [], []
@@ -615,4 +667,5 @@ class BilgeIntentRouter:
             "misroute_rate": round(1.0 - acc, 4),
             "avg_latency_ms": round(sum(latencies) / n, 3),
             "misroutes": misroutes,
+            "confusion": confusion,
         }

@@ -1,84 +1,102 @@
-# BİLGEM AI v4.0 Pro — Kapsamlı Test, Doğrulama ve Mühendislik Değerlendirme Raporu
+# BİLGEM AI v4.0 Pro — Test, Güvenlik Doğrulaması ve Bilimsel Değerlendirme Raporu
 
-Bu rapor, **BİLGEM AI v4.0 Pro** (`bilgem_core` v5.4.0) platformunun `BILGEM-AI/Bilge-embedding-1B` merkezli 5 karar katmanı, 7 çalışma modu, Çok-Uzmanlı (Multi-Expert) donanım profilleri (`A100_80GB_ULTRA`, `A100_40GB`, `L4_PRO`, `T4_ECO`, `CPU_FALLBACK`), FastAPI + non-blocking async SSE sunucusu, Modern Pro Web SPA arayüzü ve Google Colab defteri (`bilgem_v1.ipynb`) için yürütülen **14 uçtan uca test senaryosunu**, otomatik test paketi sonuçlarını ve geliştirme sürecinde **karşılaşılan teknik sorunlar ile somut çözümlerini** belgeler.
+Bu belge, **BİLGEM AI v4.0 Pro** (`bilgem_core` v5.4.0) projesinde **iki birbirinden tamamen ayrı doğrulama katmanını** şeffaf biçimde ayırır:
+
+1. **Yazılım Birim & Güvenlik Testleri (Mock / CI — Model Başarısı Değildir):** Yerel CPU ve GitHub Actions üzerinde deterministik mock/override bileşenleriyle çalışan yazılım sözleşmesi, FastAPI SSE, güvenlik, dosya doğrulama, VRAM yaşam döngüsü ve bellek sızıntısı testleri.
+2. **Gerçek GPU Bilimsel Değerlendirme & Kıyaslama (Sıfır Mock — Colab T4 / L4 / A100):** Fiziksel CUDA GPU üzerinde gerçek `BILGEM-AI/Bilge-embedding-1B`, canlı LLM, VLM ve SDXL ağırlıklarıyla çalışan bilimsel retrieval kıyaslaması, sıfır-regex saf router doğruluğu ve gerçek TTFT / token/sn / VRAM profili (`tests/run_real_colab_benchmark.py`).
+
+> **Bilimsel Dürüstlük İlkesi:** Bu raporda hiçbir CPU / Blake2b (`LocalBilgeEmbedder`) veya `llm_stream_override` mock ölçümü gerçek `Bilge-embedding-1B` başarısı veya gerçek LLM yanıt hızı gibi **sunulmaz**. Gerçek model doğruluğu ve gerçek GPU gecikme/VRAM ölçümleri yalnızca CUDA GPU üzerinde `tests/run_real_colab_benchmark.py` çalıştırıldığında üretilir.
 
 - **Geliştirici:** `@58yusuf58`
 - **Referans Belge:** [`tests/ornek_belge.txt`](ornek_belge.txt)
 - **Görsel Test Varlıkları:** [`assets/uretilen_gorsel.png`](../assets/uretilen_gorsel.png) · [`assets/incelenen_gorsel.png`](../assets/incelenen_gorsel.png)
-- **Test Ortamı:** Python `3.11.9` · PyTorch · FastAPI `TestClient` · `pytest` (yerel deterministik CPU doğrulaması; canlı GPU çıkarımı Google Colab A100-80GB / L4 / T4 üzerinde yürütülür)
+- **Gerçek GPU Kıyaslama Betiği:** [`tests/run_real_colab_benchmark.py`](run_real_colab_benchmark.py)
 
 ---
 
-## 1. 14 Senaryolu Uçtan Uca Girdi / Çıktı Test Tablosu
+## 1. Yazılım Birim & Güvenlik Testleri (Mock / CI — Model Başarısı Değildir)
 
-Aşağıdaki tüm 14 senaryo, `BilgemPlatform` + FastAPI HTTP/SSE uç noktaları (`/api/session`, `/api/upload`, `/api/chat`, `/api/stop`, `/api/vram/clear`, `/api/health`) üzerinden doğrudan çalıştırılarak ölçülmüştür:
+Aşağıdaki otomatik test paketleri **CPU-only CI / yerel geliştirme ortamında** `LocalBilgeEmbedder` (Blake2b hash yedeği) ve `llm_stream_override` / `vlm_override` / `image_gen_override` sahte uçları kullanılarak yalnızca **yazılım mimarisi, veri sözleşmeleri, güvenlik filtreleri ve hata kurtarma akışlarını** doğrular. Bu sonuçlar gerçek dil/embedding modeli başarısını veya gerçek GPU hızını **temsil etmez**.
 
-| Test No | Mod / Senaryo | Girdi | Beklenen & Gerçek Çıktı | BİLGE Rolü / Skoru | Durum |
-| :---: | :--- | :--- | :--- | :--- | :---: |
-| **T01** | **Hızlı Sohbet (`Fast-Path` · Multi-Expert)** | `"Merhaba nasılsın?"` (`Hızlı Sohbet`, `Low`) | **Beklenen:** Düşük gecikmeli Türkçe yanıt, `enable_thinking=False`, `256` token, TR Uzman (`Trendyol-LLM-8B-T1`).<br>**Gerçek:** HTTP `200`, canlı SSE (`6.67 ms`), `enable_thinking=False`, `max_new_tokens=256`, `expert=Trendyol-LLM-8B-T1`. | **Katman 1 (Router):** `casual_conversation` · Güven **`0.98`** (`0.03 ms`) · `bilgem-tr-uzman` | **PASS** |
-| **T02** | **Belge İnceleme (`Hibrit RAG` + `Ground Check`)** | [`ornek_belge.txt`](ornek_belge.txt) + `"Yıllık ücretli izin süreleri kaç iş günüdür?"` (`Belge`, `Medium`) | **Beklenen:** Dosya indekslenmeli, 14 / 20 / 26 iş günü kaynak atfıyla verilmeli, yüksek Ground Check.<br>**Gerçek:** `4` parça indekslendi, `[ornek_belge.txt, s.1]` eşleşti, 14/20/26 gün eksiksiz doğrulandı. | **Katman 2 (Hibrit RAG):** Hibrit **`0.626`** (Sem `0.377` · BM25 `1.00`)<br>**Katman 5 (Ground Check):** **`%100`** (`2/2` destek, `sim=0.78–0.83`) | **PASS** |
-| **T03** | **Araştırma & Analiz (`High` + Belge Bağlamı)** | `"Bütçe dağılımındaki en yüksek maliyet kalemini ve temel riski analiz et"` (`Araştırma`, `High`) | **Beklenen:** `Qwen3-32B`, Türkçe `<think>` (`High`), `42.500 TL` GPU bütçesi + `70.500 TL` toplam + CUDA OOM riski, Ground Check doğrulaması.<br>**Gerçek:** `expert=Qwen3-32B`, `<think>` `0.1 sn`, tüm bütçe/risk bulguları kaynakla eşleşti. | **Katman 2 (Hibrit RAG):** Hibrit **`0.497`** (`ornek_belge.txt#p1#4`)<br>**Katman 5 (Ground Check):** **`%100`** (`2/2` destek, `sim=0.56–0.64`) | **PASS** |
-| **T04** | **Halüsinasyon Koruması (Negatif RAG)** | Boş oturum + `"2029 yılı uzay uçuş takvimi belgede nasıl geçiyor?"` (`Belge`) | **Beklenen:** Belge dışı bilgi üretmeden açık red mesajı, `0` kaynak.<br>**Gerçek:** *"Belge İnceleme modunda belge dışı bilgi üretilmez"* yanıtı döndü, `sources=0`. | **Katman 2 (RAG Eşik Kapısı):** `0` eşleşme (Eşik `< 0.25` altı uydurma engeli) | **PASS** |
-| **T05** | **Kodlama (`Qwen3-32B` + Python AST + Türkçe Think)** | `"Python'da listedeki tekrarları sırayı bozmadan silen fonksiyon yaz"` (`Kodlama`, `High`) | **Beklenen:** Geçerli Python bloğu (`ast.parse` OK), kapalı Türkçe `<think>` akordeonu, ana yanıtta `<think>` sızıntısı olmamalı.<br>**Gerçek:** `def tekrarsiz(liste): return list(dict.fromkeys(liste))`, `ast.parse` **`all_valid=True`**, `0` sızıntı. | **Katman 1 (Router):** `coding_debugging` (`High`, `2048` tok) · `expert=Qwen3-32B` | **PASS** |
-| **T06** | **Çift Katmanlı Uzun Süreli Anlamsal Hafıza** | Tur 1: `"Gizli proje kodum ORION-99, bütçem 120000 TL"` → 12 ara tur (`28` mesaj) → `"ORION-99 bütçem ne kadardı?"` | **Beklenen:** Kısa pencere `10` mesajda sabitlenmeli, taşan Tur 1 BİLGE CPU vektör arşivinden `>= 0.45` ile geri çağrılıp sistem promptuna eklenmeli.<br>**Gerçek:** `short_term=10`, `archived=9`, `[Önceki Sohbetten Hatırlananlar]` + `ORION-99` enjekte edildi. | **Katman 3 (DualLayerMemory):** Kosinüs **`0.5308`** (`>= 0.45` eşiği geçildi, 0 ek VRAM) | **PASS** |
-| **T07** | **Canlı Web Araştırması & BİLGE Benzerlik Kapısı** | `"2026 güncel teknoloji haberleri neler?"` (1 alakalı haber + 1 alakasız kedi maması + `<nav>` HTML) | **Beklenen:** `< 0.45` alakasız web sonucu elenmeli, `<nav>` temizlenmeli, alakalı kaynak Ground Check ile doğrulanmalı.<br>**Gerçek:** Alakasız sonuç elendi (`kept_sources=1`), HTML temizlendi, Ground Check doğrulandı. | **Katman 4 (Web Kapısı):** **`0.5345`** (`>= 0.45` geçti, 1 alakasız elendi)<br>**Katman 5 (Ground Check):** **`%100`** (`sim=0.7052`) | **PASS** |
-| **T08** | **Kişisel / Tuzak Soru İstisnası (Araştırma Modunda)** | `"ben kimim"` (`Araştırma`, `High`, `use_web=True`) | **Beklenen:** Araştırma modunda bile web araması ve uzun düşünme tetiklenmemeli; doğrudan Türkçe Uzman seçilmeli.<br>**Gerçek:** `web_tool.search` hiç çağrılmadı (`sources=0`), `enable_thinking=False`, `expert=Trendyol-LLM-8B-T1`. | **Katman 1 (Router İstisna):** `casual_conversation` · Güven **`0.98`** (`0.01 ms`) · `requires_web=False` | **PASS** |
-| **T09** | **Güvenli Matematik (`AST + SymPy`) & Enjeksiyon Reddi** | `"15 çarpı 24 kaç eder?"`, `"2x + 6 = 14"`, `"__import__('os').system('id')"` (`Otomatik`) | **Beklenen:** Sıfır `eval()`, kesin sonuç `360` ve `x=[4.0]`, kod enjeksiyonu `None` olarak reddedilmeli.<br>**Gerçek:** `15 * 24 = 360` (`AST + SymPy Doğrulamalı`), `2x+6=14 → [4.0]`, enjeksiyon reddi `True`. | **Katman 1 (Router):** `mathematical_reasoning` · Güven **`0.9881`** (`1.54 ms`) | **PASS** |
-| **T10** | **Türkiye Tarih & Saat (`Europe/Istanbul`)** | `"Bugünden 10 gün sonra hangi tarih?"` (`Otomatik`) | **Beklenen:** `Europe/Istanbul` (UTC+3) deterministik gün aritmetiği.<br>**Gerçek:** `Bugünden 10 gün sonra: 6 Ocak 2027, Çarşamba (06.01.2027 · Europe/Istanbul).` | **Katman 1 (Router):** `datetime_utility` · Güven **`0.99`** (`1.71 ms`) | **PASS** |
-| **T11** | **Görsel Üret (Stil/Cinsiyet Kilidi + Negative Prompt)** | `"Re:Zero'dan Natsuki Subaru çiz"` & `"The Mentalist'ten Patrick Jane çiz"` (`Görsel Üret`) | **Beklenen:** Subaru → `2D anime key visual` + `1boy/solo male` ↔ `1girl/female/skirt/dress`; Patrick Jane → `photorealistic, 85mm` ↔ `anime/cartoon`; UI `%100` Türkçe.<br>**Gerçek:** Tüm stil/cinsiyet kilitleri doğrulandı, PNG `/api/artifacts/...` `200 OK`, `0` İngilizce sızıntı. | **Katman 1 (Router):** `image_generation` · Manuel mod güven **`1.00`** · LLM Görsel Yönetmen | **PASS** |
-| **T12** | **Görsel İncele & OCR (`Qwen2-VL-7B`)** | [`assets/incelenen_gorsel.png`](../assets/incelenen_gorsel.png) + `"Metinleri (OCR) ve metrikleri açıkla"` (`Görsel İncele`) | **Beklenen:** Görsel yükleme `200 OK`, karttaki metin ve sayısal metriklerin OCR çıkarımı.<br>**Gerçek:** `BL237-PRO-2026`, `NVIDIA L4`, `0.58 ms`, `%94`, `70.500 TL`, `14 / 20 / 26 İş Günü` eksiksiz okundu. | **Katman 1 (Router):** `image_understanding` · Güven **`1.00`** (`0.04 ms`) · `bilgem-gorsel-analiz` | **PASS** |
-| **T13** | **GPU-Native CJK Engeli & Meta-Etiket Koruması** | Model çıktısı: `"İnceleme Sonucu: Merhaba 创作中文 — GÜVENİLMEYEN VERİ temiz Türkçe yanıt."` | **Beklenen:** `[\u4e00-\u9fff]` CJK karakterleri ve yasaklı iç meta etiketleri `%100` temizlenmeli; Türkçe harfler korunmalı.<br>**Gerçek:** `"Merhaba temiz Türkçe yanıt."` (`0` CJK karakteri, `0` meta etiketi). | **Logits Mask + Çıktı Filtresi:** GPU `scores[:, banned_ids] = -inf` (`~0.01 ms`) + regex `0` sızıntı | **PASS** |
-| **T14** | **Donanım Auto-Tiering, OOM Kurtarma & SSE/VRAM API** | `A100-80GB` / `L4-24GB` / `T4-16GB` simülasyonu, CUDA OOM fırlatımı, `/api/health`, `/api/stop`, `/api/vram/clear` | **Beklenen:** Doğru profil eşleşmesi, OOM sonrası `Qwen3-8B` fallback, `X-Accel-Buffering: no`, `stopping`, `ok`, 0 harici marka sızıntısı.<br>**Gerçek:** `A100_80GB_ULTRA`, `L4_PRO`, `T4_ECO`, `oom_events=1 → ok_8b`, `stopping`, `ok`, motor `BİLGEM Çekirdek Ultra · 32B + TR Uzman`. | **HardwareManager & ModelManager:** BİLGE-1B `embedding` slotu korunurken OOM kurtarma **`PASS`** | **PASS** |
+### 1.1. Otomatik Yazılım Test Paketleri Özeti
 
----
+| Test Paketi | Ortam | Sonuç | Doğrulanan Yazılım & Güvenlik Kapsamı |
+| :--- | :---: | :---: | :--- |
+| **`pytest -v tests/`** | CPU / Mock CI | **33 / 33 PASS** | Saf kosinüs router sözleşmesi & sıfır regex-boost denetimi, yapısal yönlendirme (manuel mod, yüklenen görsel, AST+SymPy matematik, belge), `run_real_colab_benchmark.py` Sıfır Mock kapısı, Hibrit RAG (PDF/DOCX/TXT/MD/CSV + magic-byte + path traversal + prompt injection), BİLGE-Ground Check formülü, Çift Katmanlı Hafıza & LRU, Donanım Auto-Tiering + T4 On-Demand başlangıç & OOM fallback simülasyonu, AST+SymPy & `Europe/Istanbul` saat, FastAPI HTTP/SSE + 60 FPS rAF + GPU CJK maskesi, dinamik görsel yönetmen şeması, Notebook JSON/AST. |
+| **[`tests/run_full_audit.py`](run_full_audit.py)** | CPU / Mock CI | **8 / 8 PASS** | Tüm `.py` dosyaları + notebook hücreleri AST & temiz çıktı (`outputs: []`, `execution_count: null`), FastAPI SSE başlıkları (`X-Accel-Buffering: no`, `Cache-Control: no-cache`) & DOM `...` temizliği, Multi-Expert profil & `expandable_segments:True` & `device_map={"": 0}`, sabit karakter sözlüğü olmadan dinamik görsel yönetmen + `guidance_scale > 0`, Türkçe `<think>` & kapalı `<details>`, 0 CJK / 0 meta etiketi, kişisel soru web koruması, saf BİLGEM AI markası & JS `node --check`. |
+| **[`tests/stress_test.py`](stress_test.py)** | CPU / Mock CI | **5 / 5 PASS** | 24 ardışık tur (`48` mesaj) + 10-mesaj penceresi & `<= 4096` token sınırı; 6 mod kesintisiz geçişi + L4 VRAM swap simülasyonu; sabit karakter sözlüğü olmadan dinamik LLM görsel yönetmen JSON/metin şeması & genel cinsiyet/stil negatif-prompt kilidi; boş/dev metin (`45.000` krk), bozuk PNG/EXE, eşzamanlı 2 istek race-condition kilidi, Abort + kilit serbest kalması, CJK/meta sıfır sızıntı; `tracemalloc` bellek sabitliği (`< 5 MB` artış, `0` hayalet klasör). |
 
-## 2. Merkez Yönlendirici (9 Sınıf) ve Otomatik Test Paketleri Özeti
+### 1.2. Uçtan Uca Yazılım Entegrasyon Senaryoları (Mock LLM / CPU Pipeline Doğrulaması)
 
-### 2.1. `BilgeIntentRouter` 19 Çok-Dilli / Yazım Hatalı Sorgu Ölçümü
+> **Uyarı:** Bu tablodaki tüm senaryolar FastAPI + `BilgemPlatform` yazılım boru hattını **mock üretim fonksiyonlarıyla** doğrular; gerçek model doğruluğu veya gerçek GPU hızı (ms / tok/sn) ölçümü değildir.
 
-| Metrik | Ölçülen Değer |
-| :--- | :---: |
-| **Accuracy (Doğruluk)** | **`%100.0`** (`19 / 19`) |
-| **Macro Precision / Recall / F1** | **`1.00`** / **`1.00`** / **`1.00`** |
-| **Yanlış Yönlendirme Oranı (Misroute Rate)** | **`%0.0`** |
-| **Ortalama Yönlendirme Gecikmesi** | **`0.63 ms`** |
-
-### 2.2. Otomatik Doğrulama, Denetim ve Stres Testi Paketleri
-
-| Test Paketi | Sonuç | Doğrulanan Kapsam |
-| :--- | :---: | :--- |
-| **`pytest -v tests/`** | **31 / 31 PASS** | Router (9 sınıf + kişisel istisna), Hibrit RAG (PDF/DOCX/TXT/MD/CSV + magic-byte + injection), BİLGE-Ground Check, Çift Katmanlı Hafıza & LRU, Donanım Auto-Tiering & OOM, AST+SymPy & Saat, FastAPI HTTP/SSE (tüm 7 mod + ayarlar + 5 BİLGE katmanı), 60 FPS rAF + GPU CJK maskesi, Notebook JSON/AST. |
-| **[`tests/run_full_audit.py`](run_full_audit.py)** | **8 / 8 PASS** | 22 `.py` dosyası + 6 notebook hücresi AST/temiz çıktı, FastAPI SSE başlıkları & DOM `...` temizliği, Multi-Expert + `expandable_segments:True` + `device_map={"": 0}`, görsel stil/cinsiyet kilitleri + `guidance_scale > 0`, Türkçe `<think>` & kapalı `<details>`, 0 CJK / 0 meta etiketi, kişisel istisna, saf BİLGEM AI markası & `node --check`. |
-| **[`tests/stress_test.py`](stress_test.py)** | **5 / 5 PASS** | 24 ardışık tur (`48` mesaj) + BİLGE `ORION-99` uzun hafıza & `<= 4096` token sınırı; 6 mod kesintisiz geçişi + L4/A100 VRAM swap; Patrick Jane / Natsuki Subaru / Spider-Man stil/cinsiyet kilitleri; boş/dev metin (`45.000` krk), bozuk PNG/EXE, eşzamanlı 2 istek race-condition kilidi, Abort + kilit serbest kalması; `tracemalloc` net bellek artışı **`+0.04 MB`** (zirve `0.07 MB`), **`0`** hayalet klasör. |
+| Test No | Yazılım Senaryosu | Doğrulanan Davranış ve Sözleşme | Durum |
+| :---: | :--- | :--- | :---: |
+| **S01** | **Fast-Path & SSE Akış Boru Hattı** | `Hızlı Sohbet` (`Low`) seçildiğinde `enable_thinking=False`, `max_new_tokens=256`, `text/event-stream`, `X-Accel-Buffering: no` ve `Cache-Control: no-cache` başlıkları doğrulanır. | **PASS** |
+| **S02** | **Belge İnceleme (`Hibrit RAG` + `Ground Check`)** | [`ornek_belge.txt`](ornek_belge.txt) parçalanır, sayfa numarası korunur, kaynak listesi ve `BİLGE-GROUND CHECK` kalibrasyon uyarısıyla birlikte döner. | **PASS** |
+| **S03** | **Araştırma & Analiz (`High` + Belge Bağlamı)** | `reasoning_level="high"`, `max_new_tokens=2048` yapılandırması ve kaynaklı yanıtlarda Ground Check akışı doğrulanır. | **PASS** |
+| **S04** | **Halüsinasyon Koruması (Negatif RAG Kapısı)** | Boş belge oturumunda `Belge İnceleme` modu belge dışı üretim yapmaz ve `0` kaynakla açık uyarı döner. | **PASS** |
+| **S05** | **Kodlama (`ast.parse` + Türkçe `<think>` Ayrımı)** | Üretilen Python bloğu `ast.parse` ile doğrulanır; `<think>...</think>` ana yanıta sızmadan varsayılan kapalı `<details>` bloğuna ayrılır. | **PASS** |
+| **S06** | **Çift Katmanlı Hafıza & `4096` Token Tavanı** | 24 ardışık turda kısa pencere `10` mesajda sabitlenir, eski turlar arşive aktarılır ve girdi bağlamı `4096` token sınırını aşmaz. | **PASS** |
+| **S07** | **Web Benzerlik Kapısı & HTML Temizleme** | `<script>/<style>/<nav>` temizlenir; benzerlik eşiği (`< 0.45`) altındaki alakasız web sonucu bağlama girmeden elenir. | **PASS** |
+| **S08** | **Kişisel / Tuzak Soru Web Koruması** | `Araştırma` modunda `"ben kimim"`, `"selam"` gibi girdiler için gereksiz web araması (`requires_web=False`) ve uzun düşünme engellenir. | **PASS** |
+| **S09** | **Güvenli Matematik (`AST + SymPy`) & Enjeksiyon Reddi** | Sıfır `eval()` ile `15 * 24 = 360`, `2x + 6 = 14 → [4.0]` çözülür; `__import__('os')` ve `eval(...)` `None` olarak reddedilir. | **PASS** |
+| **S10** | **Türkiye Tarih & Saat (`Europe/Istanbul`)** | `UTC+3` saat dilimi ve deterministik gün aritmetiği doğrulanır. | **PASS** |
+| **S11** | **Dinamik Görsel Yönetmen Şeması & Negatif Prompt** | Sabit karakter sözlüğü (`_CHARACTER_VISUAL_PROFILES`) yoktur; aktif LLM JSON/metin çıktısı ayrıştırılır, genel cinsiyet/stil negatif-prompt kilidi ve `%100` Türkçe UI koruması doğrulanır. | **PASS** |
+| **S12** | **Görsel Yükleme & İnceleme Akışı (`VLM` Sözleşmesi)** | PNG/JPG/WEBP doğrulaması, bozuk başlık reddi (`400`), `/api/artifacts/...` sunumu ve `has_image=True` yapısal yönlendirmesi doğrulanır. | **PASS** |
+| **S13** | **GPU-Native CJK Engeli & Meta-Etiket Koruması** | `_SuppressCJKLogitsProcessor` CJK token logitlerini `-inf` yapar; akış filtresi `[\u4e00-\u9fff]` ve iç meta etiketlerini sıfırlar. | **PASS** |
+| **S14** | **Donanım Auto-Tiering, T4 On-Demand & OOM Kurtarma** | `A100_80GB_ULTRA`, `A100_40GB`, `L4_PRO`, `T4_ECO` (başlangıçta yalnızca `Bilge-1B`) ve `CPU_FALLBACK` seçimi, CUDA OOM / CPU-offload fallback ve `/api/stop` / `/api/vram/clear` doğrulanır. | **PASS** |
 
 ---
 
-## 3. Karşılaşılan Sorunlar ve Çözümler
+## 2. Gerçek GPU Bilimsel Değerlendirme (Colab T4 / L4 / A100 — Sıfır Mock)
 
-Projenin Colab T4 / L4 / A100 GPU ortamları ve canlı Web SPA testleri sırasında tespit edilen kritik mühendislik sorunları, kök nedenleri ve uygulanan kalıcı çözümler aşağıda somut teknik verilerle belgelenmiştir:
+Gerçek `BILGEM-AI/Bilge-embedding-1B` başarısı, retrieval üstünlüğü, sıfır-regex yönlendirme doğruluğu ve canlı LLM / VLM / SDXL hız/VRAM profilleri yalnızca fiziksel CUDA GPU üzerinde **[`tests/run_real_colab_benchmark.py`](run_real_colab_benchmark.py)** ile ölçülür.
 
-| # | Karşılaşılan Sorun | Kök Neden | Uygulanan Teknik Çözüm & Doğrulanan Sonuç |
+- **Sıfır Mock Garantisi:** CUDA bulunamazsa veya `SentenceTransformer("BILGEM-AI/Bilge-embedding-1B")` yüklenemezse betik `LocalBilgeEmbedder`'a düşmeden açık `RuntimeError` vererek durur.
+- **Kapsam:**
+  - **Bölüm A — Bilimsel Retrieval Kıyaslaması (24 Türkçe Belge × 24 Görülmemiş Sorgu):** `Ctrl+F` vs. `TF-IDF` (Scikit-learn) vs. `BM25` vs. **Saf `Bilge-embedding-1B`** vs. **Hibrit RAG (`BM25 + Bilge-1B`)** (`Recall@1`, `Recall@3`, `MRR`, ortalama `ms`, kategori kırılımı ve hatalı/düşük skorlu vakaların tam listesi).
+  - **Bölüm B — Saf `Bilge-1B` Niyet Yönlendirme (`pure_semantic=True`, Sıfır Regex Boost):** 27 görülmemiş Türkçe cümle (9 sınıf × 3 örnek) üzerinde gerçek `Accuracy`, `Macro-F1`, karışıklık özeti, yanlış sınıflanan tüm örnekler ve ortalama `ms`.
+  - **Bölüm C — Canlı LLM / VLM / SDXL & VRAM Profili:** Seçili GPU (`T4` / `L4` / `A100`) üzerinde başlangıç VRAM'i ve her modun gerçek ilk yanıt süresi (`TTFT ms`), toplam süresi (`sn`), `token/sn` hızı ve tepe VRAM (`GB`) değeri.
+- **Üretilen Gerçek Çıktılar (Colab GPU çalıştırması sonrası):**
+  - `tests/real_gpu_benchmark_results.json`
+  - `tests/real_gpu_benchmark_report.md`
+
+```bash
+# Google Colab (T4 / L4 / A100) üzerinde çalıştırma:
+python tests/run_real_colab_benchmark.py --output-dir tests
+
+# Yalnızca Bölüm A (Retrieval) + Bölüm B (Saf Router) hızlı ölçümü için:
+python tests/run_real_colab_benchmark.py --output-dir tests --skip-heavy
+```
+
+> **Durum Notu:** Bu depo yerel CPU ortamında doğrulandığı için sahte `real_gpu_benchmark_results.json` veya sahte `real_gpu_benchmark_report.md` üretilmemiştir. Gerçek sayılar yalnızca Colab GPU çalıştırması (veya [`bilgem_v1.ipynb`](../bilgem_v1.ipynb) sonundaki opsiyonel kıyaslama hücresi) sonrası oluşur.
+
+---
+
+## 3. Karşılaşılan Teknik Sorunlar ve Çözümler
+
+| # | Karşılaşılan Sorun | Kök Neden | Uygulanan Teknik Çözüm |
 | :-: | :--- | :--- | :--- |
-| **1** | **CUDA Out-of-Memory (OOM) & Zombi VRAM Sızıntısı** | L4 (24 GB) ve T4 (16 GB) GPU'larda LLM/VLM/SDXL geçişlerinde `device_map="auto"` katmanları CPU/diske dağıtıyor, iptal/hata sonrası tensör referansları bellekte kalarak CUDA parçalanmasına yol açıyordu. | Tüm giriş noktalarında `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` ve `device_map={"": 0}` zorunlu kılındı. L4/T4'te SDXL öncesi `_release_heavy_models_for_image_gen()` LLM+VLM slotlarını boşaltır; her üretim/iptal/kapanışta `try...finally` içinde `del` + `gc.collect()` + `torch.cuda.empty_cache()` + `torch.cuda.ipc_collect()` çalışır. `4096` token kayan pencere ve `enable_vae_slicing()` + `enable_attention_slicing()` eklendi (`stress_test.py`: `+0.04 MB` bellek farkı, `0` hayalet klasör, OOM fallback `PASS`). |
-| **2** | **SDXL `Half / Float` (`dtype`) Uyumsuzluğu Hatası** | `StableDiffusionXLPipeline` bileşenlerinden UNet, Text Encoder ve VAE'nin farklı veri tiplerinde (`float16` / `float32` / `bfloat16`) kalması çıkarım sırasında `RuntimeError: expected scalar type Half but found Float` hatası veriyordu. | `_image_pipeline_dtype()` donanım bazlı tek tip veri seçimi yapar: A100/L4 için `torch.bfloat16 (variant=None)`, T4 için `torch.float16 (variant="fp16")`, CPU için `torch.float32`. Yükleme sonrası `pipe.to("cuda", dtype=img_dtype)` ile tüm alt modüller tek seferde eşitlenir ve gereksiz `autocast` kaldırıldı (`test_sdxl_oom_pre_unload_and_unified_dtype_selection`: `PASS`). |
-| **3** | **SDXL Negative Prompt Etkisizliği & Karakter/Cinsiyet Sapması** | `SDXL-Turbo` varsayılan `guidance_scale=0.0` değerinde çalıştığında Classifier-Free Guidance (CFG) kapandığı için `negative_prompt` tamamen yok sayılıyor; ayrıca yalnızca karakter adı (örn. *Natsuki Subaru*, *Patrick Jane*) verildiğinde yanlış cinsiyet veya yanlış sanat stili (anime ↔ fotoğraf) üretiliyordu. | A100'de `SDXL-Base 1.0` + `DPMSolverMultistepScheduler (use_karras_sigmas=True, 20 adım)` + `guidance_scale=6.5`, L4/T4'te `SDXL-Turbo` + `guidance_scale=1.5` ayarlanarak `negative_prompt` her profilde aktif edildi. Arka planda sessiz **LLM Görsel Yönetmen** + deterministik `_apply_visual_locks()` guardrail'i eklendi: dizi/film karakterlerine `photorealistic, 85mm` + anti-anime negatif; anime karakterlerine `2D anime key visual, cel shaded` + anti-photo negatif; erkek/kadın karakterlere kesin cinsiyet kilidi (`1boy, solo male` ↔ `1girl, female, skirt, dress`) uygulanır; arayüzde yalnızca Türkçe istem gösterilir. |
-| **4** | **Çince (CJK) Karakter & İç Meta-Etiket Sızıntısı** | Çok dilli `Qwen3` ağırlıkları Türkçe üretim sırasında zaman zaman CJK (`创作`, `中文` — `[\u4e00-\u9fff]`) karakterleri üretebiliyor; bağlam etiketleri (`GÜVENİLMEYEN VERİ`, `İnceleme Sonucu:`) yanıt metnine sızabiliyordu. | Model yüklenirken tek seferde tüm CJK token ID'leri GPU tensörüne alınarak `_SuppressCJKLogitsProcessor` (`scores[:, banned_ids] = -float("inf")`, `~0.01 ms`, sıfır CPU-GPU senkronizasyonu) eklendi; akış katmanında `strip_cjk_characters()` + `clean_meta_labels()` ikincil koruma sağlar (`run_full_audit.py` Kriter 6: `0` CJK ve `0` meta sızıntısı). |
-| **5** | **SSE Akış Takılması, DOM Titremesi & `...` Yazıyor Kalıntısı** | Senkron model üretimi FastAPI event loop'unu blokluyor, Cloudflare/proxy tamponlaması token'ları toplu geciktiriyor, her token'da tüm sayfa `hljs.highlightAll()` çağrısı DOM titremesine yol açıyor ve iptal sonrası `...` göstergesi ekranda kalabiliyordu. | Backend'de `loop.run_in_executor` + `asyncio.Queue` ile tam non-blocking async SSE akışı kuruldu; `X-Accel-Buffering: no` ve `Cache-Control: no-cache` başlıkları eklendi. Frontend'de `requestAnimationFrame` + `35 ms` batching, akış bitiminde tek sefer `hljs.highlightElement`, `scroll-behavior: auto` ve `removeTypingIndicator()` ile `slot.typingEl` DOM düğümünün kesin silinmesi sağlandı; gerçek GPU durdurma için `/api/stop` + `AbortController` + `StoppingCriteria` bağlandı. |
-| **6** | **Kişisel / Tuzak Sorularda Gereksiz Web Araması & Alakasız Web Gürültüsü** | Kullanıcı `"ben kimim"` veya `"selam"` yazdığında **Araştırma** modu aktifse gereksiz web araması + 20–25 saniyelik uzun düşünme başlıyor; web aramalarında alakasız sayfalar LLM bağlamını kirletiyordu. | `is_personal_or_trick_query()` istisnası eklendi: kişisel/tuzak/kısa sohbet sorguları Araştırma modunda bile `requires_web=False`, `reasoning_level=low` ile doğrudan Türkçe Uzman'a yönlendirilir (`0.01 ms`). Ayrıca `_filter_web_results_by_similarity()` tüm web sonuçlarını `Bilge-embedding-1B` ile ölçüp `< 0.45` olan alakasız sonuçları bağlama hiç almadan eler. |
-| **7** | **Hugging Face `401 GatedRepoError` & Colab Eski Modül Önbelleği** | `BILGEM-AI/Bilge-embedding-1B` lisanslı (gated) model olduğu için token doğrulanmadan indirilemiyor; Colab çalışma zamanı yeniden çalıştırıldığında eski `bilgem_core` modülleri `sys.modules` önbelleğinde kalarak `ImportError` üretiyordu. | `bilgem_v1.ipynb` içine `bl237_auth` hücresi eklendi: sırasıyla Colab Secrets (`HF_TOKEN`), ortam değişkeni veya etkileşimli `login()` kullanılır ve `HfApi().whoami()` doğrulanmadan model yüklenmez. `bl237_repo` hücresinde eski klasör silinip temiz `git clone --depth 1` yapılır ve `sys.modules` içindeki `bilgem_core*` önbelleği sıfırlanır. |
-| **8** | **Düşünme Bloğu (`<think>`) Sızıntısı & İngilizce Düşünme** | `enable_thinking=True` açıkken modelin ham `<think>...</think>` içeriği ana yanıt balonuna karışabiliyor veya İngilizce düşünme üretebiliyordu. | Sistem promptuna zorunlu Türkçe düşünme kuralı eklendi; `extract_thinking_and_answer()` Markdown kod bloklarına (` ``` `) dokunmadan düşünme metnini canlı ayırır (`think_open=True` iken ana yanıta 0 karakter taşar) ve arayüzde varsayılan kapalı `<details>` akordeonunda (`0.1 sn düşünüldü`) sunar. |
+| **1** | **CUDA Out-of-Memory (OOM) & Zombi VRAM Sızıntısı** | L4 (24 GB) ve T4 (16 GB) GPU'larda `device_map="auto"` katmanları CPU/diske dağıtıyor, iptal/hata sonrası tensörler bellekte kalarak CUDA parçalanmasına yol açıyordu. | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` ve `device_map={"": 0}` zorunlu kılındı. T4'te başlangıçta yalnızca `Bilge-embedding-1B` (~2.4 GB) yüklenir; ağır modeller tekil/on-demand yüklenip geçişlerde `del` + `gc.collect()` + `torch.cuda.empty_cache()` + `torch.cuda.ipc_collect()` ile serbest bırakılır. |
+| **2** | **SDXL `Half / Float` (`dtype`) Uyumsuzluğu** | `StableDiffusionXLPipeline` bileşenlerinin farklı veri tiplerinde kalması `expected scalar type Half but found Float` hatası veriyordu. | `_image_pipeline_dtype()` A100/L4 için `torch.bfloat16`, T4 için `torch.float16 (variant="fp16")`, CPU için `torch.float32` seçer; `pipe.to("cuda", dtype=img_dtype)` ile tüm alt bileşenler eşitlenir ve `enable_vae_slicing()` + `enable_attention_slicing()` açılır. |
+| **3** | **SDXL Negative Prompt Etkisizliği & Sabit Sözlük Ezberi** | `guidance_scale=0.0` ile negatif prompt devre dışı kalıyordu; ayrıca sabit karakter sözlüğü dinamik genelleme yerine ezber üretiyordu. | Sabit `_CHARACTER_VISUAL_PROFILES` sözlüğü tamamen kaldırıldı. A100'de `guidance_scale=6.5` (`DPMSolverMultistepScheduler`), L4/T4'te `guidance_scale=1.5` ile negatif prompt aktif edildi; istem zenginleştirme aktif LLM görsel yönetmenine + genel cinsiyet/stil negatif-prompt korumasına bırakıldı. |
+| **4** | **Router Regex Skor Şişirmesi & Mock/Gerçek Karışıklığı** | Test cümlelerine özel regex skor eklemeleri (`+0.75/+1.0`) CPU/Blake2b mock üzerinde yapay `%100` sonuç üretiyordu. | `_detect_signals()` ve tüm test-spesifik regex kelimeleri kaldırıldı. Yönlendirme saf `Bilge-embedding-1B` kosinüs benzerliğine ve yalnızca yapısal/deterministik durumlara (manuel mod, yüklenen görsel, AST+SymPy matematik) indirgendi; gerçek GPU kıyaslaması Sıfır Mock kuralıyla ayrıldı. |
+| **5** | **Çince (CJK) Karakter & İç Meta-Etiket Sızıntısı** | Çok dilli modeller Türkçe üretimde zaman zaman `[\u4e00-\u9fff]` karakterleri veya bağlam etiketleri üretebiliyordu. | Model yüklenirken GPU-native `_SuppressCJKLogitsProcessor` (`scores[:, banned_ids] = -inf`) ve akış katmanında `strip_cjk_characters()` + `clean_meta_labels()` eklendi. |
+| **6** | **SSE Akış Takılması, DOM Titremesi & `...` Kalıntısı** | Senkron üretim event loop'unu blokluyor, proxy tamponlaması akışı geciktiriyor ve her token'da `hljs.highlightAll()` titreme yapıyordu. | `loop.run_in_executor` + `asyncio.Queue` non-blocking SSE, `X-Accel-Buffering: no`, `requestAnimationFrame` (`35 ms`) batching ve akış bitiminde tek sefer `hljs.highlightElement` uygulandı. |
+| **7** | **Hugging Face `401 GatedRepoError` & Colab Modül Önbelleği** | `BILGEM-AI/Bilge-embedding-1B` lisanslı model olduğundan oturum açılmadan inmiyordu; Colab'de eski `bilgem_core` modülleri önbellekte kalabiliyordu. | `bl237_auth` hücresi Colab Secrets / `HF_TOKEN` / etkileşimli `login()` ve `HfApi().whoami()` doğrulaması yapar; `bl237_repo` temiz klonlama + `sys.modules` temizliği uygular. |
+| **8** | **Düşünme Bloğu (`<think>`) Sızıntısı** | `enable_thinking=True` iken `<think>` içeriği ana yanıt balonuna karışabiliyordu. | `extract_thinking_and_answer()` kod bloklarına dokunmadan düşünme metnini canlı ayırır ve varsayılan kapalı `<details>` akordeonunda sunar. |
 
 ---
 
-## 4. Görsel Test Çıktıları ve Referansları
+## 4. Görsel Test Varlıkları
 
 | Üretilen Görsel Örneği (`Görsel Üret` Modu) | İncelenen Görsel & OCR Test Kartı (`Görsel İncele` Modu) |
 | :---: | :---: |
-| ![Üretilen Görsel](../assets/uretilen_gorsel.png)<br /><sub>[`assets/uretilen_gorsel.png`](../assets/uretilen_gorsel.png) — OOM, tek tip `dtype` ve aktif `negative_prompt` korumalı üretim çıktısı</sub> | ![İncelenen Görsel](../assets/incelenen_gorsel.png)<br /><sub>[`assets/incelenen_gorsel.png`](../assets/incelenen_gorsel.png) — `Qwen2-VL-7B` OCR ve grafik/telemetri yorumlama test kartı</sub> |
+| ![Üretilen Görsel](../assets/uretilen_gorsel.png)<br /><sub>[`assets/uretilen_gorsel.png`](../assets/uretilen_gorsel.png)</sub> | ![İncelenen Görsel](../assets/incelenen_gorsel.png)<br /><sub>[`assets/incelenen_gorsel.png`](../assets/incelenen_gorsel.png)</sub> |
 
 ---
 
-## 5. Güvenlik ve Donanım Dürüstlüğü Notu
+## 5. Güvenlik & Gizlilik Denetimi
 
-- **Güvenlik ve Kişisel Veri Taraması:** Depo genelinde API anahtarı, Hugging Face token'ı, şifre, yerel işletim sistemi yolu ve kişisel veri (öğrenci numarası vb.) taraması **0 sızıntı** ile geçmiştir.
-- **Donanım Dürüstlüğü:** Yerel test makinesinde fiziksel CUDA GPU bulunmadığından GPU VRAM geçiş/OOM ve ağırlık çıkarımı senaryoları deterministik simülasyonlarla doğrulanmıştır; canlı GPU çıkarımı Google Colab **A100 / L4 / T4** ortamlarında yürütülür.
+- Depo genelinde API anahtarı, Hugging Face token'ı (`hf_...`), şifre, yerel işletim sistemi yolu ve öğrenci numarası / kişisel veri taraması **0 sızıntı** ile doğrulanmıştır.

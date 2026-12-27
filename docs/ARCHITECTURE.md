@@ -9,7 +9,7 @@ flowchart TB
     API["FastAPI + Uvicorn Async SSE<br/>/api/chat · /api/upload · /api/stop · /api/vram/clear · /api/health"]
 
     subgraph BILGE["TÜBİTAK BILGEM-AI/Bilge-embedding-1B — 5 Kritik Karar Katmanı"]
-        B1["1. 9-Sınıflı Niyet Yönlendirici<br/>(Kosinüs + Çok Dilli Sinyal + Kişisel İstisna)"]
+        B1["1. 9-Sınıflı Niyet Yönlendirici<br/>(Saf Kosinüs Benzerliği + Yapısal Durumlar)"]
         B2["2. Hibrit RAG Motoru<br/>(%65 Semantik + %35 Okapi BM25 + Rerank)"]
         B3["3. Uzun Süreli Anlamsal Hafıza<br/>(10 Mesaj Penceresi + >= 0.45 Geri Çağırma)"]
         B4["4. Akıllı Web Benzerlik Kapısı<br/>(DDGS + Wikipedia · < 0.45 Eleme)"]

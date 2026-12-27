@@ -849,8 +849,12 @@ class BilgemPlatform:
             if tr_loaded is not None:
                 loaded_llm = tr_loaded
                 director_slot = "tr_llm"
+        # T4/L4 gibi tekil ağır model profillerinde (allow_concurrent_models=False) LLM henüz
+        # bellekte değilse sırf görsel istemi için ağır LLM'i indirip yükleyip hemen silme!
+        # Yalnızca eşzamanlı profillerde (A100) veya LLM zaten VRAM'deyse görsel yönetmen olarak kullan.
         if (
             loaded_llm is None
+            and self.models.profile.allow_concurrent_models
             and self.models.info.cuda_available
             and self._image_gen_override is None
             and self.models.get_loaded_artifact("image_gen") is None
@@ -872,7 +876,7 @@ class BilgemPlatform:
                     fallback_model_id=fallback_llm,
                 )
             except Exception as exc:
-                logger.debug("Görsel yönetmen için LLM yüklenemedi, deterministik yedek kullanılacak: %s", exc)
+                logger.debug("Görsel yönetmen için LLM yüklenemedi, genel yedek şema kullanılacak: %s", exc)
                 loaded_llm = None
 
         if loaded_llm is not None and self.models.info.cuda_available:
@@ -885,25 +889,20 @@ class BilgemPlatform:
                     {
                         "role": "system",
                         "content": (
-                            "You are an expert SDXL Visual Director. Convert the user's image request "
+                            "You are an expert SDXL Visual Director. Dynamically convert the user's image request "
                             "(Turkish or English) into two concrete English prompts for SDXL.\n"
                             "STRICT RULES:\n"
-                            "1. NEVER rely solely on a character's name! Always translate known TV, movie, anime, or game "
-                            "characters into concrete physical visual tags: gender, age, ethnicity, hair color/style, "
-                            "eye color, facial expression, iconic outfit & colors, pose, lighting, and art/camera style.\n"
-                            "   - Example (Patrick Jane / The Mentalist): \"photorealistic, 85mm photograph, cinematic portrait of "
-                            "1boy, solo male, masculine, charming Caucasian man in his late 30s, wavy messy blond hair, subtle "
-                            "mischievous smirk, wearing a tailored dark three-piece vest and suit without tie, crisp white shirt, "
-                            "warm office lighting\" | negative: \"1girl, female, woman, skirt, dress, feminine, anime, cartoon, 3d render\"\n"
-                            "   - Example (Natsuki Subaru / Re:Zero): \"2D anime key visual, cel shaded, 1boy, solo male, masculine "
-                            "teenage boy, short spiky messy black hair, sharp dark eyes, black and white tracksuit jacket with orange "
-                            "stripes, dynamic anime cel shading\" | negative: \"1girl, female, woman, skirt, dress, feminine, photorealistic, 3d, real photo\"\n"
-                            "2. STYLE LOCK: For live-action TV/movie/real people ALWAYS include 'photorealistic, 85mm photograph' in "
-                            "positive_prompt and 'anime, cartoon, 3d render' in negative_prompt. For anime/cartoon characters ALWAYS "
-                            "include '2D anime key visual, cel shaded' in positive_prompt and 'photorealistic, 3d, real photo' in negative_prompt.\n"
-                            "3. GENDER LOCK: For male characters ALWAYS include '1boy, solo male, masculine' in positive_prompt and "
-                            "'1girl, female, woman, skirt, dress, feminine' in negative_prompt. For female characters ALWAYS include "
-                            "'1girl, solo female, feminine' in positive_prompt and '1boy, male, man, beard, mustache, masculine' in negative_prompt.\n"
+                            "1. Never rely on vague names alone: dynamically describe any requested person, character, "
+                            "object, or scene with concrete physical visual descriptors (gender if human/character, age, "
+                            "hair, facial expression, outfit & colors, environment, pose, lighting, and art/camera style).\n"
+                            "2. STYLE LOCK: For live-action/photographic requests ALWAYS include 'photorealistic, 85mm photograph' "
+                            "in positive_prompt and 'anime, cartoon, 3d render' in negative_prompt. For 2D anime/illustration requests "
+                            "ALWAYS include '2D anime key visual, cel shaded' in positive_prompt and 'photorealistic, 3d, real photo' "
+                            "in negative_prompt.\n"
+                            "3. GENDER LOCK: When the subject is a solo male include '1boy, solo male, masculine' in positive_prompt "
+                            "and '1girl, female, woman, skirt, dress, feminine' in negative_prompt. When the subject is a solo female "
+                            "include '1girl, solo female, feminine' in positive_prompt and '1boy, male, man, beard, mustache, masculine' "
+                            "in negative_prompt. For landscapes/objects/animals do not force human gender tags.\n"
                             "4. Keep positive_prompt vivid (30-60 words) and ALWAYS include anatomy/quality blockers in negative_prompt.\n"
                             "5. Return ONLY valid minified JSON with exact keys: "
                             "{\"positive_prompt\": \"...\", \"negative_prompt\": \"...\"}. No markdown or explanations."

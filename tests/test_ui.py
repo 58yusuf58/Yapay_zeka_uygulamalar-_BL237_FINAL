@@ -200,24 +200,34 @@ def test_modes_server_and_notebook_json_ast_validation():
                     assert hasattr(mod, alias.name), f"{node.module} içinde {alias.name} eksik"
 
 
-def test_visual_director_character_accuracy_and_negative_prompt():
-    """Görsel yönetmen karakter/cinsiyet doğruluğu (örn. Natsuki Subaru) ve negatif prompt üretmeli."""
+def test_visual_director_dynamic_schema_and_negative_prompt():
+    """Sabit karakter sözlüğü olmadan dinamik LLM görsel yönetmen JSON ayrıştırma, genel cinsiyet/stil negatif-prompt kilidi."""
+    import bilgem_core.modes as modes_mod
     from bilgem_core.modes import build_visual_prompts_fallback, parse_visual_director_output
 
-    fb = build_visual_prompts_fallback("Re:Zero'dan Natsuki Subaru çiz")
-    assert "1boy" in fb["positive_prompt"] and "male focus" in fb["positive_prompt"]
-    assert "tracksuit" in fb["positive_prompt"] and "black hair" in fb["positive_prompt"]
-    assert "1girl" in fb["negative_prompt"] and "female" in fb["negative_prompt"] and "lowres" in fb["negative_prompt"]
+    assert not hasattr(modes_mod, "_CHARACTER_VISUAL_PROFILES")
 
+    # Genel erkek anime istemi (sabit karakter listesi olmadan dilbilgisel sinyal)
+    fb_male = build_visual_prompts_fallback("Anime tarzında genç bir erkek gezgin çiz")
+    assert "1boy" in fb_male["positive_prompt"] and "male focus" in fb_male["positive_prompt"]
+    assert "2d anime key visual" in fb_male["positive_prompt"].lower()
+    assert "1girl" in fb_male["negative_prompt"] and "female" in fb_male["negative_prompt"] and "lowres" in fb_male["negative_prompt"]
+
+    # Aktif LLM görsel yönetmen JSON çıktısı + <think> temizliği + dinamik negatif prompt kilidi
     llm_json = (
-        '<think>Subaru erkek karakterdir.</think>'
-        '```json\n{"positive_prompt": "1boy, male focus, solo, short spiky black hair, orange striped tracksuit", '
-        '"negative_prompt": "1girl, female, woman, dress, skirt"}\n```'
+        '<think>İstemi İngilizce görsel etiketlere dönüştürüyorum.</think>'
+        '```json\n{"positive_prompt": "1boy, solo male, teenage boy with short dark hair wearing a striped jacket", '
+        '"negative_prompt": "blurry"}\n```'
     )
-    parsed = parse_visual_director_output(llm_json, "Natsuki Subaru")
+    parsed = parse_visual_director_output(llm_json, "Bir genç erkek karakter çiz")
     assert "<think>" not in parsed["positive_prompt"]
-    assert "1boy" in parsed["positive_prompt"] and "tracksuit" in parsed["positive_prompt"]
-    assert "1girl" in parsed["negative_prompt"] and "lowres" in parsed["negative_prompt"]
+    assert "1boy" in parsed["positive_prompt"] and "striped jacket" in parsed["positive_prompt"]
+    assert "1girl" in parsed["negative_prompt"] and "female" in parsed["negative_prompt"] and "lowres" in parsed["negative_prompt"]
+
+    # Nötr nesne/manzara istemi -> zorunlu cinsiyet kilidi eklenmemeli
+    fb_neutral = build_visual_prompts_fallback("Gün batımında taş köprü ve nehir çiz")
+    assert "1boy" not in fb_neutral["positive_prompt"] and "1girl" not in fb_neutral["positive_prompt"]
+    assert "lowres" in fb_neutral["negative_prompt"]
 
 
 def test_cjk_blocking_and_meta_label_cleanup():

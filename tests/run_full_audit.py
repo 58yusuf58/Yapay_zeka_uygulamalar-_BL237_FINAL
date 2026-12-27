@@ -222,38 +222,41 @@ def criterion_4_image_gen_and_negative_prompt() -> str:
     assert "DPMSolverMultistepScheduler" in engine_src
     assert 'pipe_kwargs["negative_prompt"]' in engine_src
 
-    # Erkek karakter istemi ("Re:Zero'dan Natsuki Subaru") -> positive: 1boy, solo male; negative: 1girl, female, skirt, dress
-    subaru = build_visual_prompts_fallback("Re:Zero'dan Natsuki Subaru çiz")
-    pos_low = subaru["positive_prompt"].lower()
-    neg_low = subaru["negative_prompt"].lower()
-    assert "1boy" in pos_low and "solo male" in pos_low, f"Eksik positive: {subaru['positive_prompt']}"
-    for req_neg in ("1girl", "female", "skirt", "dress"):
-        assert req_neg in neg_low, f"Eksik negative ({req_neg}): {subaru['negative_prompt']}"
+    # Sabit karakter sözlüğü kaldırılmış olmalı; genel cinsiyet/stil negatif-prompt kilidi dinamik çalışmalı
+    import bilgem_core.modes as modes_mod
+    assert not hasattr(modes_mod, "_CHARACTER_VISUAL_PROFILES"), "_CHARACTER_VISUAL_PROFILES hâlâ duruyor!"
 
-    # LLM JSON çıktı ayrıştırma + cinsiyet koruması
+    male_anime = build_visual_prompts_fallback("Anime tarzında genç bir erkek gezgin çiz")
+    pos_low = male_anime["positive_prompt"].lower()
+    neg_low = male_anime["negative_prompt"].lower()
+    assert "1boy" in pos_low and "solo male" in pos_low, f"Eksik positive: {male_anime['positive_prompt']}"
+    for req_neg in ("1girl", "female", "skirt", "dress"):
+        assert req_neg in neg_low, f"Eksik negative ({req_neg}): {male_anime['negative_prompt']}"
+
+    # Dinamik LLM JSON çıktı ayrıştırma + cinsiyet/stil koruması
     parsed = parse_visual_director_output(
-        '{"positive_prompt": "teenage boy with black hair in tracksuit", "negative_prompt": "blurry"}',
-        "Re:Zero'dan Natsuki Subaru",
+        '{"positive_prompt": "2D anime key visual of a teenage boy with black hair in a dark jacket", "negative_prompt": "blurry"}',
+        "Genç bir anime karakteri çiz",
     )
     assert "1boy" in parsed["positive_prompt"].lower() and "solo male" in parsed["positive_prompt"].lower()
-    for req_neg in ("1girl", "female", "skirt", "dress"):
+    for req_neg in ("1girl", "female", "skirt", "dress", "photorealistic"):
         assert req_neg in parsed["negative_prompt"].lower()
 
     # Arayüzde yalnızca kullanıcının Türkçe istemi görünmeli
     with tempfile.TemporaryDirectory() as tmp:
         def _fake_img(prompt_en: str, out_dir: Path) -> str:
-            f = out_dir / "subaru.png"
+            f = out_dir / "gen_test.png"
             Image.new("RGB", (16, 16), color=(10, 20, 30)).save(f)
             return str(f)
 
         plat = BilgemPlatform(image_gen_override=_fake_img, output_root=Path(tmp))
         sid = plat.sessions.create_session_id()
-        ev = list(plat.stream_turn(sid, "Re:Zero'dan Natsuki Subaru çiz", manual_mode="Görsel Üret", use_web=False))[-1]
-        assert "Re:Zero'dan Natsuki Subaru çiz" in ev["answer"]
-        for secret in ("1boy", "solo male", "1girl", "tracksuit", "negative_prompt"):
+        ev = list(plat.stream_turn(sid, "Anime tarzında genç bir erkek gezgin çiz", manual_mode="Görsel Üret", use_web=False))[-1]
+        assert "Anime tarzında genç bir erkek gezgin çiz" in ev["answer"]
+        for secret in ("1boy", "solo male", "1girl", "cel shaded", "negative_prompt"):
             assert secret not in ev["answer"].lower(), f"İngilizce görsel prompt arayüze sızdı: {secret}"
 
-    return "Natsuki Subaru (1boy/solo male + 1girl/female/skirt/dress), A100 sdxl-base 6.5/DPMSolver, L4/T4 1.5 ve saf TR UI doğrulandı"
+    return "Sabit sözlük yok; dinamik LLM görsel yönetmen şema/cinsiyet/stil negatif-prompt kilidi, A100 sdxl-base 6.5/DPMSolver, L4/T4 1.5 ve saf TR UI doğrulandı"
 
 
 def criterion_5_turkish_thinking_and_closed_accordion() -> str:

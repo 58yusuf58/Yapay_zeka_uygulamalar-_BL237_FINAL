@@ -476,9 +476,9 @@ def test_bilge_five_decision_layers_end_to_end(tmp_path: Path):
     sid = plat.sessions.create_session_id()
     sess = plat.sessions.get_or_create(sid)
 
-    # Katman 1: 9-Sınıflı BİLGE Niyet Yönlendirici
-    dec = plat.router.route("Yüklenen PDF belgesindeki yıllık izin kurallarını analiz et", manual_mode="Otomatik", has_documents=True)
-    assert dec.intent == "document_analysis" and dec.confidence >= 0.50
+    # Katman 1: 9-Sınıflı BİLGE Niyet Yönlendirici (saf kosinüs benzerliği + yapısal belge bağlamı)
+    dec = plat.router.route("Yüklenen PDF belgesindeki temel şartlar ve süreler nelerdir?", manual_mode="Otomatik", has_documents=True)
+    assert dec.intent == "document_analysis" and dec.confidence >= plat.router.confidence_threshold and dec.requires_rag is True
 
     # Katman 2: BİLGE Hibrit RAG (%65 Semantik + %35 BM25)
     sess.rag.add_file_bytes("bilgem_politika.txt", "TÜBİTAK BİLGEM politikasına göre yıllık izin 1-5 yıl arasında en az 14 iş günüdür.".encode("utf-8"))

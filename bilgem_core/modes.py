@@ -433,183 +433,59 @@ _FEMALE_NEG_LOCK = "1boy, male, man, beard, mustache, masculine"
 _ANIME_NEG_LOCK = "photorealistic, 3d, real photo, live action"
 _PHOTO_NEG_LOCK = "anime, cartoon, 3d render, cel shaded, manga"
 
-_CHARACTER_VISUAL_PROFILES: Dict[str, Dict[str, str]] = {
-    "patrick jane": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic portrait of 1boy, solo male, masculine, "
-            "charming Caucasian man in his late 30s, wavy messy blond hair, subtle mischievous smirk, "
-            "wearing a tailored dark three-piece vest and suit without tie, crisp white shirt, "
-            "warm office lighting, sharp focus, shallow depth of field, masterpiece"
-        ),
-    },
-    "the mentalist": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic portrait of 1boy, solo male, masculine, "
-            "charming Caucasian man in his late 30s, wavy messy blond hair, subtle mischievous smirk, "
-            "wearing a tailored dark three-piece vest and suit without tie, crisp white shirt, "
-            "warm office lighting, sharp focus, masterpiece"
-        ),
-    },
-    "natsuki subaru": {
-        "gender": "male",
-        "style": "anime",
-        "positive": (
-            "2D anime key visual, cel shaded, 1boy, solo male, masculine, male focus, teenage boy, "
-            "short spiky messy black hair, sharp dark eyes, black and white tracksuit jacket with orange stripes, "
-            "determined expression, dynamic anime cel shading, crisp lighting, high detail, masterpiece"
-        ),
-    },
-    "subaru natsuki": {
-        "gender": "male",
-        "style": "anime",
-        "positive": (
-            "2D anime key visual, cel shaded, 1boy, solo male, masculine, male focus, teenage boy, "
-            "short spiky messy black hair, sharp dark eyes, black and white tracksuit jacket with orange stripes, "
-            "determined expression, dynamic anime cel shading, crisp lighting, high detail, masterpiece"
-        ),
-    },
-    "spider-man": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic action shot of 1boy, solo male, masculine, "
-            "athletic superhero wearing iconic red and blue webbed Spider-Man suit with expressive white eye lenses "
-            "and black spider emblem on chest, perched on a city skyscraper at sunset, dramatic rim lighting, masterpiece"
-        ),
-    },
-    "spiderman": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic action shot of 1boy, solo male, masculine, "
-            "athletic superhero wearing iconic red and blue webbed Spider-Man suit with expressive white eye lenses "
-            "and black spider emblem on chest, perched on a city skyscraper at sunset, dramatic rim lighting, masterpiece"
-        ),
-    },
-    "örümcek adam": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic action shot of 1boy, solo male, masculine, "
-            "athletic superhero wearing iconic red and blue webbed Spider-Man suit with expressive white eye lenses "
-            "and black spider emblem on chest, perched on a city skyscraper at sunset, dramatic rim lighting, masterpiece"
-        ),
-    },
-    "naruto": {
-        "gender": "male",
-        "style": "anime",
-        "positive": (
-            "2D anime key visual, cel shaded, 1boy, solo male, masculine, teenage boy, spiky blonde hair, "
-            "whisker marks on cheeks, bright blue eyes, orange and black ninja jumpsuit, metal leaf headband, "
-            "crisp lighting, masterpiece"
-        ),
-    },
-    "luffy": {
-        "gender": "male",
-        "style": "anime",
-        "positive": (
-            "2D anime key visual, cel shaded, 1boy, solo male, masculine, young man, messy black hair, "
-            "scar under left eye, iconic yellow straw hat with red ribbon, open red vest, wide grin, crisp lighting, masterpiece"
-        ),
-    },
-    "goku": {
-        "gender": "male",
-        "style": "anime",
-        "positive": (
-            "2D anime key visual, cel shaded, 1boy, solo male, masculine, muscular martial artist, "
-            "iconic spiky black hair, orange and blue martial arts gi, dynamic aura, crisp lighting, masterpiece"
-        ),
-    },
-    "geralt": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic fantasy portrait of 1boy, solo male, masculine, "
-            "rugged older man, long white hair, golden cat eyes, facial scar, dark medieval leather armor, "
-            "two swords on back, moody dramatic lighting, masterpiece"
-        ),
-    },
-    "walter white": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, dramatic portrait of 1boy, solo male, masculine, "
-            "middle-aged bald man with goatee, rectangular eyeglasses, black porkpie hat, dark jacket, "
-            "warm desert sunlight, cinematic film grain, masterpiece"
-        ),
-    },
-    "sherlock": {
-        "gender": "male",
-        "style": "photorealistic",
-        "positive": (
-            "photorealistic, 85mm photograph, cinematic portrait of 1boy, solo male, masculine, "
-            "sharp-featured British man in his 30s, dark curly hair, long dark wool Belstaff coat with upturned collar, "
-            "navy scarf, misty London street background, dramatic lighting, masterpiece"
-        ),
-    },
-}
-
+# Yalnızca genel dilbilgisel cinsiyet ve sanat stili ipuçları (hiçbir sabit karakter/eser listesi içermez)
 _MALE_HINT_RE = re.compile(
-    r"\b(patrick\s+jane|mentalist|subaru|natsuki\s+subaru|naruto|sasuke|luffy|zoro|goku|vegeta|eren|levi|gojo|tanjiro|ichigo|"
-    r"geralt|batman|spider-?man|örümcek\s+adam|orumcek\s+adam|iron\s*man|kratos|arthur\s+morgan|walter\s+white|sherlock|joker|john\s+wick|"
-    r"erkek|adam|oğlan|oglan|delikanlı|delikanli|prens|kral|şövalye|sovalye|samuray|"
-    r"boy|male|man|guy|gentleman|king|prince|knight)\b",
+    r"\b(erkek|adam|oğlan|oglan|delikanlı|delikanli|prens|kral|"
+    r"1boy|solo\s+male|male\s+focus|boy|male|man|guy|gentleman|king|prince|masculine)\b",
     flags=re.IGNORECASE,
 )
 
 _FEMALE_HINT_RE = re.compile(
-    r"\b(emilia|rem|ram|mikasa|hinata|sakura|nami|robin|asuna|frieren|makima|2b|ciri|yennefer|lara\s+croft|wonder\s+woman|"
-    r"kadın|kadin|kız|kiz|prenses|kraliçe|kralice|hanım|hanim|"
-    r"girl|female|woman|lady|princess|queen)\b",
+    r"\b(kadın|kadin|kız|kiz|prenses|kraliçe|kralice|hanım|hanim|"
+    r"1girl|solo\s+female|girl|female|woman|lady|princess|queen|feminine)\b",
     flags=re.IGNORECASE,
 )
 
 _ANIME_STYLE_HINT_RE = re.compile(
-    r"\b(anime|manga|re:zero|rezero|subaru|emilia|rem|naruto|sasuke|luffy|one\s+piece|goku|dragon\s+ball|"
-    r"attack\s+on\s+titan|eren|levi|gojo|jujutsu|tanjiro|demon\s+slayer|ichigo|bleach|frieren|makima|asuna|"
-    r"çizgi\s*film|cizgi\s*film|çizgi\s*karakter|cizgi\s*karakter|2d|cel\s*shad)\b",
+    r"\b(anime|manga|çizgi\s*film|cizgi\s*film|çizgi\s*karakter|cizgi\s*karakter|2d\s*anime|2d|cel\s*shad)\b",
     flags=re.IGNORECASE,
 )
 
 _PHOTO_STYLE_HINT_RE = re.compile(
-    r"\b(patrick\s+jane|mentalist|spider-?man|örümcek\s+adam|orumcek\s+adam|batman|iron\s*man|geralt|walter\s+white|"
-    r"breaking\s+bad|sherlock|john\s+wick|dizi|film|sinema|sinematik|gerçekçi|gercekci|fotoğraf|fotograf|"
-    r"portre|aktör|aktor|oyuncu|movie|tv\s+series|live\s+action|photorealistic|real\s+person)\b",
+    r"\b(dizi|film|sinema|sinematik|gerçekçi|gercekci|fotoğraf|fotograf|portre|"
+    r"aktör|aktor|oyuncu|movie|tv\s+series|live\s+action|photorealistic|real\s+person|85mm)\b",
     flags=re.IGNORECASE,
 )
 
 
-def _detect_visual_gender_and_style(prompt_text: str) -> Tuple[str, str]:
-    """İstemden cinsiyet ('male'|'female'|'neutral') ve stil kilidini ('anime'|'photorealistic'|'neutral') belirler."""
-    low = (prompt_text or "").lower()
-    for key, prof in _CHARACTER_VISUAL_PROFILES.items():
-        if key in low:
-            return prof["gender"], prof["style"]
+def _detect_visual_gender_and_style(prompt_text: str, director_positive: str = "") -> Tuple[str, str]:
+    """
+    Kullanıcı istemi ve aktif LLM görsel yönetmen çıktısındaki genel dilbilgisel cinsiyet
+    ('male'|'female'|'neutral') ve sanat stili ('anime'|'photorealistic'|'neutral') sinyallerini belirler.
+    Sabit karakter sözlüğü kullanmaz.
+    """
+    combined = f"{prompt_text or ''} {director_positive or ''}".lower()
 
-    has_male = bool(_MALE_HINT_RE.search(low))
-    has_female = bool(_FEMALE_HINT_RE.search(low))
+    has_male = bool(_MALE_HINT_RE.search(combined))
+    has_female = bool(_FEMALE_HINT_RE.search(combined))
     gender = "male" if (has_male and not has_female) else ("female" if (has_female and not has_male) else "neutral")
 
-    has_anime = bool(_ANIME_STYLE_HINT_RE.search(low))
-    has_photo = bool(_PHOTO_STYLE_HINT_RE.search(low))
-    style = "anime" if has_anime else ("photorealistic" if has_photo else "neutral")
+    has_anime = bool(_ANIME_STYLE_HINT_RE.search(combined))
+    has_photo = bool(_PHOTO_STYLE_HINT_RE.search(combined))
+    style = "anime" if (has_anime and not has_photo) else ("photorealistic" if (has_photo and not has_anime) else "neutral")
     return gender, style
 
 
 def _apply_visual_locks(pos: str, neg: str, original_prompt: str) -> Dict[str, str]:
     """
-    Pozitif ve negatif istemlere cinsiyet kilidi + stil kilidi + kalite bozulma korumasını
-    deterministik olarak uygular.
+    Pozitif ve negatif istemlere genel cinsiyet negatif-prompt koruması, stil kilidi ve
+    kalite bozulma korumasını dinamik olarak uygular.
     """
-    gender, style = _detect_visual_gender_and_style(original_prompt)
+    gender, style = _detect_visual_gender_and_style(original_prompt, pos)
     pos_out = pos.strip(" ,")
     neg_out = neg.strip(" ,")
 
-    # 1) Cinsiyet Kilidi
+    # 1) Genel Cinsiyet & Negatif-Prompt Koruması
     if gender == "male":
         pos_low = pos_out.lower()
         missing_male = [t for t in ("1boy", "solo male", "masculine", "male focus") if t not in pos_low]
@@ -627,7 +503,7 @@ def _apply_visual_locks(pos: str, neg: str, original_prompt: str) -> Dict[str, s
         if any(t not in neg_low for t in ("1boy", "male", "man", "masculine")):
             neg_out = f"{_FEMALE_NEG_LOCK}, {neg_out}".strip(", ")
 
-    # 2) Stil Kilidi (Dizi/Film/Gerçek kişi -> photorealistic; Anime/Çizgi -> 2D anime key visual)
+    # 2) Genel Stil Kilidi (Fotoğraf/Gerçekçi <-> 2D Anime)
     if style == "anime":
         pos_low = pos_out.lower()
         if "2d anime key visual" not in pos_low or "cel shad" not in pos_low:
@@ -652,15 +528,11 @@ def _apply_visual_locks(pos: str, neg: str, original_prompt: str) -> Dict[str, s
 
 def build_visual_prompts_fallback(prompt_text: str) -> Dict[str, str]:
     """
-    LLM kullanılamadığında (CPU/test veya ayrıştırma yedeği) karakter fiziksel tarifi,
-    stil kilidi ve cinsiyet tutarlılığını garanti eden İngilizce `positive_prompt` + `negative_prompt` çifti üretir.
+    Aktif LLM görsel yönetmeni kullanılamadığında (CPU/test veya ayrıştırma yedeği)
+    sabit karakter sözlüğü kullanmadan genel şema, stil ve cinsiyet negatif-prompt
+    korumasını uygulayan yedek `positive_prompt` + `negative_prompt` çifti üretir.
     """
     raw = (prompt_text or "").strip()
-    low = raw.lower()
-    for key, prof in _CHARACTER_VISUAL_PROFILES.items():
-        if key in low:
-            return _apply_visual_locks(prof["positive"], "", raw)
-
     clean = re.sub(
         r"\b(bana|lütfen|bir|resim\s*çiz|resmini\s*çiz|görsel\s*oluştur|görsel\s*üret|görselini\s*üret|çiz)\b",
         " ",

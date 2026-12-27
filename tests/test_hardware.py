@@ -225,3 +225,27 @@ def test_sdxl_oom_pre_unload_and_unified_dtype_selection():
     a100_plat.models.load_model("llm", "unsloth/Qwen3-14B-bnb-4bit", lambda m, p: ("tok", "mdl"))
     a100_plat._release_heavy_models_for_image_gen()
     assert "llm" in a100_plat.models.get_runtime_status()["loaded_models"]
+
+
+def test_t4_eco_startup_loads_only_bilge_and_defers_heavy_models():
+    """Ücretsiz Colab T4 (15 GB) profilinde başlangıçta yalnızca Bilge-1B yüklenmeli; ağır modeller talep üzerine (on-demand) yüklenmeli."""
+    from bilgem_core.engine import BilgemPlatform
+
+    t4_info = _sim_hw("Tesla T4", 14.7, 13.8, cuda=True, bf16=False)
+    t4_plat = BilgemPlatform(hardware_manager=HardwareManager(t4_info))
+    t4_plat.models._sim_total_vram_gb = 14.7
+    assert t4_plat.models.profile.tier == "T4_ECO"
+    assert t4_plat.models.profile.warm_preload_experts is False
+    assert t4_plat.models.profile.allow_concurrent_models is False
+
+    # Başlangıçta yalnızca Bilge-1B (~2.4 GB) yüklü; warmup_experts ağır modelleri önceden yüklememeli
+    t4_plat.models.load_model("embedding", "BILGEM-AI/Bilge-embedding-1B", lambda m, p: "emb")
+    warm_res = t4_plat.warmup_experts()
+    assert "skipped" in warm_res.get("status", "")
+    assert list(t4_plat.models.get_runtime_status()["loaded_models"].keys()) == ["embedding"]
+    assert t4_plat.models.get_runtime_status()["vram_used_gb"] <= 3.0
+
+    # T4'te henüz LLM yüklü değilken görsel istem hazırlığı boş yere 8B LLM indirmemeli/yüklememeli
+    pos, neg = t4_plat._prepare_image_prompts("Gün batımında deniz feneri çiz")
+    assert pos and neg
+    assert list(t4_plat.models.get_runtime_status()["loaded_models"].keys()) == ["embedding"]

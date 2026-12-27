@@ -1,10 +1,10 @@
 """
-BİLGEM AI — Kapsamlı FAZ 1 Stres Testi & Hata Avcı Paketi (`tests/stress_test.py`).
+BİLGEM AI — Yazılım Stres & Bellek Sızıntısı Test Paketi (Mock / CI — Model Başarısı Değildir).
 
-5 Ana Stres Senaryosu (yerel GPU olmadan gerçek router, hafıza, RAG, SSE, kilit, filtre ve arayüz akışları):
-  1. Ardışık 24 Mesaj & Çift Katmanlı BİLGE Hafıza Stresi (kısa/uzun bellek + 4096 token sınırı)
-  2. 6 Mod Geçiş Stresi (Sohbet -> Araştırma -> Kodlama -> Belge RAG -> Görsel Üret -> Görsel İncele + VRAM swap)
-  3. Karakter & Görsel Prompt Stresi (Patrick Jane, Natsuki Subaru, Spider-Man — fiziksel tarif + stil/cinsiyet kilidi)
+5 Yazılım Stres Senaryosu (yerel CPU / mock motorlarla oturum, hafıza, RAG, SSE, kilit, dinamik görsel şema ve sızıntı kontrolü):
+  1. Ardışık 24 Mesaj & Çift Katmanlı Hafıza Stresi (kısa/uzun bellek + 4096 token sınırı)
+  2. 6 Mod Geçiş Stresi (Sohbet -> Araştırma -> Kodlama -> Belge RAG -> Görsel Üret -> Görsel İncele + VRAM swap simülasyonu)
+  3. Dinamik LLM Görsel Yönetmen Şema, Format ve Genel Cinsiyet/Stil Negatif-Prompt Doğrulaması (sıfır sabit karakter sözlüğü)
   4. Kenar Durumlar, Eşzamanlı 2 İstek (Race Condition), Abort, Kişisel İstisna, CJK & Meta-Etiket Stresi
   5. Bellek Sızıntısı & Hayalet Oturum Dosyası Kontrolü (`tracemalloc` + GC)
 """
@@ -164,7 +164,7 @@ def stress_2_all_six_mode_transitions_and_vram_swap() -> str:
         e4 = list(plat.stream_turn(sid, "Yıllık ücretli izin süresi kaç gün?", manual_mode="Belge", use_web=False))[-1]
         assert e4["ground_check"] is not None and len(e4["sources"]) >= 1
         # 5) Görsel Üret
-        e5 = list(plat.stream_turn(sid, "Re:Zero'dan Natsuki Subaru çiz", manual_mode="Görsel Üret", use_web=False))[-1]
+        e5 = list(plat.stream_turn(sid, "Gün batımında deniz feneri gerçekçi fotoğraf çiz", manual_mode="Görsel Üret", use_web=False))[-1]
         assert e5["image_path"] and Path(e5["image_path"]).is_file()
         # 6) Görsel İncele
         sample_png = tmp_p / "probe.png"
@@ -186,45 +186,52 @@ def stress_2_all_six_mode_transitions_and_vram_swap() -> str:
     return "6 mod kesintisiz geçişi + L4/A100 VRAM swap & sıfır zombi slot temizliği doğrulandı"
 
 
-def stress_3_character_visual_prompts_and_style_locks() -> str:
-    """Senaryo 3: Patrick Jane, Natsuki Subaru ve Spider-Man fiziksel tarif + stil/cinsiyet kilidi + saf TR UI."""
+def stress_3_dynamic_visual_director_and_guardrails() -> str:
+    """Senaryo 3: Sabit karakter sözlüğü olmadan dinamik LLM görsel yönetmen şema/format/cinsiyet-negatif-prompt ve saf TR UI."""
     from PIL import Image
+    import bilgem_core.modes as modes_mod
     from bilgem_core.engine import BilgemPlatform
     from bilgem_core.modes import build_visual_prompts_fallback, parse_visual_director_output
 
-    # 1) Patrick Jane (The Mentalist — photorealistic + 85mm + male lock + blond/vest/suit + anti-anime)
-    pj = build_visual_prompts_fallback("The Mentalist dizisinden Patrick Jane çiz")
-    pj_p, pj_n = pj["positive_prompt"].lower(), pj["negative_prompt"].lower()
-    for tok in ("photorealistic", "85mm", "1boy", "solo male", "masculine", "blond", "vest", "suit"):
-        assert tok in pj_p, f"Patrick Jane pozitifte '{tok}' eksik: {pj['positive_prompt']}"
-    for tok in ("1girl", "female", "woman", "skirt", "dress", "feminine", "anime", "cartoon", "3d render"):
-        assert tok in pj_n, f"Patrick Jane negatifte '{tok}' eksik: {pj['negative_prompt']}"
+    # 0) Sabit karakter sözlüğü kesinlikle bulunmamalı
+    assert not hasattr(modes_mod, "_CHARACTER_VISUAL_PROFILES"), "_CHARACTER_VISUAL_PROFILES sabit sözlüğü kaldırılmış olmalı!"
 
-    # Zayıf LLM çıktısı gelse bile guardrail stil + cinsiyet kilidini zorlamalı
-    pj_guard = parse_visual_director_output(
-        '{"positive_prompt": "man with blond hair in a dark suit smiling", "negative_prompt": "blurry"}',
-        "Patrick Jane",
+    # 1) Dinamik LLM JSON çıktısı: erkek gerçekçi portre -> cinsiyet + anti-anime negatif kilitleri
+    male_photo = parse_visual_director_output(
+        '<think>Erkek bir gerçekçi portre tarif ediyorum.</think>\n'
+        '```json\n{"positive_prompt": "photorealistic portrait of a smiling man in a tailored wool coat, warm street light", '
+        '"negative_prompt": "blurry"}\n```',
+        "Gerçekçi bir erkek portresi çiz",
     )
-    assert "photorealistic" in pj_guard["positive_prompt"].lower() and "1boy" in pj_guard["positive_prompt"].lower()
-    assert "anime" in pj_guard["negative_prompt"].lower() and "1girl" in pj_guard["negative_prompt"].lower()
+    mp_p, mp_n = male_photo["positive_prompt"].lower(), male_photo["negative_prompt"].lower()
+    assert "<think>" not in mp_p and "tailored wool coat" in mp_p
+    for tok in ("photorealistic", "85mm", "1boy", "solo male", "masculine"):
+        assert tok in mp_p, f"Erkek gerçekçi pozitifte '{tok}' eksik: {male_photo['positive_prompt']}"
+    for tok in ("1girl", "female", "woman", "skirt", "dress", "anime", "cartoon", "lowres", "bad anatomy"):
+        assert tok in mp_n, f"Erkek gerçekçi negatifte '{tok}' eksik: {male_photo['negative_prompt']}"
 
-    # 2) Natsuki Subaru (Re:Zero — 2D anime key visual + cel shaded + male lock + black hair/tracksuit + anti-photo)
-    ns = build_visual_prompts_fallback("Re:Zero'dan Natsuki Subaru çiz")
-    ns_p, ns_n = ns["positive_prompt"].lower(), ns["negative_prompt"].lower()
-    for tok in ("2d anime key visual", "cel shaded", "1boy", "solo male", "masculine", "black hair", "tracksuit", "orange"):
-        assert tok in ns_p, f"Natsuki Subaru pozitifte '{tok}' eksik: {ns['positive_prompt']}"
-    for tok in ("1girl", "female", "woman", "skirt", "dress", "feminine", "photorealistic", "3d", "real photo"):
-        assert tok in ns_n, f"Natsuki Subaru negatifte '{tok}' eksik: {ns['negative_prompt']}"
+    # 2) Dinamik LLM düz metin çıktısı: kadın anime karakteri -> kadın cinsiyet + anti-photo negatif kilitleri
+    fem_anime = parse_visual_director_output(
+        "positive_prompt: 2D anime illustration of a young woman knight with silver armor under moonlight\n"
+        "negative_prompt: extra fingers",
+        "Anime tarzında zırhlı bir kadın şövalye çiz",
+    )
+    fa_p, fa_n = fem_anime["positive_prompt"].lower(), fem_anime["negative_prompt"].lower()
+    for tok in ("2d anime key visual", "cel shaded", "1girl", "solo female", "feminine"):
+        assert tok in fa_p, f"Kadın anime pozitifte '{tok}' eksik: {fem_anime['positive_prompt']}"
+    for tok in ("1boy", "male", "man", "beard", "photorealistic", "real photo", "lowres"):
+        assert tok in fa_n, f"Kadın anime negatifte '{tok}' eksik: {fem_anime['negative_prompt']}"
 
-    # 3) Spider-Man (photorealistic + 85mm + male lock + red and blue webbed suit + anti-anime)
-    sm = build_visual_prompts_fallback("Spider-Man çiz")
-    sm_p, sm_n = sm["positive_prompt"].lower(), sm["negative_prompt"].lower()
-    for tok in ("photorealistic", "85mm", "1boy", "solo male", "masculine", "red and blue", "webbed"):
-        assert tok in sm_p, f"Spider-Man pozitifte '{tok}' eksik: {sm['positive_prompt']}"
-    for tok in ("1girl", "female", "woman", "skirt", "dress", "feminine", "anime", "cartoon", "3d render"):
-        assert tok in sm_n, f"Spider-Man negatifte '{tok}' eksik: {sm['negative_prompt']}"
+    # 3) Nötr manzara istemi -> zorla cinsiyet etiketi eklenmemeli, taban kalite negatifleri korunmalı
+    neutral = build_visual_prompts_fallback("Sisli bir dağ gölünde gün doğumu manzarası çiz")
+    assert "1boy" not in neutral["positive_prompt"].lower() and "1girl" not in neutral["positive_prompt"].lower()
+    assert "lowres" in neutral["negative_prompt"].lower() and "bad anatomy" in neutral["negative_prompt"].lower()
 
-    # 4) Arayüz gizliliği + engine.py enable_attention_slicing & guidance_scale > 0
+    # 4) Bozuk/boş LLM çıktısı zarifçe genel şemaya düşmeli
+    broken = parse_visual_director_output("geçersiz json {{{", "Gece şehir manzarası çiz")
+    assert len(broken["positive_prompt"]) >= 10 and "lowres" in broken["negative_prompt"].lower()
+
+    # 5) Arayüz gizliliği + engine.py enable_attention_slicing & guidance_scale > 0
     engine_src = (ROOT / "bilgem_core" / "engine.py").read_text(encoding="utf-8")
     assert "enable_vae_slicing" in engine_src and "enable_attention_slicing" in engine_src
 
@@ -238,13 +245,17 @@ def stress_3_character_visual_prompts_and_style_locks() -> str:
 
         plat = BilgemPlatform(image_gen_override=_fake_img, output_root=Path(tmp))
         sid = plat.sessions.create_session_id()
-        for req_tr in ("The Mentalist'ten Patrick Jane çiz", "Re:Zero'dan Natsuki Subaru çiz", "Spider-Man çiz"):
+        for req_tr in (
+            "Gerçekçi bir erkek portresi çiz",
+            "Anime tarzında bir kadın gezgin çiz",
+            "Sisli dağ gölünde gün doğumu çiz",
+        ):
             ev = list(plat.stream_turn(sid, req_tr, manual_mode="Görsel Üret", use_web=False))[-1]
             assert req_tr in ev["answer"]
-            for hidden in ("1boy", "solo male", "photorealistic", "cel shaded", "tracksuit", "1girl"):
+            for hidden in ("1boy", "solo male", "photorealistic", "cel shaded", "1girl", "lowres"):
                 assert hidden not in ev["answer"].lower(), f"İngilizce prompt UI'a sızdı: {hidden}"
 
-    return "Patrick Jane (photo), Natsuki Subaru (anime), Spider-Man (photo) fiziksel+stil+cinsiyet kilitleri ve saf TR UI doğrulandı"
+    return "Sabit karakter sözlüğü yok; dinamik LLM görsel yönetmen JSON/metin şeması, genel cinsiyet/stil negatif-prompt kilidi ve saf TR UI doğrulandı"
 
 
 def stress_4_edge_cases_race_abort_personal_cjk_meta() -> str:
@@ -404,8 +415,8 @@ def stress_5_memory_leak_and_temp_cleanup() -> str:
 
 SCENARIOS: List[Tuple[str, Callable[[], str]]] = [
     ("STRES 1 - Ardışık 24 Mesaj & Çift Katmanlı Hafıza", stress_1_consecutive_24_messages_and_memory),
-    ("STRES 2 - 6 Mod Geçişi & VRAM Swap", stress_2_all_six_mode_transitions_and_vram_swap),
-    ("STRES 3 - Karakter & Stil/Cinsiyet Prompt Doğruluğu", stress_3_character_visual_prompts_and_style_locks),
+    ("STRES 2 - 6 Mod Geçişi & VRAM Swap Simülasyonu", stress_2_all_six_mode_transitions_and_vram_swap),
+    ("STRES 3 - Dinamik Görsel Yönetmen Şema & Cinsiyet/Stil Negatif-Prompt", stress_3_dynamic_visual_director_and_guardrails),
     ("STRES 4 - Kenar Durum, Race, Abort, Kişisel, CJK & Meta", stress_4_edge_cases_race_abort_personal_cjk_meta),
     ("STRES 5 - Bellek Sızıntısı & Hayalet Dosya Kontrolü", stress_5_memory_leak_and_temp_cleanup),
 ]
@@ -415,7 +426,7 @@ def main() -> int:
     passed = 0
     failed = 0
     print("=" * 74)
-    print("BİLGEM AI — FAZ 1 KAPSAMLI STRES TESTİ RAPORU")
+    print("BİLGEM AI — YAZILIM STRES TESTİ (MOCK / CI — MODEL BAŞARISI DEĞİLDİR)")
     print("=" * 74)
     for title, fn in SCENARIOS:
         t0 = time.perf_counter()

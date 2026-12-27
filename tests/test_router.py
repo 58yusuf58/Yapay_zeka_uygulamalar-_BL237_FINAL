@@ -1,78 +1,118 @@
-"""Scenario 1: BİLGE-1B 9-Class Intent Router, Confidence Guard, Multi-Intent, Manual Override & Evaluation Metrics."""
+"""
+Yazılım Birim & Güvenlik Testleri (Mock / CI — Model Başarısı Değildir):
+BilgeIntentRouter saf kosinüs benzerliği sözleşmesi, yapısal/deterministik durumlar,
+sıfır regex-boost denetimi ve kişisel/tuzak soru web koruması.
+
+NOT: Gerçek `BILGEM-AI/Bilge-embedding-1B` niyet sınıflandırma doğruluğu bu CPU birim testleriyle
+değil, Google Colab GPU üzerinde `tests/run_real_colab_benchmark.py` ile ölçülür.
+"""
 
 from __future__ import annotations
 
-from bilgem_core.router import BilgeIntentRouter
+from pathlib import Path
+
+import torch
+
+from bilgem_core.router import BilgeIntentRouter, INTENT_PROTOTYPES, has_live_web_trigger, is_personal_or_trick_query
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_01_nine_class_router_and_evaluation_metrics():
-    """Türkçe, İngilizce, yazım hatalı ve kısa mesajlarda 9 sınıf doğrulaması + Accuracy/Precision/Recall/F1 ölçümü."""
+class _ControlledOrthogonalEmbedder:
+    """
+    Yalnızca birim testi için deterministik vektör sözleşmesi:
+    Router'ın hiçbir regex skor eklemesi olmadan yalnızca kosinüs benzerliği argmax'ı ile
+    karar verdiğini doğrulamak için 9 sınıfa ortogonal vektörler atar.
+    """
+
+    def __init__(self) -> None:
+        self._labels = list(INTENT_PROTOTYPES.keys())
+        self._dim = len(self._labels)
+        self._proto_map: dict[str, int] = {}
+        for idx, lbl in enumerate(self._labels):
+            for p in INTENT_PROTOTYPES[lbl]:
+                self._proto_map[p] = idx
+
+    def _vec(self, text: str) -> torch.Tensor:
+        v = torch.zeros(self._dim, dtype=torch.float32)
+        if text in self._proto_map:
+            v[self._proto_map[text]] = 1.0
+            return v
+        # Test girdisi "CLS::<label>" etiketiyle hedef sınıf vektörünü taşır (sıfır kelime eşleştirme)
+        if text.startswith("CLS::"):
+            target = text.split("CLS::", 1)[1].strip()
+            if target in self._labels:
+                v[self._labels.index(target)] = 1.0
+                return v
+        return v
+
+    def encode_query(self, texts, convert_to_tensor: bool = True, normalize_embeddings: bool = True, **kwargs):
+        return torch.stack([self._vec(t) for t in texts])
+
+    def encode_document(self, texts, convert_to_tensor: bool = True, normalize_embeddings: bool = True, **kwargs):
+        return self.encode_query(texts, convert_to_tensor, normalize_embeddings)
+
+    @staticmethod
+    def similarity(q_emb: torch.Tensor, d_emb: torch.Tensor) -> torch.Tensor:
+        return q_emb @ d_emb.T
+
+
+def test_01_no_hardcoded_regex_shortcuts_and_pure_cosine_contract():
+    """Router'da test cümlesi ezberi/yapay regex boost bulunmamalı; saf kosinüs argmax sözleşmesi çalışmalı."""
+    router_src = (PROJECT_ROOT / "bilgem_core" / "router.py").read_text(encoding="utf-8").lower()
+    assert not hasattr(BilgeIntentRouter, "_detect_signals"), "_detect_signals yapay regex boost metodu kaldırılmış olmalı!"
+    for forbidden in ("valorant", "sova", "marvel", "pyhton", "saglik rehberi", "is hukuku"):
+        assert forbidden not in router_src, f"bilgem_core/router.py içinde ezber test kelimesi bulundu: {forbidden!r}"
+
+    # Kontrollü ortogonal embedder ile 9 sınıfın tamamında saf kosinüs argmax ve metrik şeması doğrulaması
+    router = BilgeIntentRouter(embedder=_ControlledOrthogonalEmbedder())
+    samples = [(f"CLS::{lbl}", lbl, False) for lbl in INTENT_PROTOTYPES.keys()]
+    metrics = router.evaluate_dataset(samples, pure_semantic=True)
+    assert metrics["total"] == 9
+    assert metrics["correct"] == 9
+    assert metrics["accuracy"] == 1.0
+    assert metrics["f1"] == 1.0
+    assert metrics["misroute_rate"] == 0.0
+    assert isinstance(metrics["confusion"], dict) and len(metrics["confusion"]) == 9
+
+
+def test_router_structural_overrides_and_low_confidence_fallback():
+    """Yalnızca yapısal/deterministik durumlar (manuel mod, yüklenen görsel, AST+SymPy matematik, belge) ve düşük güven koruması."""
     router = BilgeIntentRouter()
-    dataset = [
-        # 1. Casual Conversation (TR, EN, kısa)
-        ("Merhaba, nasılsın?", "casual_conversation", False),
-        ("slm", "casual_conversation", False),
-        ("Hey, how are you?", "casual_conversation", False),
-        # 2. Research & Analysis (TR, EN)
-        ("Mikroservis ve monolitik mimariyi avantaj ve dezavantajlarıyla karşılaştır", "research_analysis", False),
-        ("Compare transformer and RNN architectures with pros and cons", "research_analysis", False),
-        # 3. Coding & Debugging (TR, EN, yazım hatalı 'pyhton')
-        ("Pyhton ile asal sayı kontrolü yapan fonksiyon yaz", "coding_debugging", False),
-        ("Debug this JavaScript async fetch code", "coding_debugging", False),
-        # 4. Document Analysis (TR, EN)
-        ("Yüklenen PDF belgesinde yıllık izin kaç gün yazıyor?", "document_analysis", False),
-        ("Analyze the uploaded PDF contract risks", "document_analysis", False),
-        # 5. Mathematical Reasoning
-        ("15 çarpı 24 kaç eder?", "mathematical_reasoning", False),
-        ("2x + 6 = 14", "mathematical_reasoning", False),
-        # 6. Image Understanding
-        ("Bu resimde ne var?", "image_understanding", True),
-        ("Describe this image and read OCR text", "image_understanding", True),
-        # 7. Image Generation
-        ("Bana gün batımında kedi resmi çiz", "image_generation", False),
-        ("Generate an image of a futuristic lab", "image_generation", False),
-        # 8. Web Research
-        ("Bugün dolar kuru ve güncel ekonomi haberleri neler?", "web_research", False),
-        ("Search the web for latest AI news", "web_research", False),
-        # 9. Date & Time / General Utility
-        ("Saat kaç?", "datetime_utility", False),
-        ("Bugünden 10 gün sonra hangi tarih?", "datetime_utility", False),
-    ]
-    metrics = router.evaluate_dataset(dataset)
-    assert metrics["accuracy"] >= 0.90, f"Router doğruluğu düşük: {metrics}"
-    assert metrics["f1"] >= 0.90, f"Router Macro-F1 düşük: {metrics}"
-    assert metrics["misroute_rate"] <= 0.10
-    assert metrics["avg_latency_ms"] < 150.0
 
-
-def test_router_low_confidence_fallback_multi_intent_and_manual_override():
-    """Düşük güven -> sohbet fallback; çoklu niyet tespiti; manuel modun otomatik yönlendirmeyi geçmesi."""
-    router = BilgeIntentRouter()
-
-    # Düşük güven / anlamsız kısa girdi -> varsayılan genel sohbet
+    # 1) Düşük güven / anlamsız girdi -> varsayılan genel sohbet
     low_dec = router.route("qwerty zxcvb", manual_mode="Otomatik")
     assert low_dec.intent == "casual_conversation"
 
-    # Çoklu niyet ("Yüklenen PDF belgesini incele ve Python kodu yaz")
-    multi_dec = router.route(
-        "Yüklenen PDF belgesini incele ve buna göre Python kodu yaz",
-        manual_mode="Otomatik",
-        has_documents=True,
-    )
-    all_detected = {multi_dec.intent, *multi_dec.secondary_intents}
-    assert "coding_debugging" in all_detected and "document_analysis" in all_detected
-
-    # Manuel mod her zaman otomatik yönlendirmeden önce gelir
+    # 2) Yapısal: Manuel mod seçimi her zaman otomatik yönlendirmenin önündedir
     forced = router.route("15 çarpı 24 kaç eder?", manual_mode="Kodlama")
     assert forced.intent == "coding_debugging"
     assert forced.overridden_by_mode == "Kodlama"
     assert forced.confidence == 1.0
 
+    # 3) Yapısal: Kullanıcı görsel dosyası yüklediyse deterministik Görsel İnceleme
+    img_dec = router.route("Bunu açıklar mısın?", manual_mode="Otomatik", has_image=True)
+    assert img_dec.intent == "image_understanding"
+    assert img_dec.requires_vision is True
+    assert img_dec.confidence == 1.0
+
+    # 4) Deterministik: Kesin matematik operatörü / denklemi AST+SymPy ile yakalanır
+    math_dec1 = router.route("15 çarpı 24 kaç eder?", manual_mode="Otomatik")
+    math_dec2 = router.route("2x + 6 = 14", manual_mode="Otomatik")
+    assert math_dec1.intent == "mathematical_reasoning" and math_dec1.requires_math is True
+    assert math_dec2.intent == "mathematical_reasoning" and math_dec2.requires_math is True
+
+    # 5) Yapısal: Oturumda belge yüklüyse belge analiz sorusu RAG'ı etkinleştirir
+    doc_dec = router.route(
+        "Yüklenen PDF belgesindeki temel şartlar ve süreler nelerdir?",
+        manual_mode="Otomatik",
+        has_documents=True,
+    )
+    assert doc_dec.requires_rag is True
+
 
 def test_personal_and_trick_questions_never_trigger_web_search():
     """'ben kimim', 'adım ne', 'sen kimsin', 'nasılsın', 'selam' gibi ifadeler Araştırma modunda bile web/düşünme çalıştırmamalı."""
-    from bilgem_core.router import has_live_web_trigger, is_personal_or_trick_query
-
     router = BilgeIntentRouter()
     for q in (
         "ben kimim",
@@ -93,3 +133,25 @@ def test_personal_and_trick_questions_never_trigger_web_search():
             assert dec.requires_web is False, f"[{mode}] Web araması tetiklenmemeliydi: {q}"
             assert dec.reasoning_level == "low", f"[{mode}] Uzun düşünme açılmamalıydı: {q}"
             assert dec.intent == "casual_conversation"
+
+
+def test_real_gpu_benchmark_enforces_zero_mock_and_unseen_datasets():
+    """Gerçek GPU benchmark betiği CUDA yoksa Blake2b fallback'e düşmeden açık hata vermeli ve veri setleri >=20 görülmemiş örnek içermeli."""
+    import pytest
+    from unittest import mock
+    import tests.run_real_colab_benchmark as bench
+
+    # Veri seti bütünlüğü: >= 20 belge, >= 20 görülmemiş retrieval sorgusu, >= 20 görülmemiş router cümlesi
+    assert len(bench.TURKISH_CORPUS) >= 20
+    assert len(bench.RETRIEVAL_QUERIES) >= 20
+    assert len(bench.UNSEEN_ROUTER_QUERIES) >= 20
+
+    # Router benchmark cümleleri INTENT_PROTOTYPES ile örtüşmemeli (tamamen görülmemiş olmalı)
+    proto_norm = {p.strip().lower() for plist in INTENT_PROTOTYPES.values() for p in plist}
+    for q_txt, _lbl in bench.UNSEEN_ROUTER_QUERIES:
+        assert q_txt.strip().lower() not in proto_norm, f"Router benchmark cümlesi prototipte geçiyor: {q_txt}"
+
+    # Sıfır Mock Kuralı: CUDA yokken LocalBilgeEmbedder'a düşmemeli, açık RuntimeError fırlatmalı
+    with mock.patch("torch.cuda.is_available", return_value=False):
+        with pytest.raises(RuntimeError, match="SIFIR MOCK KURALI"):
+            bench.require_real_cuda_and_bilge()
