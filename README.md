@@ -30,7 +30,7 @@
   <img src="https://img.shields.io/badge/PyTorch-BF16%20%7C%20CUDA-EE4C2C?style=flat-square&labelColor=141211&logo=pytorch&logoColor=ECE8E3" alt="PyTorch" />
   <img src="https://img.shields.io/badge/FastAPI-Async%20SSE-C87D55?style=flat-square&labelColor=141211&logo=fastapi&logoColor=ECE8E3" alt="FastAPI SSE" />
   <img src="https://img.shields.io/badge/T%C3%9CB%C4%B0TAK%20B%C4%B0LGE-Bilge--1B%205%20Katman-C87D55?style=flat-square&labelColor=141211" alt="TÜBİTAK BİLGE" />
-  <img src="https://img.shields.io/badge/CI%20Unit%20Tests-33%2F33%20Pytest%20(Mock%20CI)-2FA89B?style=flat-square&labelColor=141211" alt="CI Unit Tests Passing" />
+  <img src="https://img.shields.io/badge/CI%20Unit%20Tests-34%2F34%20Pytest%20(Mock%20CI)-2FA89B?style=flat-square&labelColor=141211" alt="CI Unit Tests Passing" />
   <img src="https://img.shields.io/badge/CUDA-T4%20%7C%20L4%20%7C%20A100-76B900?style=flat-square&labelColor=141211&logo=nvidia&logoColor=ECE8E3" alt="CUDA T4 L4 A100" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache%202.0-2FA89B?style=flat-square&labelColor=141211" alt="Apache 2.0" />
@@ -54,7 +54,7 @@ Genel amaçlı sohbet botları ve tek-modelli açık kaynak arayüzler Türkçe 
 | **Halüsinasyon Koruması** | Çıktı doğrulanmadan sunulur | **BİLGE-Ground Check** her cümleyi kaynaklarla anlamsal + sözcüksel + sayısal çelişki cezasıyla puanlar; Belge modunda kaynak yoksa üretim engellenir |
 | **T4 / L4 / A100 VRAM Yönetimi** | Sabit ağır yükleme; ücretsiz T4'te sık OOM | **Ücretsiz T4'te başlangıçta yalnızca `Bilge-1B` (~2.4 GB)** yüklenir; ağır modeller ilgili mod ilk kez çağrıldığında tekil/on-demand yüklenip geçişlerde temizlenir (`expandable_segments:True`, `RLock`, `ipc_collect()`) |
 | **Sohbet Hafızası** | Mesaj arttıkça unutma veya VRAM taşması | **Çift Katmanlı Hafıza:** Son 10 mesaj penceresi + taşan turların CPU `float32` BİLGE-1B vektör arşivinden `>= 0.45` geri çağırma + `4096` token tavanı |
-| **Türkçe Kalite & Güvenlik** | CJK sızıntısı, İngilizce `<think>`, `eval()` riski | GPU-native **CJK Logits Mask**, zorunlu Türkçe kapalı `<think>`, sıfır `eval()` AST+SymPy, magic-byte MIME & prompt-injection koruması |
+| **Türkçe Kalite & Güvenlik** | CJK sızıntısı, İngilizce `<think>`, `eval()` riski | GPU-native **CJK + Tam Genişlik Noktalama Logits Mask**, zorunlu kısa Türkçe kapalı `<think>`, artımlı delta SSE + keepalive, sıfır `eval()` AST+SymPy, magic-byte MIME & prompt-injection koruması |
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
@@ -154,7 +154,7 @@ Bu depoda **yazılım birim testleri (mock/CPU)** ile **gerçek GPU bilimsel kı
 
 | Test Paketi | Sonuç | Doğrulanan Yazılım Kapsamı |
 | :--- | :---: | :--- |
-| **`pytest -v tests/`** | **33 / 33 PASS** | Saf kosinüs router sözleşmesi & sıfır regex-boost kontrolü, `run_real_colab_benchmark.py` Sıfır Mock kapısı, Hibrit RAG & dosya güvenliği, Ground Check, Çift Katmanlı Hafıza, T4 On-Demand & OOM fallback simülasyonu, AST+SymPy, FastAPI Async SSE, dinamik görsel yönetmen şeması ve Notebook JSON/AST doğrulama |
+| **`pytest -v tests/`** | **34 / 34 PASS** | Saf kosinüs router sözleşmesi & sıfır regex-boost kontrolü, `run_real_colab_benchmark.py` Sıfır Mock kapısı, Hibrit RAG & dosya güvenliği, Ground Check, Çift Katmanlı Hafıza, T4 On-Demand & OOM fallback simülasyonu, AST+SymPy, FastAPI Artımlı Delta SSE + keepalive, dinamik görsel yönetmen şeması ve Notebook JSON/AST doğrulama |
 | **[`tests/run_full_audit.py`](tests/run_full_audit.py)** | **8 / 8 PASS** | Sözdizimi/AST/temiz notebook çıktısı, FastAPI SSE başlıkları & DOM `...` temizliği, donanım profilleri & `expandable_segments:True`, sabit sözlüksüz dinamik görsel yönetmen + `guidance_scale > 0`, Türkçe `<think>` & kapalı `<details>`, 0 CJK / 0 meta etiketi, kişisel soru web koruması, saf BİLGEM AI markası & `node --check` |
 | **[`tests/stress_test.py`](tests/stress_test.py)** | **5 / 5 PASS** | 24 ardışık tur + hafıza + `<= 4096` token tavanı, 6 mod geçişi + VRAM swap simülasyonu, dinamik görsel şema & genel cinsiyet/stil negatif-prompt kilidi, race condition + Abort + bozuk dosya + CJK/meta sıfır sızıntı, `tracemalloc` bellek sabitliği & `0` hayalet klasör |
 

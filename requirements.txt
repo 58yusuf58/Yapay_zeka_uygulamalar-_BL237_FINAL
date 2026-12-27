@@ -6,7 +6,7 @@ python-dotenv>=1.0.1
 httpx>=0.27.0
 pydantic>=2.8.0
 
-# BİLGE Merkez Beyin + Qwen3-14B / Qwen3-8B Yapay Zekâ Yığını (L4 / A100 / T4 Auto-Tiering)
+# BİLGE Merkez Beyin + Qwen3-32B/14B/8B + Trendyol-LLM-8B-T1 (A100 / L4 / T4 Auto-Tiering)
 huggingface-hub>=0.25.0,<2.0
 hf_transfer>=0.1.8
 torch>=2.5.0

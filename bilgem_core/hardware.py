@@ -278,7 +278,7 @@ class HardwareManager:
             compute_dtype="float16",
             use_sdpa=True,
             max_context_tokens=4096,
-            max_new_tokens_cap=1024,
+            max_new_tokens_cap=1536,
             embed_batch_size=32,
             vlm_max_resolution=(512, 512),
             vlm_max_new_tokens=256,
@@ -371,9 +371,13 @@ class ModelManager:
 
     @staticmethod
     def _release_cuda_memory() -> None:
-        """Python GC + CUDA önbellek + IPC bellek bloklarını eksiksiz serbest bırakır."""
+        """Python GC + CUDA senkronizasyon + önbellek + IPC bellek bloklarını eksiksiz serbest bırakır."""
         gc.collect()
         if torch.cuda.is_available():
+            try:
+                torch.cuda.synchronize()
+            except Exception:
+                pass
             torch.cuda.empty_cache()
             if hasattr(torch.cuda, "ipc_collect"):
                 torch.cuda.ipc_collect()
@@ -489,6 +493,8 @@ class ModelManager:
                 is_oom_or_offload = (
                     "out of memory" in low_err
                     or "cuda oom" in low_err
+                    or "cublas_status_alloc_failed" in low_err
+                    or "cudnn_status_alloc_failed" in low_err
                     or "dispatched on the cpu" in low_err
                     or "cpu or the disk" in low_err
                 )
@@ -499,8 +505,16 @@ class ModelManager:
                     self.clear_vram(keep=("embedding",), force=True)
                     if fallback_model_id and fallback_model_id != target_id:
                         logger.warning("VRAM kurtarma sonrası fallback model deneniyor: %s", fallback_model_id)
-                        artifact = loader_fn(fallback_model_id, self.profile)
-                        target_id = fallback_model_id
+                        try:
+                            artifact = loader_fn(fallback_model_id, self.profile)
+                            target_id = fallback_model_id
+                        except Exception as fb_exc:
+                            self._last_error = f"Fallback yükleme hatası ({fallback_model_id}): {fb_exc}"
+                            self._release_cuda_memory()
+                            raise RuntimeError(
+                                f"GPU belleği yetersiz (CUDA OOM / fallback hatası: {target_id} -> {fallback_model_id}). "
+                                "Daha kısa bağlam veya VRAM temizliği sonrası yeniden deneyin."
+                            ) from fb_exc
                     else:
                         raise RuntimeError(
                             f"GPU belleği yetersiz (CUDA OOM / CPU-offload: {target_id}). "
@@ -508,7 +522,12 @@ class ModelManager:
                         ) from exc
                 else:
                     self._last_error = f"{type(exc).__name__}: {exc}"
+                    self._release_cuda_memory()
                     raise
+            except Exception as exc:
+                self._last_error = f"{type(exc).__name__}: {exc}"
+                self._release_cuda_memory()
+                raise
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             est_gb = self.estimate_model_memory(target_id)

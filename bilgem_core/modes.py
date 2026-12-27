@@ -104,6 +104,18 @@ _FENCED_CODE_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
 _THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", flags=re.IGNORECASE)
 _UNCLOSED_THINK_RE = re.compile(r"<think>[\s\S]*$", flags=re.IGNORECASE)
 _CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f]+")
+_CJK_FULLWIDTH_PUNCT_RE = re.compile(r"[\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\u3001\u3002]")
+_CJK_FULLWIDTH_TRANS = str.maketrans({
+    "\uff0c": ",",
+    "\u3001": ",",
+    "\u3002": ".",
+    "\uff1a": ":",
+    "\uff1b": ";",
+    "\uff01": "!",
+    "\uff1f": "?",
+    "\uff08": "(",
+    "\uff09": ")",
+})
 _META_LEAK_LINE_RE = re.compile(
     r"^(?:\*{0,2}(?:[iİ]nceleme\s+[sS]onucu|g[üu]venilmeyen\s+veri)\s*:?\*{0,2}\s*)+",
     flags=re.IGNORECASE | re.MULTILINE,
@@ -116,15 +128,20 @@ _FORBIDDEN_META_INLINE_RE = re.compile(
 
 def strip_cjk_characters(text: str) -> str:
     """
-    Çince (CJK) karakter sızıntısını (örn. '创作') anlık akışta ve nihai çıktıda kesin olarak engeller.
+    Çince (CJK) karakter sızıntısını (örn. '创作') ve tam genişlikli CJK noktalama işaretlerini
+    anlık akışta ve nihai çıktıda kesin olarak engeller.
     Türkçe karakterlere, Latin alfabesine ve kod bloklarına dokunmaz.
     """
     if not text:
         return ""
-    if not _CJK_CHAR_RE.search(text):
+    has_punct = bool(_CJK_FULLWIDTH_PUNCT_RE.search(text))
+    has_cjk = bool(_CJK_CHAR_RE.search(text))
+    if not has_cjk and not has_punct:
         return text
-    cleaned = _CJK_CHAR_RE.sub("", text)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = text.translate(_CJK_FULLWIDTH_TRANS) if has_punct else text
+    if has_cjk:
+        cleaned = _CJK_CHAR_RE.sub("", cleaned)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     return cleaned
 
 
@@ -371,6 +388,12 @@ def build_system_prompt(
         )
     else:
         prompt = base
+
+    if reasoning_level in ("medium", "high") and mode_name not in ("Hızlı Sohbet", "Sohbet"):
+        prompt += (
+            "\nDÜŞÜNME VERİMLİLİĞİ: İç düşünme (<think>) bloğunu yalnızca Türkçe, öz ve kısa tut "
+            "(gereksiz tekrar yapma); ardından doğrudan net, eksiksiz ve akıcı Türkçe yanıtını yaz."
+        )
 
     # Yanıt uzunluğu tercihi
     len_norm = (response_length or "balanced").strip().lower()

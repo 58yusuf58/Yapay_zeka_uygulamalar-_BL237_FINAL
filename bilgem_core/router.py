@@ -296,22 +296,24 @@ class BilgeIntentRouter:
         all_vecs: List[torch.Tensor] = []
         self._proto_slices = {}
         cursor = 0
-        for lbl in self.labels:
-            embs = self.embedder.encode_query(
-                INTENT_PROTOTYPES[lbl], convert_to_tensor=True, normalize_embeddings=True
-            )
-            if not isinstance(embs, torch.Tensor):
-                embs = torch.tensor(embs, dtype=torch.float32)
-            norms = embs.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-            embs = embs / norms
-            count = int(embs.shape[0])
-            self._proto_slices[lbl] = (cursor, cursor + count)
-            cursor += count
-            all_vecs.append(embs)
+        with torch.inference_mode():
+            for lbl in self.labels:
+                embs = self.embedder.encode_query(
+                    INTENT_PROTOTYPES[lbl], convert_to_tensor=True, normalize_embeddings=True
+                )
+                if not isinstance(embs, torch.Tensor):
+                    embs = torch.tensor(embs, dtype=torch.float32)
+                embs = embs.detach().to("cpu", dtype=torch.float32)
+                norms = embs.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+                embs = embs / norms
+                count = int(embs.shape[0])
+                self._proto_slices[lbl] = (cursor, cursor + count)
+                cursor += count
+                all_vecs.append(embs)
 
-            mean_v = embs.mean(dim=0, keepdim=True)
-            mean_norm = mean_v.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-            centroid_vecs.append(mean_v / mean_norm)
+                mean_v = embs.mean(dim=0, keepdim=True)
+                mean_norm = mean_v.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+                centroid_vecs.append(mean_v / mean_norm)
 
         self._proto_matrix = torch.cat(centroid_vecs, dim=0)
         self._all_proto_matrix = torch.cat(all_vecs, dim=0)
@@ -322,7 +324,12 @@ class BilgeIntentRouter:
         Çok dilli prototiplerde dil seyrelmesini azaltmak için sınıf merkezi (centroid) ve
         en yakın prototip kosinüs benzerliğinin eşit ağırlıklı ortalamasını alır.
         """
-        q_emb = self.embedder.encode_query([msg], convert_to_tensor=True, normalize_embeddings=True)
+        with torch.inference_mode():
+            q_emb = self.embedder.encode_query([msg], convert_to_tensor=True, normalize_embeddings=True)
+        if not isinstance(q_emb, torch.Tensor):
+            q_emb = torch.tensor(q_emb, dtype=torch.float32)
+        q_emb = q_emb.detach().to("cpu", dtype=torch.float32)
+        q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
         centroid_sims = self.embedder.similarity(q_emb, self._proto_matrix)[0].tolist()
         all_sims = self.embedder.similarity(q_emb, self._all_proto_matrix)[0].tolist()
 

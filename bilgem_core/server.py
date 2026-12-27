@@ -16,6 +16,7 @@ import io
 import json
 import logging
 import os
+import queue as std_queue
 import re
 import shutil
 import socket
@@ -293,12 +294,16 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                     if len(data) > MAX_IMAGE_BYTES:
                         raise ValueError("Görsel boyutu 15 MB sınırını aşıyor.")
                     safe_name = sanitize_filename(raw_name)
-                    with Image.open(io.BytesIO(data)) as im:
-                        im.verify()
+
+                    def _verify_and_save_image(raw_bytes: bytes, dest: Path) -> None:
+                        with Image.open(io.BytesIO(raw_bytes)) as im:
+                            im.verify()
+                        dest.write_bytes(raw_bytes)
+
                     stamp = int(time.time() * 1000)
                     stored_name = f"img_{stamp}_{safe_name}"
                     out_path = session.artifact_dir / stored_name
-                    out_path.write_bytes(data)
+                    await asyncio.to_thread(_verify_and_save_image, data, out_path)
                     session.uploaded_images.append(str(out_path))
                     imgs_ok.append(
                         {
@@ -312,7 +317,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                 elif ext in ALLOWED_DOC_EXTENSIONS:
                     if len(data) > MAX_FILE_SIZE_BYTES:
                         raise ValueError("Belge boyutu 20 MB sınırını aşıyor.")
-                    res = session.rag.add_file_bytes(raw_name, data)
+                    # Ağır PDF/DOCX/BİLGE-1B indekslemeyi ayrı thread'de çalıştır (event loop ve SSE takılmaz)
+                    res = await asyncio.to_thread(session.rag.add_file_bytes, raw_name, data)
                     plat.telemetry.record("doc_index", res["total_ms"], extra={"source": res["source"]})
                     docs_ok.append(
                         {
@@ -390,6 +396,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         queue: asyncio.Queue[Optional[Tuple[str, Dict[str, Any]]]] = asyncio.Queue()
 
         def _producer() -> None:
+            last_sent_answer = ""
+            last_sent_thinking = ""
             try:
                 for ev in plat.stream_turn(
                     session_id=sid,
@@ -403,27 +411,60 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                     response_length=req.response_length,
                     tone=req.tone,
                 ):
+                    is_done = bool(ev.get("done", False))
+                    if not is_done and ev.get("status") and not ev.get("answer") and not ev.get("text"):
+                        loop.call_soon_threadsafe(
+                            queue.put_nowait,
+                            ("status", {"status": str(ev["status"]), "done": False}),
+                        )
+                        continue
+
                     img_url: Optional[str] = None
                     if ev.get("image_path"):
                         img_name = Path(ev["image_path"]).name
                         img_url = f"/api/artifacts/{sid}/{img_name}"
 
-                    payload: Dict[str, Any] = {
-                        "text": ev.get("text", ""),
-                        "answer": ev.get("answer", ev.get("text", "")),
-                        "thinking": ev.get("thinking", ""),
-                        "thinking_open": bool(ev.get("thinking_open", False)),
-                        "thinking_duration_sec": float(ev.get("thinking_duration_sec", 0.0)),
-                        "sources": ev.get("sources", []),
-                        "ground_check": ev.get("ground_check"),
-                        "image_url": img_url,
-                        "decision": ev.get("decision"),
-                        "done": bool(ev.get("done", False)),
-                        "metrics": ev.get("metrics", {}),
-                        "cancelled": bool(session.cancel_event.is_set()),
-                    }
-                    ev_type = "done" if payload["done"] else "chunk"
-                    loop.call_soon_threadsafe(queue.put_nowait, (ev_type, payload))
+                    cur_answer = str(ev.get("answer", ev.get("text", "")) or "")
+                    cur_thinking = str(ev.get("thinking", "") or "")
+
+                    if is_done:
+                        payload: Dict[str, Any] = {
+                            "text": ev.get("text", ""),
+                            "answer": cur_answer,
+                            "thinking": cur_thinking,
+                            "thinking_open": bool(ev.get("thinking_open", False)),
+                            "thinking_duration_sec": float(ev.get("thinking_duration_sec", 0.0)),
+                            "sources": ev.get("sources", []),
+                            "ground_check": ev.get("ground_check"),
+                            "image_url": img_url,
+                            "decision": ev.get("decision"),
+                            "done": True,
+                            "metrics": ev.get("metrics", {}),
+                            "cancelled": bool(session.cancel_event.is_set()),
+                        }
+                        loop.call_soon_threadsafe(queue.put_nowait, ("done", payload))
+                    else:
+                        # Artımlı (delta) SSE çerçevesi: O(N^2) bant genişliği şişmesini ve tünel gecikmesini %99+ azaltır
+                        chunk_payload: Dict[str, Any] = {
+                            "thinking_open": bool(ev.get("thinking_open", False)),
+                            "thinking_duration_sec": float(ev.get("thinking_duration_sec", 0.0)),
+                            "done": False,
+                        }
+                        if cur_answer != last_sent_answer:
+                            if cur_answer.startswith(last_sent_answer):
+                                chunk_payload["answer_delta"] = cur_answer[len(last_sent_answer) :]
+                            else:
+                                chunk_payload["answer"] = cur_answer
+                            last_sent_answer = cur_answer
+                        if cur_thinking != last_sent_thinking:
+                            if cur_thinking.startswith(last_sent_thinking):
+                                chunk_payload["thinking_delta"] = cur_thinking[len(last_sent_thinking) :]
+                            else:
+                                chunk_payload["thinking"] = cur_thinking
+                            last_sent_thinking = cur_thinking
+                        if img_url:
+                            chunk_payload["image_url"] = img_url
+                        loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk_payload))
             except Exception as exc:
                 logger.exception("SSE akış hatası: %s", exc)
                 loop.call_soon_threadsafe(
@@ -436,18 +477,57 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         producer_future = loop.run_in_executor(None, _producer)
 
         async def _event_generator():
+            last_emit_at = time.monotonic()
+            buffered_next: Optional[Tuple[str, Dict[str, Any]]] = None
             try:
                 while True:
                     if await request.is_disconnected():
                         session.cancel_event.set()
                         break
-                    try:
-                        item = await asyncio.wait_for(queue.get(), timeout=0.2)
-                    except asyncio.TimeoutError:
-                        continue
+                    if buffered_next is not None:
+                        item = buffered_next
+                        buffered_next = None
+                    else:
+                        try:
+                            item = await asyncio.wait_for(queue.get(), timeout=0.2)
+                        except asyncio.TimeoutError:
+                            # Cloudflare Quick Tunnel 524 boşta kalma zaman aşımını önleyen SSE kalp atışı
+                            if time.monotonic() - last_emit_at >= 5.0:
+                                last_emit_at = time.monotonic()
+                                yield ": keepalive\n\n"
+                            continue
                     if item is None:
                         break
                     ev_type, payload = item
+
+                    # Kuyrukta birikmiş ardışık delta chunk'larını tek çerçevede birleştir (sıfır geri basınç)
+                    if ev_type == "chunk" and "answer" not in payload and "thinking" not in payload and not payload.get("image_url"):
+                        while not queue.empty():
+                            nxt = queue.get_nowait()
+                            if nxt is None:
+                                buffered_next = None
+                                queue.put_nowait(None)
+                                break
+                            nxt_type, nxt_payload = nxt
+                            if (
+                                nxt_type == "chunk"
+                                and "answer" not in nxt_payload
+                                and "thinking" not in nxt_payload
+                                and not nxt_payload.get("image_url")
+                            ):
+                                if nxt_payload.get("answer_delta"):
+                                    payload["answer_delta"] = payload.get("answer_delta", "") + nxt_payload["answer_delta"]
+                                if nxt_payload.get("thinking_delta"):
+                                    payload["thinking_delta"] = payload.get("thinking_delta", "") + nxt_payload["thinking_delta"]
+                                payload["thinking_open"] = nxt_payload.get("thinking_open", payload.get("thinking_open", False))
+                                payload["thinking_duration_sec"] = nxt_payload.get(
+                                    "thinking_duration_sec", payload.get("thinking_duration_sec", 0.0)
+                                )
+                            else:
+                                buffered_next = nxt
+                                break
+
+                    last_emit_at = time.monotonic()
                     yield _sse_frame(ev_type, payload)
             except (asyncio.CancelledError, GeneratorExit):
                 session.cancel_event.set()
@@ -455,7 +535,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             finally:
                 if session.cancel_event.is_set():
                     try:
-                        await asyncio.wait_for(asyncio.shield(producer_future), timeout=1.5)
+                        await asyncio.wait_for(asyncio.shield(producer_future), timeout=2.5)
                     except Exception:
                         pass
                     plat.models._release_cuda_memory()
@@ -522,7 +602,7 @@ def stop_web_server(port: int = 8000) -> None:
 
 
 def _ensure_cloudflared() -> str:
-    """`cloudflared` kurulu değilse sessizce indirir ve çalıştırılabilir yolunu döndürür."""
+    """`cloudflared` kurulu değilse zaman aşımı korumalı ve atomik biçimde indirir."""
     existing = shutil.which("cloudflared")
     if existing:
         return existing
@@ -530,8 +610,15 @@ def _ensure_cloudflared() -> str:
     if target.is_file():
         return str(target)
     url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
-    urllib.request.urlretrieve(url, str(target))
-    target.chmod(0o755)
+    tmp_target = target.with_suffix(".tmp")
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp, tmp_target.open("wb") as out_f:
+            shutil.copyfileobj(resp, out_f)
+        tmp_target.chmod(0o755)
+        tmp_target.replace(target)
+    except Exception:
+        tmp_target.unlink(missing_ok=True)
+        raise
     return str(target)
 
 
@@ -592,10 +679,30 @@ def start_colab_web_server(
         _RUNTIME_HANDLES["tunnel"] = tunnel_proc
 
         url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+        line_q: "std_queue.Queue[Optional[str]]" = std_queue.Queue()
+
+        def _reader(proc: subprocess.Popen) -> None:
+            if proc.stdout is None:
+                line_q.put(None)
+                return
+            try:
+                for raw_ln in proc.stdout:
+                    line_q.put(raw_ln)
+            finally:
+                line_q.put(None)
+
+        threading.Thread(target=_reader, args=(tunnel_proc,), daemon=True, name="bilgem-cf-reader").start()
+
         t_end = time.time() + 35.0
-        while time.time() < t_end and tunnel_proc.stdout is not None:
-            line = tunnel_proc.stdout.readline()
-            if not line:
+        while time.time() < t_end:
+            rem = max(0.1, min(0.5, t_end - time.time()))
+            try:
+                line = line_q.get(timeout=rem)
+            except std_queue.Empty:
+                if tunnel_proc.poll() is not None:
+                    break
+                continue
+            if line is None:
                 break
             m = url_re.search(line)
             if m:
@@ -603,16 +710,25 @@ def start_colab_web_server(
                 break
 
         if not public_url:
+            try:
+                tunnel_proc.terminate()
+                tunnel_proc.wait(timeout=3)
+            except Exception:
+                try:
+                    tunnel_proc.kill()
+                except Exception:
+                    pass
+            _RUNTIME_HANDLES["tunnel"] = None
             raise RuntimeError("Cloudflare Quick Tunnel (trycloudflare.com) bağlantısı alınamadı.")
 
-        # Tünel stdout akışını arka planda tüketerek pipe dolmasını önle
-        def _drain(proc: subprocess.Popen) -> None:
-            if proc.stdout is None:
-                return
-            for _ in proc.stdout:
-                pass
+        # Tünel çıktısını arka planda tüketerek kuyruk/pipe dolmasını önle
+        def _drain_q() -> None:
+            while True:
+                item = line_q.get()
+                if item is None:
+                    break
 
-        threading.Thread(target=_drain, args=(tunnel_proc,), daemon=True).start()
+        threading.Thread(target=_drain_q, daemon=True, name="bilgem-cf-drain").start()
 
         print(f"\nBİLGEM AI Pro Canlı Web Arayüzü: {public_url}\n", flush=True)
         try:

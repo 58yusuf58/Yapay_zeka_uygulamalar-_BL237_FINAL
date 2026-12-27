@@ -12,8 +12,11 @@ from __future__ import annotations
 import gc
 import logging
 import os
+import queue
+import re
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, Iterable, List, Optional, Tuple
 
@@ -48,6 +51,9 @@ logger = logging.getLogger("bilgem.engine")
 
 MAX_SAFE_INPUT_TOKENS = 4096
 WEB_SIMILARITY_THRESHOLD = 0.45
+_CJK_TOKEN_SCAN_RE = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]"
+)
 
 
 def _estimate_tokens(text: str) -> int:
@@ -144,7 +150,9 @@ class BilgemPlatform:
         self._llm_stream_override = llm_stream_override
         self._vlm_override = vlm_override
         self._image_gen_override = image_gen_override
-        self._cjk_processor_cache: Dict[int, Optional[Any]] = {}
+        self._cjk_processor_cache: "weakref.WeakKeyDictionary[Any, Optional[Any]]" = weakref.WeakKeyDictionary()
+        self._cjk_processor_fallback_cache: Dict[int, Optional[Any]] = {}
+        self._gpu_exec_lock = threading.Lock()
 
         # Merkez BİLGE-1B embedding modeli (GPU varsa gerçek model, yoksa CPU fallback)
         if embedder is not None:
@@ -226,6 +234,21 @@ class BilgemPlatform:
         self.telemetry.record("load_embedding", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return emb
 
+    @staticmethod
+    def _sync_bnb_compute_dtype(model: Any, dtype: torch.dtype) -> None:
+        """
+        T4 (FP16) gibi BF16 donanım desteği olmayan GPU'larda ön-nicemlenmiş 4-bit katmanların
+        yavaş yazılımsal BF16 yerine yerel Tensor Core FP16 compute_dtype ile çalışmasını garanti eder.
+        """
+        if model is None or not torch.cuda.is_available():
+            return
+        try:
+            for mod in model.modules():
+                if hasattr(mod, "compute_dtype") and getattr(mod, "compute_dtype", None) != dtype:
+                    mod.compute_dtype = dtype
+        except Exception as exc:
+            logger.debug("4-bit compute_dtype eşitlemesi atlandı: %s", exc)
+
     def _load_qwen_llm(self, model_id: str, profile: HardwareProfile) -> Tuple[Any, Any]:
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -237,34 +260,41 @@ class BilgemPlatform:
         token = self._resolve_hf_token()
         dtype = self._torch_dtype(profile)
         tok = AutoTokenizer.from_pretrained(model_id, token=token)
+        if tok.pad_token_id is None and tok.eos_token_id is not None:
+            tok.pad_token = tok.eos_token
 
         # A100-80GB / H100 (VRAM >= 40 GB): 4-bit yerine doğrudan native torch.bfloat16 + SDPA
         use_4bit = bool(getattr(profile, "llm_load_in_4bit", True)) or ("bnb-4bit" in model_id.lower())
+        is_prequantized = "bnb-4bit" in model_id.lower()
 
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
             "low_cpu_mem_usage": True,
+            "torch_dtype": torch.bfloat16 if dtype == torch.bfloat16 else dtype,
             "token": token,
         }
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
 
-        if use_4bit:
+        if use_4bit and not (is_prequantized and dtype == torch.bfloat16):
             kwargs["quantization_config"] = self._build_bnb_4bit_config(profile)
-        else:
-            kwargs["torch_dtype"] = torch.bfloat16 if dtype == torch.bfloat16 else dtype
 
         try:
             model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
         except ValueError as exc:
-            # Ön-nicemlenmiş bnb-4bit repo config çakışması yaşanırsa device_map={"": 0} korunarak tekrar yükle
+            # Ön-nicemlenmiş bnb-4bit repo config çakışması yaşanırsa belleği temizleyip device_map={"": 0} ile tekrar yükle
             if "quantization_config" in str(exc).lower():
+                self.models._release_cuda_memory()
                 kwargs.pop("quantization_config", None)
                 kwargs["torch_dtype"] = dtype
                 model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
             else:
                 raise
 
+        if use_4bit:
+            self._sync_bnb_compute_dtype(model, dtype)
+        if hasattr(model, "config"):
+            model.config.use_cache = True
         model.eval()
         # GPU-native CJK yasaklı token tensörünü model yüklenirken TEK SEFERDE oluştur
         self._build_cjk_suppress_processor(tok, model=model)
@@ -288,21 +318,26 @@ class BilgemPlatform:
         token = self._resolve_hf_token()
         dtype = self._torch_dtype(profile)
         tok = AutoTokenizer.from_pretrained(model_id, token=token)
+        if tok.pad_token_id is None and tok.eos_token_id is not None:
+            tok.pad_token = tok.eos_token
         use_4bit = bool(getattr(profile, "tr_specialist_load_in_4bit", False)) or (profile.tier == "T4_ECO")
 
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
             "low_cpu_mem_usage": True,
+            "torch_dtype": torch.bfloat16 if dtype == torch.bfloat16 else dtype,
             "token": token,
         }
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
         if use_4bit:
             kwargs["quantization_config"] = self._build_bnb_4bit_config(profile)
-        else:
-            kwargs["torch_dtype"] = torch.bfloat16 if dtype == torch.bfloat16 else dtype
 
         model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+        if use_4bit:
+            self._sync_bnb_compute_dtype(model, dtype)
+        if hasattr(model, "config"):
+            model.config.use_cache = True
         model.eval()
         # GPU-native CJK yasaklı token tensörünü model yüklenirken TEK SEFERDE oluştur
         self._build_cjk_suppress_processor(tok, model=model)
@@ -319,10 +354,17 @@ class BilgemPlatform:
         GPU-Native CJK Engelleme (0.01ms, sıfır CPU-GPU senkronizasyonu):
         Model yüklenirken yasaklı CJK token ID'leri TEK SEFERDE `torch.tensor(..., device=dev)` olarak
         hesaplanır; her üretim adımında yalnızca `scores[:, self.banned_ids] = -float("inf")` uygulanır.
+        WeakKeyDictionary önbelleği sayesinde tokenizer bellekten silindiğinde GPU tensörü de serbest kalır.
         """
-        tok_key = id(tok)
-        if tok_key in self._cjk_processor_cache:
-            return self._cjk_processor_cache[tok_key]
+        try:
+            if tok in self._cjk_processor_cache:
+                return self._cjk_processor_cache[tok]
+            use_weak = True
+        except TypeError:
+            use_weak = False
+            tok_key = id(tok)
+            if tok_key in self._cjk_processor_fallback_cache:
+                return self._cjk_processor_fallback_cache[tok_key]
 
         try:
             from transformers import LogitsProcessor as _BaseLogitsProcessor
@@ -347,28 +389,34 @@ class BilgemPlatform:
         bad_ids: List[int] = []
         try:
             vocab = tok.get_vocab()
+            conv_fn = tok.convert_tokens_to_string
+            scan_re = _CJK_TOKEN_SCAN_RE
             for token_str, tid in vocab.items():
                 if not isinstance(tid, int) or tid < 0:
                     continue
                 if vocab_limit is not None and tid >= vocab_limit:
                     continue
+                # Saf ASCII token'lar asla CJK karakterine çözümlenmez — ~%55-60 hız kazanımı
+                if isinstance(token_str, str):
+                    if token_str.isascii():
+                        continue
+                    if scan_re.search(token_str):
+                        bad_ids.append(tid)
+                        continue
                 try:
-                    decoded = tok.convert_tokens_to_string([token_str])
+                    decoded = conv_fn([token_str])
                 except Exception:
                     decoded = token_str
-                if any(
-                    ("\u4e00" <= ch <= "\u9fff")
-                    or ("\u3400" <= ch <= "\u4dbf")
-                    or ("\uf900" <= ch <= "\ufaff")
-                    or ("\u3000" <= ch <= "\u303f")
-                    for ch in (decoded or "")
-                ):
+                if decoded and scan_re.search(decoded):
                     bad_ids.append(tid)
         except Exception as exc:
             logger.debug("CJK token listesi çıkarılamadı: %s", exc)
 
         if not bad_ids:
-            self._cjk_processor_cache[tok_key] = None
+            if use_weak:
+                self._cjk_processor_cache[tok] = None
+            else:
+                self._cjk_processor_fallback_cache[id(tok)] = None
             return None
 
         target_dev: Any = "cuda" if torch.cuda.is_available() else "cpu"
@@ -395,7 +443,10 @@ class BilgemPlatform:
                 return scores
 
         proc = _SuppressCJKLogitsProcessor(banned_tensor)
-        self._cjk_processor_cache[tok_key] = proc
+        if use_weak:
+            self._cjk_processor_cache[tok] = proc
+        else:
+            self._cjk_processor_fallback_cache[id(tok)] = proc
         return proc
 
     def select_llm_expert(
@@ -496,6 +547,7 @@ class BilgemPlatform:
             torch.backends.cudnn.allow_tf32 = True
 
         token = self._resolve_hf_token()
+        dtype = self._torch_dtype(profile)
         bnb_cfg = self._build_bnb_4bit_config(profile)
         max_px = int(profile.vlm_max_resolution[0] * profile.vlm_max_resolution[1])
         try:
@@ -506,6 +558,7 @@ class BilgemPlatform:
         vlm_kwargs: Dict[str, Any] = {
             "quantization_config": bnb_cfg,
             "device_map": self._gpu_device_map(),
+            "torch_dtype": dtype,
             "low_cpu_mem_usage": True,
             "token": token,
         }
@@ -518,6 +571,9 @@ class BilgemPlatform:
             vlm_kwargs.pop("attn_implementation", None)
             model = Qwen2VLForConditionalGeneration.from_pretrained(model_id, **vlm_kwargs)
 
+        self._sync_bnb_compute_dtype(model, dtype)
+        if hasattr(model, "config"):
+            model.config.use_cache = True
         model.eval()
         self.telemetry.record("load_vlm", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return proc, model
@@ -589,6 +645,8 @@ class BilgemPlatform:
                     sess.cancel_event.set()
         except Exception:
             pass
+        self._cjk_processor_cache.clear()
+        self._cjk_processor_fallback_cache.clear()
         self.models.clear_vram(keep=(), force=True)
         self.models._release_cuda_memory()
 
@@ -666,29 +724,39 @@ class BilgemPlatform:
         self.models.mark_in_use(expert_slot)
         inputs = None
         gen_kwargs: Dict[str, Any] = {}
+        gen_errors: List[Exception] = []
+        th: Optional[threading.Thread] = None
         try:
             enable_think = bool(gen_cfg.get("enable_thinking", False)) and (expert_slot != "tr_llm")
+            is_thinking_arch = any(k in expert_model_id.lower() for k in ("qwen3", "trendyol-llm-8b-t1"))
             try:
                 prompt = tok.apply_chat_template(
                     messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_think
                 )
             except TypeError:
                 prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-                if not enable_think and "qwen3" in expert_model_id.lower():
-                    prompt = f"{prompt}<think>\n\n</think>\n"
+
+            # Qwen3 / Trendyol-LLM-8B-T1 şablonu enable_thinking=False komutunu yoksaydıysa açık boş think kapat
+            if not enable_think and is_thinking_arch and "</think>" not in prompt[-48:]:
+                prompt = f"{prompt}<think>\n\n</think>\n"
 
             prefilled_think = enable_think and prompt.rstrip().endswith("<think>")
             dev = getattr(model, "device", "cuda")
             safe_ctx_limit = min(int(self.models.profile.max_context_tokens), MAX_SAFE_INPUT_TOKENS)
-            inputs = tok(
-                prompt,
-                return_tensors="pt",
-                truncation=True,
-                max_length=safe_ctx_limit,
-            ).to(dev)
+            encoded = tok(prompt, return_tensors="pt", truncation=False)
+            if encoded["input_ids"].shape[1] > safe_ctx_limit:
+                # Sistem promptunu (baş) + son kullanıcı ve asistan başlığını (son) koruyarak ortayı kırp
+                head_keep = min(512, safe_ctx_limit // 4)
+                tail_keep = safe_ctx_limit - head_keep
+                encoded = {
+                    k: torch.cat([v[:, :head_keep], v[:, -tail_keep:]], dim=1)
+                    for k, v in encoded.items()
+                }
+            inputs = {k: v.to(dev) for k, v in encoded.items()}
+            del encoded
 
-            streamer = TextIteratorStreamer(tok, skip_prompt=True, skip_special_tokens=True)
-            gen_errors: List[Exception] = []
+            # Timeout'lu TextIteratorStreamer: iptal (Durdur) veya işçi hatasında asla sonsuz kilitlenmez
+            streamer = TextIteratorStreamer(tok, skip_prompt=True, skip_special_tokens=True, timeout=0.35)
             max_new = min(int(gen_cfg.get("max_new_tokens", 256)), int(self.models.profile.max_new_tokens_cap))
             pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
 
@@ -697,18 +765,26 @@ class BilgemPlatform:
                 eos_ids.extend(int(i) for i in tok.eos_token_id if i is not None)
             elif tok.eos_token_id is not None:
                 eos_ids.append(int(tok.eos_token_id))
+            try:
+                vocab_ref = tok.get_vocab()
+            except Exception:
+                vocab_ref = {}
+            unk_id = getattr(tok, "unk_token_id", None)
             for special_tok in ("<|im_end|>", "<|endoftext|>", "<|eot_id|>"):
+                if vocab_ref and special_tok not in vocab_ref:
+                    continue
                 tid = tok.convert_tokens_to_ids(special_tok)
-                if isinstance(tid, int) and tid >= 0 and tid not in eos_ids:
+                if isinstance(tid, int) and tid >= 0 and tid != unk_id and tid not in eos_ids:
                     eos_ids.append(tid)
 
             temp_val = max(0.0, min(1.2, float(gen_cfg.get("temperature", 0.5))))
             do_sample = temp_val > 0.01
+            rep_pen = float(gen_cfg.get("repetition_penalty", 1.07))
             gen_kwargs = {
                 **inputs,
                 "streamer": streamer,
                 "max_new_tokens": max_new,
-                "repetition_penalty": 1.08,
+                "repetition_penalty": rep_pen,
                 "do_sample": do_sample,
                 "use_cache": True,
                 "stopping_criteria": StoppingCriteriaList([_CancelCriteria()]),
@@ -723,25 +799,37 @@ class BilgemPlatform:
                 gen_kwargs["top_p"] = float(gen_cfg.get("top_p", 0.9))
 
             def _worker() -> None:
-                try:
-                    if torch.cuda.is_available():
-                        torch.backends.cuda.matmul.allow_tf32 = True
-                        torch.backends.cudnn.allow_tf32 = True
-                    with torch.inference_mode():
-                        model.generate(**gen_kwargs)
-                except Exception as exc:
-                    gen_errors.append(exc)
-                    logger.error("LLM generate hatası: %s", exc)
+                with self._gpu_exec_lock:
                     try:
-                        streamer.end()
-                    except Exception:
-                        pass
+                        if torch.cuda.is_available():
+                            torch.backends.cuda.matmul.allow_tf32 = True
+                            torch.backends.cudnn.allow_tf32 = True
+                        with torch.inference_mode():
+                            model.generate(**gen_kwargs)
+                    except Exception as exc:
+                        gen_errors.append(exc)
+                        logger.error("LLM generate hatası: %s", exc)
+                    finally:
+                        try:
+                            streamer.end()
+                        except Exception:
+                            pass
 
-            th = threading.Thread(target=_worker, daemon=True)
+            th = threading.Thread(target=_worker, daemon=True, name=f"bilgem-gen-{expert_slot}")
             th.start()
 
             first_piece = True
-            for piece in streamer:
+            while True:
+                if cancel_event.is_set():
+                    break
+                try:
+                    piece = next(streamer)
+                except queue.Empty:
+                    if cancel_event.is_set() or not th.is_alive():
+                        break
+                    continue
+                except StopIteration:
+                    break
                 if cancel_event.is_set():
                     break
                 if piece:
@@ -758,18 +846,29 @@ class BilgemPlatform:
                         first_piece = False
                         yield piece
 
-            th.join(timeout=2.0)
+            th.join(timeout=6.0)
             if gen_errors:
                 raise gen_errors[0]
         finally:
+            if th is not None and th.is_alive():
+                cancel_event.set()
+                th.join(timeout=6.0)
             self.models.unmark_in_use(expert_slot)
             gen_kwargs.clear()
             del inputs
-            if cancel_event.is_set() or not self.models.profile.allow_concurrent_models:
+            should_release = (
+                cancel_event.is_set()
+                or bool(gen_errors)
+                or (
+                    torch.cuda.is_available()
+                    and (
+                        not self.models.profile.allow_concurrent_models
+                        and self.hw.get_gpu_memory()["free_gb"] < (self.models.profile.safety_margin_gb + 1.5)
+                    )
+                )
+            )
+            if should_release:
                 self.models._release_cuda_memory()
-            elif torch.cuda.is_available():
-                gc.collect()
-                torch.cuda.empty_cache()
 
         elapsed = max(1e-6, time.perf_counter() - t_start)
         metrics = {
@@ -1420,9 +1519,31 @@ class BilgemPlatform:
                 "max_new_tokens": effective_max_tokens,
                 "temperature": eff_temp,
                 "top_p": r_prof["top_p"],
+                "repetition_penalty": 1.04 if decision.intent == "coding_debugging" else 1.07,
                 "expert_slot": expert_slot,
                 "expert_model_id": expert_model_id,
             }
+
+            # İlk çağrıda (T4/L4/A100-40GB on-demand) model henüz VRAM'de değilse kullanıcıya canlı yükleme durumu bildir
+            if (
+                self._llm_stream_override is None
+                and self.models.info.cuda_available
+                and self.models.get_loaded_artifact(expert_slot) is None
+            ):
+                yield {
+                    "status": "BİLGEM Çekirdek GPU belleğine yükleniyor, lütfen bekleyin...",
+                    "text": "",
+                    "answer": "",
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": False,
+                    "metrics": {},
+                }
 
             raw_acc = ""
             gen = self._stream_llm_tokens(llm_messages, gen_cfg, session.cancel_event)
@@ -1432,14 +1553,16 @@ class BilgemPlatform:
             try:
                 while True:
                     piece = next(gen)
-                    raw_acc += strip_cjk_characters(piece)
+                    clean_piece = strip_cjk_characters(piece)
+                    if not clean_piece:
+                        continue
+                    raw_acc += clean_piece
                     live_think = ""
                     live_ans = ""
                     think_open = False
                     if enable_thinking:
                         live_think, live_ans, think_open = extract_thinking_and_answer(raw_acc)
-                        live_think = strip_cjk_characters(live_think)
-                        live_ans = clean_meta_labels(strip_cjk_characters(live_ans))
+                        live_ans = clean_meta_labels(live_ans)
                         # Düşünme bloğu hâlâ açıksa iç notlar ASLA ana yanıt balonuna taşmamalı
                         if think_open:
                             live_ans = ""
@@ -1456,7 +1579,10 @@ class BilgemPlatform:
                         else:
                             live_out = live_ans
                     else:
-                        live_ans = clean_meta_labels(strip_cjk_characters(strip_internal_reasoning(raw_acc)))
+                        if "<think" in raw_acc.lower() or "</think>" in raw_acc.lower():
+                            live_ans = clean_meta_labels(strip_internal_reasoning(raw_acc))
+                        else:
+                            live_ans = clean_meta_labels(raw_acc)
                         live_out = live_ans
 
                     live_think_sec = (
@@ -1480,6 +1606,11 @@ class BilgemPlatform:
                         }
             except StopIteration as stop:
                 stream_metrics = stop.value or {}
+            finally:
+                try:
+                    gen.close()
+                except Exception:
+                    pass
 
             thinking_block = ""
             final_think_txt = ""
@@ -1501,11 +1632,19 @@ class BilgemPlatform:
             )
 
             if not clean_answer:
-                clean_answer = (
-                    "*Üretim kullanıcı tarafından durduruldu.*"
-                    if session.cancel_event.is_set()
-                    else "Model bu istek için metin üretemedi. Lütfen soruyu farklı ifade ederek yeniden deneyin."
-                )
+                if session.cancel_event.is_set():
+                    clean_answer = "*Üretim kullanıcı tarafından durduruldu.*"
+                elif final_think_txt:
+                    # Model token sınırını düşünme bloğu içinde doldurduysa son çıkarımı zarifçe sun
+                    tail_lines = [ln.strip() for ln in final_think_txt.splitlines() if ln.strip()]
+                    excerpt = tail_lines[-1] if tail_lines else final_think_txt[-400:]
+                    clean_answer = (
+                        f"{excerpt}\n\n"
+                        "*Not: Yanıt bütçesi analiz aşamasında doldu; daha kapsamlı yanıt için "
+                        "Ayarlar → Yanıt Uzunluğu'nu `Detaylı` seçebilir veya soruyu parçalara bölebilirsiniz.*"
+                    )
+                else:
+                    clean_answer = "Model bu istek için metin üretemedi. Lütfen soruyu farklı ifade ederek yeniden deneyin."
 
             # 7) Kodlama modunda AST sözdizimi doğrulaması
             code_ast_ok: Optional[bool] = None

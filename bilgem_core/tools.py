@@ -8,11 +8,12 @@ Doğrulanabilir Yardımcı Araçlar:
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import logging
 import math
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -360,68 +361,98 @@ class WebResearchTool:
         errors: List[str] = []
         target_n = max(4, min(6, int(max_results)))
 
-        # 1) DuckDuckGo (`ddgs` veya `duckduckgo_search`) — güncel haberler, kur, hava durumu için öncelikli
-        try:
+        # 1) DuckDuckGo ve 2) Türkçe Wikipedia aramalarını paralel ve kesin zaman aşımıyla çalıştır
+        #    (DDGS rate-limit veya ağ gecikmesinde sohbet akışının takılmasını önler)
+        def _query_ddgs() -> Tuple[List[Dict[str, Any]], Optional[str]]:
+            items: List[Dict[str, Any]] = []
             try:
-                from ddgs import DDGS
-            except ImportError:
-                from duckduckgo_search import DDGS  # type: ignore
-            with DDGS() as ddgs:
-                for item in ddgs.text(q, region="tr-tr", max_results=target_n) or []:
-                    body = re.sub(r"\s+", " ", (item.get("body") or "")).strip()
-                    title = (item.get("title") or "Web Kaynağı").strip()
-                    href = (item.get("href") or item.get("url") or "").strip()
-                    if len(body) >= 25 and (not href or href not in seen_urls):
-                        if href:
-                            seen_urls.add(href)
-                        results.append({
-                            "source": title,
-                            "url": href,
-                            "text": body[:1200],
-                            "reliability": score_domain_reliability(href),
-                            "origin_type": "live_web",
-                        })
-        except Exception as exc:
-            errors.append(f"DDGS erişim hatası: {type(exc).__name__}")
+                try:
+                    from ddgs import DDGS
+                except ImportError:
+                    from duckduckgo_search import DDGS  # type: ignore
+                ddgs_timeout = int(max(3, math.ceil(self.timeout_sec)))
+                try:
+                    ddgs_ctx = DDGS(timeout=ddgs_timeout)
+                except TypeError:
+                    ddgs_ctx = DDGS()
+                with ddgs_ctx as ddgs:
+                    for item in ddgs.text(q, region="tr-tr", max_results=target_n) or []:
+                        body = re.sub(r"\s+", " ", (item.get("body") or "")).strip()
+                        title = (item.get("title") or "Web Kaynağı").strip()
+                        href = (item.get("href") or item.get("url") or "").strip()
+                        if len(body) >= 25:
+                            items.append({
+                                "source": title,
+                                "url": href,
+                                "text": body[:1200],
+                                "reliability": score_domain_reliability(href),
+                                "origin_type": "live_web",
+                            })
+                return items, None
+            except Exception as exc:
+                return items, f"DDGS erişim hatası: {type(exc).__name__}"
 
-        # 2) Türkçe Wikipedia API (ansiklopedik doğrulama ve yedek)
+        def _query_wikipedia() -> Tuple[List[Dict[str, Any]], Optional[str]]:
+            items: List[Dict[str, Any]] = []
+            try:
+                resp = httpx.get(
+                    "https://tr.wikipedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "generator": "search",
+                        "gsrsearch": q,
+                        "gsrlimit": max(2, min(4, target_n)),
+                        "prop": "extracts|info",
+                        "inprop": "url",
+                        "exintro": 1,
+                        "explaintext": 1,
+                        "exchars": 1200,
+                        "format": "json",
+                        "utf8": 1,
+                    },
+                    headers={"User-Agent": "BilgemAI/5.5"},
+                    timeout=self.timeout_sec,
+                    follow_redirects=True,
+                )
+                if resp.status_code == 200:
+                    pages = resp.json().get("query", {}).get("pages", {})
+                    for p in sorted(pages.values(), key=lambda x: x.get("index", 999)):
+                        ext = re.sub(r"\s+", " ", (p.get("extract") or "")).strip()
+                        url = (p.get("fullurl") or "").strip()
+                        if len(ext) >= 35:
+                            items.append({
+                                "source": f"Wikipedia: {p.get('title', 'Wikipedia')}",
+                                "url": url,
+                                "text": ext[:1200],
+                                "reliability": score_domain_reliability(url),
+                                "origin_type": "encyclopedia",
+                            })
+                return items, None
+            except Exception as exc:
+                return items, f"Wikipedia erişim hatası: {type(exc).__name__}"
+
+        hard_timeout = max(2.5, float(self.timeout_sec) + 1.5)
+        pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bilgem-web")
         try:
-            resp = httpx.get(
-                "https://tr.wikipedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "generator": "search",
-                    "gsrsearch": q,
-                    "gsrlimit": max(2, min(4, target_n)),
-                    "prop": "extracts|info",
-                    "inprop": "url",
-                    "exintro": 1,
-                    "explaintext": 1,
-                    "exchars": 1200,
-                    "format": "json",
-                    "utf8": 1,
-                },
-                headers={"User-Agent": "BilgemAI/5.4"},
-                timeout=self.timeout_sec,
-                follow_redirects=True,
-            )
-            if resp.status_code == 200:
-                pages = resp.json().get("query", {}).get("pages", {})
-                for p in sorted(pages.values(), key=lambda x: x.get("index", 999)):
-                    ext = re.sub(r"\s+", " ", (p.get("extract") or "")).strip()
-                    url = (p.get("fullurl") or "").strip()
-                    if len(ext) >= 35 and (not url or url not in seen_urls):
-                        if url:
-                            seen_urls.add(url)
-                        results.append({
-                            "source": f"Wikipedia: {p.get('title', 'Wikipedia')}",
-                            "url": url,
-                            "text": ext[:1200],
-                            "reliability": score_domain_reliability(url),
-                            "origin_type": "encyclopedia",
-                        })
-        except Exception as exc:
-            errors.append(f"Wikipedia erişim hatası: {type(exc).__name__}")
+            f_ddgs = pool.submit(_query_ddgs)
+            f_wiki = pool.submit(_query_wikipedia)
+            for label, fut in (("DDGS", f_ddgs), ("Wikipedia", f_wiki)):
+                try:
+                    found, err = fut.result(timeout=hard_timeout)
+                    if err:
+                        errors.append(err)
+                    for item in found:
+                        href = item.get("url") or ""
+                        if not href or href not in seen_urls:
+                            if href:
+                                seen_urls.add(href)
+                            results.append(item)
+                except FuturesTimeoutError:
+                    errors.append(f"{label} zaman aşımı ({hard_timeout:.1f}s)")
+                except Exception as exc:
+                    errors.append(f"{label} erişim hatası: {type(exc).__name__}")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         return {
             "online": len(results) > 0,

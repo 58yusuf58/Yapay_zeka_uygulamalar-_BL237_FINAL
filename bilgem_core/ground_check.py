@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any, List, Sequence
 
+import torch
+
 from bilgem_core.rag import tokenize_bm25
 from bilgem_core.router import LocalBilgeEmbedder
 from bilgem_core.schemas import ClaimVerification, GroundCheckReport, SearchResult
@@ -71,9 +73,10 @@ class BilgeGroundChecker:
             )
 
         src_texts = [s.text for s in sources]
-        c_embs = self.embedder.encode_query(claims, convert_to_tensor=True, normalize_embeddings=True)
-        s_embs = self.embedder.encode_document(src_texts, convert_to_tensor=True, normalize_embeddings=True)
-        sim_matrix = self.embedder.similarity(c_embs, s_embs).tolist()
+        with torch.inference_mode():
+            c_embs = self.embedder.encode_query(claims, convert_to_tensor=True, normalize_embeddings=True)
+            s_embs = self.embedder.encode_document(src_texts, convert_to_tensor=True, normalize_embeddings=True)
+            sim_matrix = self.embedder.similarity(c_embs, s_embs).tolist()
 
         src_tok_sets = [set(tokenize_bm25(t)) for t in src_texts]
         verifications: List[ClaimVerification] = []

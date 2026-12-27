@@ -478,9 +478,19 @@
   /* ------------------------------------------------------------------------
      API Sağlık Durumu, Oturum ve Sohbet Geçmişi Senkronizasyonu
      ------------------------------------------------------------------------ */
+  async function fetchWithTimeout(url, options, timeoutMs) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs || 8000);
+    try {
+      return await fetch(url, Object.assign({}, options || {}, { signal: ctrl.signal }));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function refreshHealth() {
     try {
-      const resp = await fetch("/api/health", { cache: "no-store" });
+      const resp = await fetchWithTimeout("/api/health", { cache: "no-store" }, 8000);
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       const data = await resp.json();
       el.statusDot.classList.remove("busy");
@@ -499,7 +509,7 @@
 
   async function allocateBackendSession() {
     try {
-      const resp = await fetch("/api/session", { method: "POST" });
+      const resp = await fetchWithTimeout("/api/session", { method: "POST" }, 8000);
       const data = await resp.json();
       return data.session_id || "sess_" + Date.now();
     } catch (_) {
@@ -1187,6 +1197,7 @@
       const reader = resp.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
+      let receivedDoneEvent = false;
 
       const paintBufferedFrame = (isFinal) => {
         rafId = null;
@@ -1252,10 +1263,24 @@
       };
 
       const handleEvent = (evType, data) => {
+        if (evType === "status" && data && data.status) {
+          if (slot && slot.typingEl) {
+            let stEl = slot.typingEl.querySelector(".typing-status");
+            if (!stEl) {
+              stEl = document.createElement("span");
+              stEl.className = "typing-status";
+              slot.typingEl.appendChild(stEl);
+            }
+            stEl.textContent = " " + String(data.status);
+          }
+          return;
+        }
+
         // İlk token, düşünme, görsel veya hata geldiği an yükleniyor noktalarını DOM'dan tamamen sil
         removeTypingIndicator(slot);
 
         if (evType === "error") {
+          receivedDoneEvent = true;
           cancelScheduledRender();
           finalAnswerRaw = `**Hata:** ${data.detail || "Bilinmeyen hata"}`;
           renderMarkdownInto(slot.mdEl, finalAnswerRaw, { highlight: true });
@@ -1263,17 +1288,32 @@
           return;
         }
 
-        if (data.thinking) {
-          finalThinking = data.thinking;
-          pendingThinking = data.thinking;
+        if (data.thinking_delta) {
+          finalThinking += String(data.thinking_delta);
+          pendingThinking = finalThinking;
           pendingThinkingOpen = Boolean(data.thinking_open);
           pendingThinkSec = Number(data.thinking_duration_sec || 0);
+        } else if (data.thinking) {
+          finalThinking = String(data.thinking);
+          pendingThinking = finalThinking;
+          pendingThinkingOpen = Boolean(data.thinking_open);
+          pendingThinkSec = Number(data.thinking_duration_sec || 0);
+        } else if (data.thinking_open !== undefined && pendingThinking !== null) {
+          pendingThinkingOpen = Boolean(data.thinking_open);
+          if (data.thinking_duration_sec !== undefined) {
+            pendingThinkSec = Number(data.thinking_duration_sec || 0);
+          }
         }
 
-        const answerText = data.answer !== undefined ? data.answer : data.text || "";
-        if (answerText) {
-          finalAnswerRaw = answerText;
-          pendingAnswer = answerText;
+        if (data.answer_delta) {
+          finalAnswerRaw += String(data.answer_delta);
+          pendingAnswer = finalAnswerRaw;
+        } else {
+          const answerText = data.answer !== undefined ? data.answer : data.text || "";
+          if (answerText) {
+            finalAnswerRaw = answerText;
+            pendingAnswer = answerText;
+          }
         }
 
         if (data.image_url) {
@@ -1286,6 +1326,7 @@
         }
 
         if (data.done) {
+          receivedDoneEvent = true;
           cancelScheduledRender();
           if (liveThinkTimer) {
             clearInterval(liveThinkTimer);
@@ -1338,28 +1379,63 @@
         scheduleStreamingPaint();
       };
 
+      const dispatchFrame = (frame) => {
+        let evType = "chunk";
+        const dataLines = [];
+        for (const line of frame.split(/\r?\n/)) {
+          if (line.startsWith("event:")) evType = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) return;
+        try {
+          handleEvent(evType, JSON.parse(dataLines.join("\n")));
+        } catch (_) {}
+      };
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n\n");
+        const parts = buffer.split(/\r?\n\r?\n/);
         buffer = parts.pop() || "";
 
         for (const frame of parts) {
-          let evType = "chunk";
-          const dataLines = [];
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event:")) evType = line.slice(6).trim();
-            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-          }
-          if (!dataLines.length) continue;
-          try {
-            handleEvent(evType, JSON.parse(dataLines.join("\n")));
-          } catch (_) {}
+          dispatchFrame(frame);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const frame of buffer.split(/\r?\n\r?\n/)) {
+          dispatchFrame(frame);
         }
       }
       cancelScheduledRender();
-      if (pendingAnswer !== null && pendingAnswer !== lastRenderedAnswer) {
+      if (!receivedDoneEvent) {
+        removeTypingIndicator(slot);
+        if (!finalAnswerRaw) {
+          finalAnswerRaw = "*Bağlantı yanıt tamamlanmadan kesildi. Lütfen Yeniden Üret ile tekrar deneyin.*";
+        }
+        pendingAnswer = finalAnswerRaw;
+        paintBufferedFrame(true);
+        const fallbackSec = ((performance.now() - tStart) / 1000).toFixed(2);
+        const assistantIdx = chat.messages.length;
+        chat.messages.push({
+          role: "assistant",
+          text: finalAnswerRaw,
+          answer: finalAnswerRaw,
+          thinking: finalThinking,
+          thinkingDurationSec: finalThinkSec,
+          totalSec: fallbackSec,
+        });
+        saveChats();
+        renderAssistantFooter(slot.footerEl, {
+          msgIndex: assistantIdx,
+          answerText: finalAnswerRaw,
+          totalSec: fallbackSec,
+          groundCheck: null,
+        });
+        showToast("Akış bağlantısı erken kesildi.");
+      } else if (pendingAnswer !== null && pendingAnswer !== lastRenderedAnswer) {
         paintBufferedFrame(true);
       }
     } catch (err) {

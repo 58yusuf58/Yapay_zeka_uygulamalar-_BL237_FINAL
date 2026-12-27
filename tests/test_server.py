@@ -508,3 +508,72 @@ def test_bilge_five_decision_layers_end_to_end(tmp_path: Path):
     rep_bad = plat.ground_checker.verify("Jüpiter gezegeninde çalışanlara yılda 999 gün uzay tatili verilmektedir.", hits)
     assert rep_ok.support_ratio_pct >= 80.0 and rep_ok.unsupported_count == 0
     assert rep_bad.support_ratio_pct < 40.0 and rep_bad.needs_regeneration is True
+
+
+def test_delta_sse_keepalive_unclosed_think_and_nonblocking_resilience(tmp_path: Path):
+    """Artımlı delta SSE, CJK tam genişlikli noktalama temizliği, kapanmamış <think> zarif yedeği ve takılmayan web timeout."""
+    import time
+    from unittest import mock
+    import torch
+    from bilgem_core.modes import strip_cjk_characters
+    from bilgem_core.tools import WebResearchTool
+
+    # 1) CJK karakter + tam genişlikli noktalama temizliği
+    assert strip_cjk_characters("Merhaba，dünya。Test：创作！") == "Merhaba,dünya.Test:!"
+
+    # 2) Artımlı delta SSE çerçeveleri (ara chunk'larda answer_delta; final done'da tam answer)
+    def _multi_piece_stream(messages, gen_cfg):
+        if "UNCLOSED_THINK" in messages[-1]["content"]:
+            yield "<think>İlk adım tamamlandı.\nSonuç olarak sistem güvenli ve hızlı çalışmaktadır."
+            return
+        for tok in ("Birinci ", "parça, ", "ikinci ", "parça."):
+            yield tok
+
+    plat = BilgemPlatform(llm_stream_override=_multi_piece_stream, output_root=tmp_path)
+    client = TestClient(create_app(plat))
+    sid = client.post("/api/session").json()["session_id"]
+
+    r = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "Kısa test", "mode": "Hızlı Sohbet", "reasoning": "Low", "use_web": False},
+    )
+    assert r.status_code == 200
+    evs = _parse_sse(r.text)
+    chunk_evs = [p for et, p in evs if et == "chunk"]
+    assert chunk_evs and any("answer_delta" in p for p in chunk_evs)
+    assert evs[-1][0] == "done" and evs[-1][1]["answer"] == "Birinci parça, ikinci parça."
+
+    # 3) Kapanmamış <think> (token bütçesi düşünmede dolduysa) boş hata yerine zarif özet dönmeli
+    r_unclosed = client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "UNCLOSED_THINK analizi yap", "mode": "Araştırma", "reasoning": "High", "use_web": False},
+    )
+    assert r_unclosed.status_code == 200
+    done_unc = _parse_sse(r_unclosed.text)[-1][1]
+    assert "sistem güvenli ve hızlı çalışmaktadır" in done_unc["answer"]
+    assert "Model bu istek için metin üretemedi" not in done_unc["answer"]
+
+    # 4) WebResearchTool donan DDGS/ağ karşısında zaman aşımında takılmamalı
+    tool = WebResearchTool(timeout_sec=0.5)
+    t0 = time.perf_counter()
+    with mock.patch("httpx.get", side_effect=RuntimeError("offline")):
+        with mock.patch.dict("sys.modules", {"ddgs": None, "duckduckgo_search": None}):
+            res = tool.search("test sorgusu", max_results=4)
+    assert (time.perf_counter() - t0) < 3.0
+    assert res["online"] is False
+
+    # 5) _sync_bnb_compute_dtype ve server.py keepalive + asyncio.to_thread koruması
+    class _Dummy4Bit(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.compute_dtype = torch.bfloat16
+
+    dummy = _Dummy4Bit()
+    with mock.patch("torch.cuda.is_available", return_value=True):
+        BilgemPlatform._sync_bnb_compute_dtype(dummy, torch.float16)
+    assert dummy.compute_dtype == torch.float16
+
+    srv_src = (PROJECT_ROOT / "bilgem_core" / "server.py").read_text(encoding="utf-8")
+    assert ": keepalive" in srv_src and "asyncio.to_thread" in srv_src and "answer_delta" in srv_src
+    eng_src = (PROJECT_ROOT / "bilgem_core" / "engine.py").read_text(encoding="utf-8")
+    assert "timeout=0.35" in eng_src and "WeakKeyDictionary" in eng_src and "gen.close()" in eng_src

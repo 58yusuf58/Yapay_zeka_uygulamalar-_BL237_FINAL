@@ -346,14 +346,21 @@ class HybridRAGPipeline:
         t0 = time.perf_counter()
         corpus = [f"{c.source} {c.text}" for c in self.chunks]
         self.bm25.fit(corpus)
-        # Batch embedding (RAM/VRAM pikini sınırlar)
+        # Batch embedding — sonuçlar CPU float32 olarak tutulur (0 ek GPU VRAM, OOM korumalı)
         batches = []
-        for i in range(0, len(self.chunks), max(1, self.batch_size)):
-            texts = [c.text for c in self.chunks[i : i + self.batch_size]]
-            emb = self.embedder.encode_document(
-                texts, convert_to_tensor=True, normalize_embeddings=True
-            )
-            batches.append(emb)
+        with torch.inference_mode():
+            for i in range(0, len(self.chunks), max(1, self.batch_size)):
+                texts = [c.text for c in self.chunks[i : i + self.batch_size]]
+                emb = self.embedder.encode_document(
+                    texts, convert_to_tensor=True, normalize_embeddings=True
+                )
+                if not isinstance(emb, torch.Tensor):
+                    emb = torch.tensor(emb, dtype=torch.float32)
+                emb = emb.detach().to("cpu", dtype=torch.float32)
+                if emb.ndim == 1:
+                    emb = emb.unsqueeze(0)
+                emb = emb / emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+                batches.append(emb)
         self._embeddings = torch.cat(batches, dim=0)
         self._dirty = False
         return round((time.perf_counter() - t0) * 1000.0, 2)
@@ -397,7 +404,14 @@ class HybridRAGPipeline:
         eff_th = float(threshold if threshold is not None else self.settings.similarity_threshold)
         do_rerank = bool(self.settings.enable_reranking if enable_reranking is None else enable_reranking)
 
-        q_emb = self.embedder.encode_query([query.strip()], convert_to_tensor=True, normalize_embeddings=True)
+        with torch.inference_mode():
+            q_emb = self.embedder.encode_query([query.strip()], convert_to_tensor=True, normalize_embeddings=True)
+        if not isinstance(q_emb, torch.Tensor):
+            q_emb = torch.tensor(q_emb, dtype=torch.float32)
+        q_emb = q_emb.detach().to("cpu", dtype=torch.float32)
+        if q_emb.ndim == 1:
+            q_emb = q_emb.unsqueeze(0)
+        q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
         sem_scores = self.embedder.similarity(q_emb, self._embeddings)[0].tolist()
         bm25_scores = self.bm25.score_all(query)
         q_toks = set(tokenize_bm25(query))
