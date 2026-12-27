@@ -47,3 +47,4 @@ Thumbs.db
 *.wav
 *.mpeg
 video_*
+!assets/video_kapak.png
