@@ -83,7 +83,18 @@ def test_fastapi_root_health_and_static_assets(tmp_path: Path):
 
     r_js = client.get("/static/app.js")
     assert r_js.status_code == 200
-    for feature in ("AudioContext", "Notification", "document.hidden", "AbortController", "/api/stop", "/api/vram/clear"):
+    for feature in (
+        "AudioContext",
+        "Notification",
+        "document.hidden",
+        "AbortController",
+        "/api/stop",
+        "/api/vram/clear",
+        "speechSynthesis",
+        "SpeechRecognition",
+        "removeTypingIndicator",
+        "/sync",
+    ):
         assert feature in r_js.text
 
     r_health = client.get("/api/health")
@@ -104,13 +115,25 @@ def test_fastapi_chat_sse_thinking_and_stop_and_vram(tmp_path: Path):
     client = _build_test_client(tmp_path)
     sid = client.post("/api/session").json()["session_id"]
 
-    # 1) Fast-Path (Hızlı Sohbet)
+    # 1) Fast-Path (Hızlı Sohbet) + SSE akış başlıkları doğrulaması
     r_fast = client.post(
         "/api/chat",
-        json={"session_id": sid, "message": "Selam", "mode": "Hızlı Sohbet", "reasoning": "Low", "use_web": False},
+        json={
+            "session_id": sid,
+            "message": "Selam",
+            "mode": "Hızlı Sohbet",
+            "reasoning": "Low",
+            "use_web": False,
+            "custom_instructions": "Kısa ve samimi yanıt ver.",
+            "temperature": 0.4,
+            "response_length": "short",
+            "tone": "friendly",
+        },
     )
     assert r_fast.status_code == 200
     assert "text/event-stream" in r_fast.headers.get("content-type", "")
+    assert r_fast.headers.get("cache-control") == "no-cache"
+    assert r_fast.headers.get("x-accel-buffering") == "no"
     evs_fast = _parse_sse(r_fast.text)
     assert evs_fast[-1][0] == "done"
     assert "BİLGEM AI Pro" in evs_fast[-1][1]["answer"]
@@ -128,10 +151,16 @@ def test_fastapi_chat_sse_thinking_and_stop_and_vram(tmp_path: Path):
     assert done_payload["thinking_duration_sec"] >= 0.1
     assert "```python" in done_payload["answer"]
 
-    # 3) /api/stop & /api/vram/clear & /api/session/{sid}/clear
+    # 3) /api/stop, /api/vram/clear, /api/session/{sid}/sync, /clear & DELETE
     assert client.post("/api/stop", json={"session_id": sid}).json()["status"] == "stopping"
     assert client.post("/api/vram/clear").json()["status"] == "ok"
+    sync_res = client.post(
+        f"/api/session/{sid}/sync",
+        json={"messages": [{"role": "user", "content": "Merhaba"}, {"role": "assistant", "content": "Selam!"}]},
+    ).json()
+    assert sync_res["status"] == "ok" and sync_res["total_messages"] == 2
     assert client.post(f"/api/session/{sid}/clear").json()["status"] == "ok"
+    assert client.delete(f"/api/session/{sid}").json()["deleted"] is True
 
 
 def test_fastapi_unified_upload_rag_ground_check_and_image_artifact(tmp_path: Path):
@@ -218,12 +247,24 @@ def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path)
     dec_off = BilgeIntentRouter().route("Bugün hava durumu nasıl?", manual_mode="Otomatik", use_web=False)
     assert dec_off.requires_web is False
 
-    # FastAPI SSE üzerinden mock canlı web sonucu -> tıklanabilir url dönmeli + /api/session/{sid}/memory & clear
+    # FastAPI SSE üzerinden mock canlı web sonucu -> BİLGE >= 0.45 benzerlik kapısı alakalıyı geçirir, alakasızı eler
     fake_web = {
         "online": True,
         "results": [
-            {"source": "Güncel Teknoloji Haberi", "url": "https://example.org/haber-1", "text": "2026 yapay zekâ raporuna göre yerel modeller hızlandı.", "reliability": 0.85, "origin_type": "live_web"},
-            {"source": "Ekonomi Özeti", "url": "https://example.org/ekonomi", "text": "Güncel kur ve piyasa verileri açıklandı.", "reliability": 0.80, "origin_type": "live_web"},
+            {
+                "source": "2026 Güncel Teknoloji Haberleri",
+                "url": "https://example.org/haber-1",
+                "text": "2026 güncel teknoloji haberleri: yerel yapay zekâ modelleri hızlandı.",
+                "reliability": 0.85,
+                "origin_type": "live_web",
+            },
+            {
+                "source": "Evde Kedi Maması Tarifi",
+                "url": "https://example.org/alakasiz",
+                "text": "Tavuk ve havuç ile evde kedi maması hazırlama adımları.",
+                "reliability": 0.80,
+                "origin_type": "live_web",
+            },
         ],
         "errors": [],
     }
@@ -231,7 +272,7 @@ def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path)
     captured_sys = []
     def _fake_llm(messages, gen_cfg):
         captured_sys.append(messages[0]["content"])
-        yield "Güncel kaynaklara göre 2026 yılında yerel modeller hızlanmıştır."
+        yield "2026 yılında yerel yapay zekâ modelleri hızlandı."
 
     plat = BilgemPlatform(llm_stream_override=_fake_llm, output_root=tmp_path)
     client = TestClient(create_app(plat))
@@ -240,12 +281,24 @@ def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path)
     with mock.patch.object(plat.web_tool, "search", return_value=fake_web):
         r_web = client.post(
             "/api/chat",
-            json={"session_id": sid, "message": "2026 güncel teknoloji haberleri neler?", "mode": "Otomatik", "reasoning": "Low", "use_web": True},
+            json={
+                "session_id": sid,
+                "message": "2026 güncel teknoloji haberleri neler?",
+                "mode": "Otomatik",
+                "reasoning": "Low",
+                "use_web": True,
+                "custom_instructions": "Türkçe teknik terimler kullan.",
+                "tone": "professional",
+            },
         )
     assert r_web.status_code == 200
     done_ev = _parse_sse(r_web.text)[-1][1]
     assert captured_sys and captured_sys[0].startswith("[Canlı Türkiye Tarih ve Saat (")
-    assert len(done_ev["sources"]) == 2
+    assert "Verilen kaynakta yer alan" in captured_sys[0]
+    assert "Tuzak soruları" in captured_sys[0]
+    assert "Türkçe teknik terimler kullan." in captured_sys[0]
+    # Alakasız kedi maması sonucu (< 0.45) kesin elenmeli, yalnızca alakalı haber kalmalı
+    assert len(done_ev["sources"]) == 1
     assert done_ev["sources"][0]["url"] == "https://example.org/haber-1"
 
     mem = client.get(f"/api/session/{sid}/memory").json()

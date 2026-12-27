@@ -155,7 +155,7 @@ def test_modes_server_and_notebook_json_ast_validation():
     assert COMPACT_REASONING == ["Oto", "Low", "Medium", "High"]
     assert callable(create_app) and callable(stop_web_server)
 
-    # engine.py: device_map={"": 0}, SDPA, use_cache=True, enable_vae_slicing, pipe.to(..., dtype=img_dtype)
+    # engine.py: device_map={"": 0}, SDPA, use_cache=True, enable_vae_slicing, DPMSolverMultistepScheduler, pipe.to(..., dtype=img_dtype)
     engine_src = (PROJECT_ROOT / "bilgem_core" / "engine.py").read_text(encoding="utf-8")
     assert '"device_map": "auto"' not in engine_src and 'device_map="auto"' not in engine_src
     assert '{"": 0}' in engine_src
@@ -164,6 +164,7 @@ def test_modes_server_and_notebook_json_ast_validation():
     assert 'bnb_4bit_quant_type="nf4"' in engine_src
     assert "bnb_4bit_use_double_quant=True" in engine_src
     assert "enable_vae_slicing" in engine_src
+    assert "DPMSolverMultistepScheduler" in engine_src
     assert 'pipe.to("cuda", dtype=img_dtype)' in engine_src
 
     # bilgem_v1.ipynb JSON + AST + clean outputs + HF login + Cloudflare Tunnel kontrolü
@@ -197,3 +198,23 @@ def test_modes_server_and_notebook_json_ast_validation():
                 mod = importlib.import_module(node.module)
                 for alias in node.names:
                     assert hasattr(mod, alias.name), f"{node.module} içinde {alias.name} eksik"
+
+
+def test_visual_director_character_accuracy_and_negative_prompt():
+    """Görsel yönetmen karakter/cinsiyet doğruluğu (örn. Natsuki Subaru) ve negatif prompt üretmeli."""
+    from bilgem_core.modes import build_visual_prompts_fallback, parse_visual_director_output
+
+    fb = build_visual_prompts_fallback("Re:Zero'dan Natsuki Subaru çiz")
+    assert "1boy" in fb["positive_prompt"] and "male focus" in fb["positive_prompt"]
+    assert "tracksuit" in fb["positive_prompt"] and "black hair" in fb["positive_prompt"]
+    assert "1girl" in fb["negative_prompt"] and "female" in fb["negative_prompt"] and "lowres" in fb["negative_prompt"]
+
+    llm_json = (
+        '<think>Subaru erkek karakterdir.</think>'
+        '```json\n{"positive_prompt": "1boy, male focus, solo, short spiky black hair, orange striped tracksuit", '
+        '"negative_prompt": "1girl, female, woman, dress, skirt"}\n```'
+    )
+    parsed = parse_visual_director_output(llm_json, "Natsuki Subaru")
+    assert "<think>" not in parsed["positive_prompt"]
+    assert "1boy" in parsed["positive_prompt"] and "tracksuit" in parsed["positive_prompt"]
+    assert "1girl" in parsed["negative_prompt"] and "lowres" in parsed["negative_prompt"]

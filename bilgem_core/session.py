@@ -238,6 +238,21 @@ class SessionContext:
         self.history.clear()
         self.memory.clear()
 
+    def sync_history(self, messages: List[Dict[str, str]]) -> None:
+        """
+        Sohbet geçişi, Düzenle & Tekrar Gönder veya Yeniden Üret sırasında backend
+        oturum geçmişini ve BİLGE-1B uzun süreli belleğini istemci durumuyla eşitler.
+        """
+        self.history.clear()
+        self.memory.clear()
+        for m in messages or []:
+            role = str(m.get("role", "")).strip().lower()
+            if role not in ("user", "assistant"):
+                continue
+            content = str(m.get("content", ""))
+            self.history.append({"role": role, "content": content})
+        self.memory.sync_overflow(self.history)
+
     def cleanup(self) -> None:
         """Oturum sona erdiğinde geçici dosyaları ve bellek referanslarını temizler."""
         self.cancel_event.set()

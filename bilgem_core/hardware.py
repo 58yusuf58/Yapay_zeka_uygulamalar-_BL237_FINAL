@@ -33,6 +33,7 @@ logger = logging.getLogger("bilgem.hardware")
 # Doğrulanmış güvenilir Hugging Face model kimlikleri beyaz listesi
 TRUSTED_MODEL_IDS = {
     "BILGEM-AI/Bilge-embedding-1B",
+    "Qwen/Qwen3-14B",
     "unsloth/Qwen3-14B-bnb-4bit",
     "unsloth/Qwen3-8B-bnb-4bit",
     "Qwen/Qwen2.5-14B-Instruct",
@@ -46,6 +47,7 @@ TRUSTED_MODEL_IDS = {
 # Model bazlı tahmini VRAM gereksinimleri (GB — KV cache / çalışma payı öncesi taban tahmin)
 MODEL_MEMORY_ESTIMATES_GB: Dict[str, float] = {
     "BILGEM-AI/Bilge-embedding-1B": 2.4,
+    "Qwen/Qwen3-14B": 28.0,
     "unsloth/Qwen3-14B-bnb-4bit": 9.8,
     "unsloth/Qwen3-8B-bnb-4bit": 5.8,
     "Qwen/Qwen2.5-14B-Instruct": 9.8,
@@ -177,11 +179,12 @@ class HardwareManager:
         if hw.total_vram_gb >= 70.0 or ("H100" in hw.gpu_name.upper() and hw.total_vram_gb >= 60.0):
             return HardwareProfile(
                 tier="H100_ULTRA",
-                display_name=f"H100 Ultra ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
+                display_name=f"H100/A100-80GB Ultra ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
                 embedding_device="cuda",
-                llm_model_id="unsloth/Qwen3-14B-bnb-4bit",
+                llm_model_id="Qwen/Qwen3-14B",
+                llm_load_in_4bit=False,
                 image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
-                compute_dtype=dtype_str,
+                compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
                 use_sdpa=True,
                 max_context_tokens=16384,
                 max_new_tokens_cap=2048,
@@ -189,20 +192,22 @@ class HardwareManager:
                 vlm_max_resolution=(1024, 1024),
                 vlm_max_new_tokens=512,
                 image_gen_resolution=(1024, 1024),
-                image_gen_steps=25,
-                image_gen_guidance=7.5,
+                image_gen_steps=20,
+                image_gen_guidance=7.0,
                 allow_concurrent_models=True,
                 safety_margin_gb=4.0,
             )
 
         if hw.total_vram_gb >= 35.0:
+            use_native_bf16 = hw.total_vram_gb >= 39.5 and hw.bf16_supported
             return HardwareProfile(
                 tier="A100_ULTRA",
                 display_name=f"A100 Ultra ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
                 embedding_device="cuda",
-                llm_model_id="unsloth/Qwen3-14B-bnb-4bit",
+                llm_model_id="Qwen/Qwen3-14B" if use_native_bf16 else "unsloth/Qwen3-14B-bnb-4bit",
+                llm_load_in_4bit=not use_native_bf16,
                 image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
-                compute_dtype=dtype_str,
+                compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
                 use_sdpa=True,
                 max_context_tokens=12288,
                 max_new_tokens_cap=2048,
@@ -210,8 +215,8 @@ class HardwareManager:
                 vlm_max_resolution=(1024, 1024),
                 vlm_max_new_tokens=384,
                 image_gen_resolution=(1024, 1024),
-                image_gen_steps=25,
-                image_gen_guidance=7.5,
+                image_gen_steps=20,
+                image_gen_guidance=7.0,
                 allow_concurrent_models=True,
                 safety_margin_gb=3.0,
             )
@@ -223,6 +228,7 @@ class HardwareManager:
                 display_name=f"L4 Pro ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
                 embedding_device="cuda",
                 llm_model_id="unsloth/Qwen3-14B-bnb-4bit",
+                llm_load_in_4bit=True,
                 image_gen_model_id="stabilityai/sdxl-turbo",
                 compute_dtype=dtype_str,
                 use_sdpa=True,
@@ -244,6 +250,7 @@ class HardwareManager:
             display_name=f"T4 Ekonomik Mod ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
             embedding_device="cuda",
             llm_model_id="unsloth/Qwen3-8B-bnb-4bit",
+            llm_load_in_4bit=True,
             image_gen_model_id="stabilityai/sdxl-turbo",
             compute_dtype="float16",
             use_sdpa=True,
@@ -253,7 +260,7 @@ class HardwareManager:
             vlm_max_resolution=(512, 512),
             vlm_max_new_tokens=256,
             image_gen_resolution=(512, 512),
-            image_gen_steps=2,
+            image_gen_steps=4,
             image_gen_guidance=0.0,
             allow_concurrent_models=False,
             safety_margin_gb=1.8,

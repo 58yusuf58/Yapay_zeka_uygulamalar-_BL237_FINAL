@@ -32,17 +32,24 @@ def _sim_hw(gpu_name: str, total_gb: float, free_gb: float, cuda: bool = True, b
 
 
 def test_15_hardware_profiles_l4_a100_h100_t4_and_cpu_fallback():
-    """Tüm 5 donanım profili (H100, A100, L4 Pro, T4 Fallback, CPU Fallback) doğru seçilmeli."""
+    """Tüm 5 donanım profili (H100/A100-80GB BF16, A100-40GB BF16, L4 4-bit, T4 4-bit, CPU) doğru seçilmeli."""
     p_h100 = HardwareManager(_sim_hw("NVIDIA H100 80GB", 79.2, 78.0)).get_hardware_profile()
+    p_a100_80 = HardwareManager(_sim_hw("NVIDIA A100-SXM4-80GB", 79.2, 78.0)).get_hardware_profile()
     p_a100 = HardwareManager(_sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 38.5)).get_hardware_profile()
     p_l4 = HardwareManager(_sim_hw("NVIDIA L4", 22.5, 21.8)).get_hardware_profile()
     p_t4 = HardwareManager(_sim_hw("Tesla T4", 14.7, 14.0, bf16=False)).get_hardware_profile()
     p_cpu = HardwareManager(_sim_hw("CPU", 0.0, 0.0, cuda=False, bf16=False)).get_hardware_profile()
 
     assert p_h100.tier == "H100_ULTRA" and p_h100.allow_concurrent_models is True
+    assert p_h100.llm_model_id == "Qwen/Qwen3-14B" and p_h100.llm_load_in_4bit is False and p_h100.compute_dtype == "bfloat16"
+    assert p_h100.image_gen_steps == 20
+    assert p_a100_80.tier == "H100_ULTRA" and p_a100_80.llm_model_id == "Qwen/Qwen3-14B" and p_a100_80.llm_load_in_4bit is False
     assert p_a100.tier == "A100_ULTRA" and p_a100.allow_concurrent_models is True
-    assert p_l4.tier == "L4_PRO" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4
-    assert p_t4.tier == "T4_FALLBACK" and p_t4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit" and p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512)
+    assert p_a100.llm_model_id == "Qwen/Qwen3-14B" and p_a100.llm_load_in_4bit is False and p_a100.image_gen_steps == 20
+    assert p_l4.tier == "L4_PRO" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.llm_load_in_4bit is True
+    assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 0.0
+    assert p_t4.tier == "T4_FALLBACK" and p_t4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit" and p_t4.llm_load_in_4bit is True
+    assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512) and p_t4.image_gen_steps == 4
     assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu"
 
 

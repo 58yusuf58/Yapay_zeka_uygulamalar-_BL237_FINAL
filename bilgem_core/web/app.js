@@ -1,21 +1,31 @@
 /* ==========================================================================
-   BİLGEM AI Pro — Tek Sayfa Web Arayüzü İstemcisi (SSE, Web Audio, Notify)
+   BİLGEM AI Pro — Modern AI Web İstemcisi
+   Sohbet Geçmişi, Sekmeli Ayarlar, TTS, Sesli Yazma, Akıcı SSE & Durdurma
    ========================================================================== */
 
 (function () {
   "use strict";
 
   const PREFS_KEY = "bilgem_pro_prefs_v1";
+  const CHATS_KEY = "bilgem_pro_chats_v1";
+  const ACTIVE_CHAT_KEY = "bilgem_pro_active_chat_v1";
+
   const DEFAULT_PREFS = {
     theme: "copper",
+    fontSize: "normal",
     sound: true,
     notify: false,
     webSearch: true,
     ragThreshold: 0.25,
-    fontSize: "normal",
+    customInstructions: "",
+    temperature: 0.5,
+    responseLength: "balanced",
+    tone: "natural",
   };
 
   const state = {
+    chats: loadChats(), // [{ id, sessionId, title, updatedAt, messages: [] }]
+    activeChatId: null,
     sessionId: null,
     mode: "Otomatik",
     reasoning: "Oto",
@@ -25,11 +35,23 @@
     attachments: [], // { kind: "document"|"image", name, storedName?, meta }
     prefs: loadPrefs(),
     audioCtx: null,
+    recognition: null,
+    recording: false,
+    speakingBtn: null,
   };
 
   // DOM referansları
   const $ = (id) => document.getElementById(id);
   const el = {
+    appLayout: $("app-layout"),
+    chatSidebar: $("chat-sidebar"),
+    sidebarBackdrop: $("sidebar-backdrop"),
+    sidebarToggleBtn: $("sidebar-toggle-btn"),
+    sidebarCloseBtn: $("sidebar-close-btn"),
+    sidebarNewChatBtn: $("sidebar-new-chat-btn"),
+    sidebarSettingsBtn: $("sidebar-settings-btn"),
+    chatHistoryList: $("chat-history-list"),
+    chatCountBadge: $("chat-count-badge"),
     statusDot: $("status-dot"),
     statusText: $("status-text"),
     drawerVramInfo: $("drawer-vram-info"),
@@ -38,6 +60,7 @@
     settingsCloseBtn: $("settings-close-btn"),
     settingsDrawer: $("settings-drawer"),
     settingsBackdrop: $("settings-backdrop"),
+    settingsTabs: $("settings-tabs"),
     chatViewport: $("chat-viewport"),
     welcomeView: $("welcome-view"),
     messagesList: $("messages-list"),
@@ -45,6 +68,7 @@
     attachmentsBar: $("attachments-bar"),
     fileInput: $("file-input"),
     attachBtn: $("attach-btn"),
+    voiceInputBtn: $("voice-input-btn"),
     promptInput: $("prompt-input"),
     sendBtn: $("send-btn"),
     sendIcon: $("send-icon"),
@@ -52,14 +76,23 @@
     modePills: $("mode-pills"),
     reasoningPills: $("reasoning-pills"),
     themeGrid: $("theme-grid"),
+    fontSizeGroup: $("font-size-group"),
+    prefCustomInstructions: $("pref-custom-instructions"),
+    prefTemperature: $("pref-temperature"),
+    temperatureVal: $("temperature-val"),
+    tempPresets: $("temp-presets"),
+    lengthGroup: $("length-group"),
+    toneGroup: $("tone-group"),
     prefSound: $("pref-sound"),
     testSoundBtn: $("test-sound-btn"),
     prefNotify: $("pref-notify"),
     prefWeb: $("pref-web"),
     prefRagThreshold: $("pref-rag-threshold"),
     ragThresholdVal: $("rag-threshold-val"),
-    fontSizeGroup: $("font-size-group"),
+    exportMdBtn: $("export-md-btn"),
+    exportJsonBtn: $("export-json-btn"),
     clearVramBtn: $("clear-vram-btn"),
+    deleteAllChatsBtn: $("delete-all-chats-btn"),
     dropOverlay: $("drop-overlay"),
     toast: $("toast"),
     hljsDark: $("hljs-dark-css"),
@@ -67,7 +100,7 @@
   };
 
   /* ------------------------------------------------------------------------
-     Tercihler (localStorage) & Tema
+     Tercihler & Sohbet Geçmişi (localStorage)
      ------------------------------------------------------------------------ */
   function loadPrefs() {
     try {
@@ -84,8 +117,55 @@
     } catch (_) {}
   }
 
+  function loadChats() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(CHATS_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveChats() {
+    try {
+      localStorage.setItem(CHATS_KEY, JSON.stringify(state.chats));
+      if (state.activeChatId) {
+        localStorage.setItem(ACTIVE_CHAT_KEY, state.activeChatId);
+      }
+    } catch (_) {}
+    updateChatCountBadge();
+  }
+
+  function updateChatCountBadge() {
+    if (el.chatCountBadge) {
+      el.chatCountBadge.textContent = `${state.chats.length} sohbet`;
+    }
+  }
+
+  function getActiveChat() {
+    return state.chats.find((c) => c.id === state.activeChatId) || null;
+  }
+
+  function deriveChatTitle(text) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return "Yeni Sohbet";
+    return clean.length > 36 ? clean.slice(0, 36).trim() + "…" : clean;
+  }
+
   function applyPrefsToUI() {
-    const { theme, fontSize, sound, notify, webSearch, ragThreshold } = state.prefs;
+    const {
+      theme,
+      fontSize,
+      sound,
+      notify,
+      webSearch,
+      ragThreshold,
+      customInstructions,
+      temperature,
+      responseLength,
+      tone,
+    } = state.prefs;
+
     document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.setAttribute("data-font", fontSize);
 
@@ -101,6 +181,20 @@
     el.fontSizeGroup.querySelectorAll(".seg-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.fontChoice === fontSize);
     });
+    el.lengthGroup.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lengthChoice === responseLength);
+    });
+    el.toneGroup.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.toneChoice === tone);
+    });
+
+    el.prefCustomInstructions.value = customInstructions || "";
+    el.prefTemperature.value = String(temperature);
+    el.temperatureVal.textContent = Number(temperature).toFixed(2);
+    el.tempPresets.querySelectorAll(".mini-btn").forEach((b) => {
+      const target = Number(b.dataset.temp);
+      b.classList.toggle("active", Math.abs(target - Number(temperature)) < 0.06);
+    });
 
     el.prefSound.checked = Boolean(sound);
     el.prefNotify.checked = Boolean(notify);
@@ -110,7 +204,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     Web Audio API — Yumuşak, MP3 gerektirmeyen Chime Sesi
+     Web Audio API — Yumuşak Chime & Masaüstü Bildirimi & Türkçe TTS
      ------------------------------------------------------------------------ */
   function playChime() {
     if (!state.prefs.sound) return;
@@ -123,8 +217,8 @@
 
       const now = ctx.currentTime;
       const notes = [
-        { freq: 880, start: 0.0, dur: 0.22, gain: 0.055 },   // A5
-        { freq: 1174.66, start: 0.09, dur: 0.30, gain: 0.048 }, // D6
+        { freq: 880, start: 0.0, dur: 0.22, gain: 0.055 },
+        { freq: 1174.66, start: 0.09, dur: 0.30, gain: 0.048 },
       ];
       notes.forEach((n) => {
         const osc = ctx.createOscillator();
@@ -142,9 +236,6 @@
     } catch (_) {}
   }
 
-  /* ------------------------------------------------------------------------
-     Tarayıcı Bildirimi (Yalnızca başka sekmedeyken — document.hidden)
-     ------------------------------------------------------------------------ */
   function sendDesktopNotification(previewText) {
     if (!state.prefs.notify || !document.hidden) return;
     if (!("Notification" in window) || Notification.permission !== "granted") return;
@@ -156,6 +247,108 @@
         .slice(0, 110);
       new Notification("BİLGEM AI yanıtladı", { body: clean });
     } catch (_) {}
+  }
+
+  function stopSpeaking() {
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    if (state.speakingBtn) {
+      state.speakingBtn.classList.remove("speaking");
+      state.speakingBtn.textContent = "🔊 Sesli Oku";
+      state.speakingBtn = null;
+    }
+  }
+
+  function toggleSpeakText(rawText, btn) {
+    if (!("speechSynthesis" in window)) {
+      showToast("Tarayıcınız sesli okuma (TTS) özelliğini desteklemiyor.");
+      return;
+    }
+    if (state.speakingBtn === btn) {
+      stopSpeaking();
+      return;
+    }
+    stopSpeaking();
+
+    const plain = String(rawText || "")
+      .replace(/```[\s\S]*?```/g, " kod bloğu ")
+      .replace(/[#*_`>~]/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!plain) return;
+
+    const utter = new SpeechSynthesisUtterance(plain);
+    utter.lang = "tr-TR";
+    utter.rate = 1.02;
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const trVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("tr"));
+    if (trVoice) utter.voice = trVoice;
+
+    btn.classList.add("speaking");
+    btn.textContent = "⏹ Durdur";
+    state.speakingBtn = btn;
+
+    utter.onend = () => stopSpeaking();
+    utter.onerror = () => stopSpeaking();
+    window.speechSynthesis.speak(utter);
+  }
+
+  /* ------------------------------------------------------------------------
+     🎤 Sesli Yazma (Web Speech API tr-TR)
+     ------------------------------------------------------------------------ */
+  function toggleVoiceInput() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast("Bu tarayıcı sesli yazmayı (Web Speech API) desteklemiyor.");
+      return;
+    }
+    if (state.recording && state.recognition) {
+      try {
+        state.recognition.stop();
+      } catch (_) {}
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = "tr-TR";
+    rec.interimResults = true;
+    rec.continuous = false;
+    state.recognition = rec;
+
+    const baseVal = el.promptInput.value.trim();
+    rec.onstart = () => {
+      state.recording = true;
+      el.voiceInputBtn.classList.add("recording");
+      el.voiceInputBtn.title = "Dinleniyor… Durdurmak için tıklayın";
+      showToast("🎤 Dinleniyor (Türkçe)...");
+    };
+    rec.onresult = (event) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      el.promptInput.value = baseVal ? `${baseVal} ${transcript.trim()}` : transcript.trim();
+      autoResizeInput();
+    };
+    rec.onerror = () => {
+      showToast("Mikrofon erişimi alınamadı veya ses algılanamadı.");
+    };
+    rec.onend = () => {
+      state.recording = false;
+      el.voiceInputBtn.classList.remove("recording");
+      el.voiceInputBtn.title = "Sesli yazma (Türkçe mikrofon)";
+      el.promptInput.focus();
+    };
+    try {
+      rec.start();
+    } catch (_) {
+      state.recording = false;
+      el.voiceInputBtn.classList.remove("recording");
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -216,7 +409,6 @@
       container.innerHTML = "<p>" + escapeHtml(raw).replace(/\n/g, "<br/>") + "</p>";
     }
 
-    // Her kod bloğunu başlık + tek tıkla Kopyala butonu + highlight.js ile zenginleştir
     container.querySelectorAll("pre").forEach((pre) => {
       if (pre.parentElement && pre.parentElement.classList.contains("code-block-wrap")) return;
       const codeEl = pre.querySelector("code");
@@ -235,7 +427,6 @@
 
       const wrap = document.createElement("div");
       wrap.className = "code-block-wrap";
-
       const head = document.createElement("div");
       head.className = "code-block-head";
       const langSpan = document.createElement("span");
@@ -249,7 +440,6 @@
 
       head.appendChild(langSpan);
       head.appendChild(copyBtn);
-
       pre.parentNode.insertBefore(wrap, pre);
       wrap.appendChild(head);
       wrap.appendChild(pre);
@@ -257,7 +447,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     API Sağlık Durumu & Oturum Yönetimi
+     API Sağlık Durumu, Oturum ve Sohbet Geçmişi Senkronizasyonu
      ------------------------------------------------------------------------ */
   async function refreshHealth() {
     try {
@@ -278,16 +468,159 @@
     }
   }
 
-  async function ensureSession() {
-    if (state.sessionId) return state.sessionId;
+  async function allocateBackendSession() {
     try {
       const resp = await fetch("/api/session", { method: "POST" });
       const data = await resp.json();
-      state.sessionId = data.session_id || "sess_" + Date.now();
+      return data.session_id || "sess_" + Date.now();
     } catch (_) {
-      state.sessionId = "sess_" + Date.now();
+      return "sess_" + Date.now();
     }
-    return state.sessionId;
+  }
+
+  async function syncChatToBackend(chat) {
+    if (!chat || !chat.sessionId) return;
+    const compact = (chat.messages || []).map((m) => ({
+      role: m.role,
+      content: m.role === "assistant" ? (m.answer || m.text || "") : (m.text || ""),
+    }));
+    try {
+      await fetch(`/api/session/${encodeURIComponent(chat.sessionId)}/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: compact }),
+      });
+    } catch (_) {}
+  }
+
+  async function createNewChat(silent) {
+    if (state.streaming) await stopGeneration();
+    stopSpeaking();
+    const sid = await allocateBackendSession();
+    const chat = {
+      id: "chat_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      sessionId: sid,
+      title: "Yeni Sohbet",
+      updatedAt: Date.now(),
+      messages: [],
+    };
+    state.chats.unshift(chat);
+    state.activeChatId = chat.id;
+    state.sessionId = sid;
+    state.attachments = [];
+    renderAttachmentChips();
+    saveChats();
+    renderSidebarHistory();
+    renderActiveChatMessages();
+    closeMobileSidebar();
+    if (!silent) showToast("Yeni sohbet başlatıldı.");
+    el.promptInput.focus();
+    return chat;
+  }
+
+  async function switchToChat(chatId) {
+    if (state.streaming) await stopGeneration();
+    stopSpeaking();
+    const target = state.chats.find((c) => c.id === chatId);
+    if (!target) return;
+    state.activeChatId = target.id;
+    state.sessionId = target.sessionId;
+    state.attachments = [];
+    renderAttachmentChips();
+    saveChats();
+    renderSidebarHistory();
+    renderActiveChatMessages();
+    closeMobileSidebar();
+    await syncChatToBackend(target);
+  }
+
+  async function renameChat(chatId) {
+    const target = state.chats.find((c) => c.id === chatId);
+    if (!target) return;
+    const nextTitle = window.prompt("Sohbet adını düzenleyin:", target.title || "Yeni Sohbet");
+    if (nextTitle === null) return;
+    const clean = nextTitle.trim();
+    if (!clean) return;
+    target.title = clean.slice(0, 64);
+    target.updatedAt = Date.now();
+    saveChats();
+    renderSidebarHistory();
+  }
+
+  async function deleteChat(chatId) {
+    if (state.streaming && state.activeChatId === chatId) await stopGeneration();
+    const idx = state.chats.findIndex((c) => c.id === chatId);
+    if (idx === -1) return;
+    const [removed] = state.chats.splice(idx, 1);
+    if (removed && removed.sessionId) {
+      fetch(`/api/session/${encodeURIComponent(removed.sessionId)}`, { method: "DELETE" }).catch(() => {});
+    }
+    if (state.activeChatId === chatId) {
+      if (state.chats.length > 0) {
+        await switchToChat(state.chats[0].id);
+      } else {
+        await createNewChat(true);
+      }
+    } else {
+      saveChats();
+      renderSidebarHistory();
+    }
+    showToast("Sohbet silindi.");
+  }
+
+  function renderSidebarHistory() {
+    el.chatHistoryList.innerHTML = "";
+    updateChatCountBadge();
+    if (!state.chats.length) {
+      const empty = document.createElement("div");
+      empty.className = "history-empty";
+      empty.textContent = "Henüz kayıtlı sohbet yok.";
+      el.chatHistoryList.appendChild(empty);
+      return;
+    }
+
+    const sorted = state.chats.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    sorted.forEach((chat) => {
+      const row = document.createElement("div");
+      row.className = "history-item" + (chat.id === state.activeChatId ? " active" : "");
+      row.dataset.chatId = chat.id;
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "history-item-title";
+      titleSpan.textContent = chat.title || "Yeni Sohbet";
+      titleSpan.title = chat.title || "Yeni Sohbet";
+
+      const actions = document.createElement("div");
+      actions.className = "history-item-actions";
+
+      const renBtn = document.createElement("button");
+      renBtn.type = "button";
+      renBtn.className = "history-mini-btn";
+      renBtn.title = "Yeniden adlandır";
+      renBtn.textContent = "✏️";
+      renBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        renameChat(chat.id);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "history-mini-btn del";
+      delBtn.title = "Sohbeti sil";
+      delBtn.textContent = "🗑️";
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deleteChat(chat.id);
+      });
+
+      actions.appendChild(renBtn);
+      actions.appendChild(delBtn);
+
+      row.appendChild(titleSpan);
+      row.appendChild(actions);
+      row.addEventListener("click", () => switchToChat(chat.id));
+      el.chatHistoryList.appendChild(row);
+    });
   }
 
   /* ------------------------------------------------------------------------
@@ -326,11 +659,25 @@
     });
   }
 
+  async function ensureActiveChat() {
+    let chat = getActiveChat();
+    if (!chat) {
+      chat = await createNewChat(true);
+    }
+    if (!chat.sessionId) {
+      chat.sessionId = await allocateBackendSession();
+      state.sessionId = chat.sessionId;
+      saveChats();
+    }
+    state.sessionId = chat.sessionId;
+    return chat;
+  }
+
   async function uploadFiles(fileList) {
     if (!fileList || !fileList.length) return;
-    const sid = await ensureSession();
+    const chat = await ensureActiveChat();
     const form = new FormData();
-    form.append("session_id", sid);
+    form.append("session_id", chat.sessionId);
     Array.from(fileList).forEach((f) => form.append("files", f));
 
     showToast("Dosyalar işleniyor...");
@@ -344,22 +691,12 @@
 
       (data.documents || []).forEach((d) => {
         state.attachments = state.attachments.filter((a) => !(a.kind === "document" && a.name === d.name));
-        state.attachments.push({
-          kind: "document",
-          name: d.name,
-          meta: `${d.pages}s · ${d.chunks} parça`,
-        });
+        state.attachments.push({ kind: "document", name: d.name, meta: `${d.pages}s · ${d.chunks} parça` });
       });
 
       (data.images || []).forEach((im) => {
         state.attachments = state.attachments.filter((a) => a.kind !== "image");
-        state.attachments.push({
-          kind: "image",
-          name: im.name,
-          storedName: im.stored_name,
-          url: im.url,
-          meta: "Görsel",
-        });
+        state.attachments.push({ kind: "image", name: im.name, storedName: im.stored_name, url: im.url, meta: "Görsel" });
       });
 
       renderAttachmentChips();
@@ -374,17 +711,27 @@
   }
 
   /* ------------------------------------------------------------------------
-     Mesaj Oluşturma & Canlı SSE Streaming + Gerçek Durdurma
+     Mesaj Oluşturma, Geçmişi Çizme, Düzenle & Tekrar Gönder, Yeniden Üret
      ------------------------------------------------------------------------ */
-  function appendUserMessage(text, attSnapshot) {
+  function removeTypingIndicator(slot) {
+    if (slot && slot.typingEl) {
+      if (slot.typingEl.parentNode) {
+        slot.typingEl.parentNode.removeChild(slot.typingEl);
+      }
+      slot.typingEl = null;
+    }
+  }
+
+  function appendUserMessage(text, attSnapshot, msgIndex) {
     el.welcomeView.hidden = true;
     const row = document.createElement("div");
     row.className = "msg-row user";
+    row.dataset.msgIndex = String(msgIndex);
 
     const bubble = document.createElement("div");
     bubble.className = "user-bubble";
 
-    if (attSnapshot.length) {
+    if (attSnapshot && attSnapshot.length) {
       const attWrap = document.createElement("div");
       attWrap.className = "user-attachments";
       attSnapshot.forEach((a) => {
@@ -399,11 +746,79 @@
     const txtNode = document.createElement("div");
     txtNode.textContent = text || "Görseli incele";
     bubble.appendChild(txtNode);
+
+    const actions = document.createElement("div");
+    actions.className = "user-msg-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "msg-action-btn";
+    editBtn.textContent = "✏️ Düzenle";
+    editBtn.addEventListener("click", () => startInlineEditUserMessage(row, msgIndex, text));
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "msg-action-btn";
+    copyBtn.textContent = "Kopyala";
+    copyBtn.addEventListener("click", () => copyToClipboard(text || "", copyBtn, "Kopyala"));
+
+    actions.appendChild(editBtn);
+    actions.appendChild(copyBtn);
+
     row.appendChild(bubble);
+    row.appendChild(actions);
     el.messagesList.appendChild(row);
+    return row;
   }
 
-  function createAssistantMessageSlot() {
+  function startInlineEditUserMessage(row, msgIndex, currentText) {
+    if (state.streaming) {
+      showToast("Yanıt üretilirken düzenleme yapılamaz.");
+      return;
+    }
+    row.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.className = "inline-edit-wrap";
+
+    const ta = document.createElement("textarea");
+    ta.className = "inline-edit-textarea";
+    ta.value = currentText || "";
+
+    const actRow = document.createElement("div");
+    actRow.className = "inline-edit-actions";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "msg-action-btn";
+    cancelBtn.textContent = "İptal";
+    cancelBtn.addEventListener("click", () => renderActiveChatMessages());
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "primary-btn";
+    saveBtn.textContent = "Kaydet ve Gönder";
+    saveBtn.addEventListener("click", async () => {
+      const updated = ta.value.trim();
+      if (!updated) return;
+      const chat = getActiveChat();
+      if (!chat) return;
+      // Bu mesaj ve sonrasını temizle, backend geçmişini eşitle, yeniden gönder
+      chat.messages = chat.messages.slice(0, msgIndex);
+      saveChats();
+      await syncChatToBackend(chat);
+      renderActiveChatMessages();
+      await sendMessage(updated);
+    });
+
+    actRow.appendChild(cancelBtn);
+    actRow.appendChild(saveBtn);
+    wrap.appendChild(ta);
+    wrap.appendChild(actRow);
+    row.appendChild(wrap);
+    ta.focus();
+  }
+
+  function createAssistantMessageSlot(withTyping) {
     const row = document.createElement("div");
     row.className = "msg-row assistant";
 
@@ -426,9 +841,12 @@
     thinkBox.appendChild(thinkSummary);
     thinkBox.appendChild(thinkContent);
 
-    const typingEl = document.createElement("div");
-    typingEl.className = "typing-dots";
-    typingEl.innerHTML = "<span></span><span></span><span></span>";
+    let typingEl = null;
+    if (withTyping) {
+      typingEl = document.createElement("div");
+      typingEl.className = "typing-dots";
+      typingEl.innerHTML = "<span></span><span></span><span></span>";
+    }
 
     const mdEl = document.createElement("div");
     mdEl.className = "md-content";
@@ -440,7 +858,7 @@
     footerEl.hidden = true;
 
     body.appendChild(thinkBox);
-    body.appendChild(typingEl);
+    if (typingEl) body.appendChild(typingEl);
     body.appendChild(mdEl);
     body.appendChild(mediaEl);
     body.appendChild(sourcesEl);
@@ -453,10 +871,164 @@
     return { row, thinkBox, thinkSummary, thinkContent, typingEl, mdEl, mediaEl, sourcesEl, footerEl };
   }
 
+  function renderSourcesInto(sourcesEl, sources) {
+    sourcesEl.innerHTML = "";
+    if (!Array.isArray(sources) || !sources.length) return;
+
+    const webLinks = sources.filter((s) => s.url && /^https?:\/\//i.test(String(s.url)));
+    if (webLinks.length) {
+      const linkBar = document.createElement("div");
+      linkBar.className = "web-links-bar";
+      webLinks.forEach((s, i) => {
+        const a = document.createElement("a");
+        a.className = "web-link-chip";
+        a.href = s.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.title = s.url;
+        a.textContent = `🌐 [${i + 1}] ${String(s.source || "Kaynak").slice(0, 42)} ↗`;
+        linkBar.appendChild(a);
+      });
+      sourcesEl.appendChild(linkBar);
+    }
+
+    const det = document.createElement("details");
+    det.className = "sources-box";
+    const sum = document.createElement("summary");
+    sum.textContent = `📚 ${sources.length} Kaynak Kullanıldı ▾`;
+    const list = document.createElement("div");
+    list.className = "sources-list";
+    sources.forEach((s, i) => {
+      const item = document.createElement("div");
+      item.className = "source-item";
+      const pct = Math.round((Number(s.score) || 0) * 100);
+      const snip = String(s.text || "").slice(0, 180);
+      const hasSafeUrl = s.url && /^https?:\/\//i.test(String(s.url));
+      const titleHtml = hasSafeUrl
+        ? `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">[${i + 1}] ${escapeHtml(s.source)} ↗</a>`
+        : `<strong>[${i + 1}] ${escapeHtml(s.source)} (s.${escapeHtml(s.page)})</strong>`;
+      item.innerHTML =
+        `${titleHtml} — %${pct}<br/>` +
+        `<span>${escapeHtml(snip)}${String(s.text || "").length > 180 ? "…" : ""}</span>`;
+      list.appendChild(item);
+    });
+    det.appendChild(sum);
+    det.appendChild(list);
+    sourcesEl.appendChild(det);
+  }
+
+  function renderAssistantFooter(footerEl, opts) {
+    footerEl.innerHTML = "";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "msg-action-btn";
+    copyBtn.textContent = "Kopyala";
+    copyBtn.addEventListener("click", () => copyToClipboard(opts.answerText || "", copyBtn, "Kopyala"));
+    footerEl.appendChild(copyBtn);
+
+    const regenBtn = document.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "msg-action-btn";
+    regenBtn.textContent = "↻ Yeniden Üret";
+    regenBtn.addEventListener("click", () => regenerateFromIndex(opts.msgIndex));
+    footerEl.appendChild(regenBtn);
+
+    const speakBtn = document.createElement("button");
+    speakBtn.type = "button";
+    speakBtn.className = "msg-action-btn";
+    speakBtn.textContent = "🔊 Sesli Oku";
+    speakBtn.addEventListener("click", () => toggleSpeakText(opts.answerText || "", speakBtn));
+    footerEl.appendChild(speakBtn);
+
+    if (opts.totalSec) {
+      const durBadge = document.createElement("span");
+      durBadge.className = "meta-badge";
+      durBadge.textContent = `⚡ ${opts.totalSec} sn`;
+      footerEl.appendChild(durBadge);
+    }
+
+    if (opts.groundCheck) {
+      const gc = opts.groundCheck;
+      const pct = Math.round(Number(gc.support_ratio_pct) || 0);
+      const gcBadge = document.createElement("span");
+      gcBadge.className = "meta-badge " + (pct >= 70 ? "ground-ok" : "ground-mid");
+      gcBadge.title = gc.disclaimer || "BİLGE-Ground Check kaynak örtüşme ölçümü";
+      gcBadge.textContent = `🛡️ Ground Check %${pct} · ${gc.status_label}`;
+      footerEl.appendChild(gcBadge);
+    }
+
+    footerEl.hidden = false;
+  }
+
+  async function regenerateFromIndex(assistantIndex) {
+    if (state.streaming) {
+      showToast("Önce mevcut üretimi durdurun.");
+      return;
+    }
+    const chat = getActiveChat();
+    if (!chat || !chat.messages.length) return;
+    // Asistan mesajından hemen önceki kullanıcı mesajını bul
+    let userIdx = assistantIndex - 1;
+    while (userIdx >= 0 && chat.messages[userIdx].role !== "user") {
+      userIdx--;
+    }
+    if (userIdx < 0) return;
+    const promptToResend = chat.messages[userIdx].text || "";
+    if (!promptToResend) return;
+
+    chat.messages = chat.messages.slice(0, userIdx);
+    saveChats();
+    await syncChatToBackend(chat);
+    renderActiveChatMessages();
+    await sendMessage(promptToResend);
+  }
+
+  function renderActiveChatMessages() {
+    el.messagesList.innerHTML = "";
+    const chat = getActiveChat();
+    if (!chat || !chat.messages.length) {
+      el.welcomeView.hidden = false;
+      return;
+    }
+    el.welcomeView.hidden = true;
+
+    chat.messages.forEach((m, idx) => {
+      if (m.role === "user") {
+        appendUserMessage(m.text, m.attachments || [], idx);
+      } else {
+        const slot = createAssistantMessageSlot(false);
+        if (m.thinking) {
+          slot.thinkBox.hidden = false;
+          slot.thinkBox.open = false;
+          slot.thinkContent.textContent = m.thinking;
+          const sec = Number(m.thinkingDurationSec || 0.1).toFixed(1);
+          slot.thinkSummary.textContent = `🧠 ${sec} sn düşünüldü`;
+        }
+        renderMarkdownInto(slot.mdEl, m.answer || m.text || "");
+        if (m.imageUrl) {
+          slot.mediaEl.innerHTML =
+            `<div class="gen-image-wrap">` +
+            `<img src="${escapeHtml(m.imageUrl)}" alt="Üretilen görsel" loading="lazy" />` +
+            `<a class="gen-image-dl" href="${escapeHtml(m.imageUrl)}" download>Görseli indir</a>` +
+            `</div>`;
+        }
+        renderSourcesInto(slot.sourcesEl, m.sources || []);
+        renderAssistantFooter(slot.footerEl, {
+          msgIndex: idx,
+          answerText: m.answer || m.text || "",
+          totalSec: m.totalSec,
+          groundCheck: m.groundCheck,
+        });
+      }
+    });
+    smartScrollBottom(true);
+  }
+
   function setStreamingUI(active) {
     state.streaming = active;
     el.sendBtn.classList.toggle("streaming", active);
-    el.sendBtn.title = active ? "Üretimi durdur" : "Gönder";
+    el.sendBtn.title = active ? "Üretimi durdur (Esc)" : "Gönder (Enter)";
     el.sendIcon.hidden = active;
     el.stopIcon.hidden = !active;
     el.statusDot.classList.toggle("busy", active);
@@ -476,31 +1048,47 @@
     }
   }
 
-  async function sendMessage() {
+  async function sendMessage(overrideText) {
     if (state.streaming) {
       await stopGeneration();
       return;
     }
 
-    const msg = el.promptInput.value.trim();
+    const msg = typeof overrideText === "string" ? overrideText.trim() : el.promptInput.value.trim();
     const imgAtt = state.attachments.find((a) => a.kind === "image");
     if (!msg && !imgAtt) return;
 
-    const sid = await ensureSession();
+    const chat = await ensureActiveChat();
+    const sid = chat.sessionId;
     const attSnapshot = state.attachments.slice();
 
-    // Gönderim anında kutuyu anında temizle
-    el.promptInput.value = "";
-    autoResizeInput();
+    if (typeof overrideText !== "string") {
+      el.promptInput.value = "";
+      autoResizeInput();
+    }
 
-    // Tek seferlik görsel ekini gönderim sonrası temizle (belgeler RAG oturumunda kalır)
     if (imgAtt) {
       state.attachments = state.attachments.filter((a) => a.kind !== "image");
       renderAttachmentChips();
     }
 
-    appendUserMessage(msg, attSnapshot);
-    const slot = createAssistantMessageSlot();
+    // Kullanıcı mesajını sohbet geçmişine kaydet
+    const userMsgObj = {
+      role: "user",
+      text: msg || "Görseli incele",
+      attachments: attSnapshot.map((a) => ({ kind: a.kind, name: a.name })),
+    };
+    const userIndex = chat.messages.length;
+    chat.messages.push(userMsgObj);
+    if (chat.messages.length === 1 || chat.title === "Yeni Sohbet") {
+      chat.title = deriveChatTitle(userMsgObj.text);
+    }
+    chat.updatedAt = Date.now();
+    saveChats();
+    renderSidebarHistory();
+
+    appendUserMessage(userMsgObj.text, attSnapshot, userIndex);
+    const slot = createAssistantMessageSlot(true);
     state.userScrolledUp = false;
     smartScrollBottom(true);
 
@@ -509,6 +1097,12 @@
     let liveThinkStart = null;
     let liveThinkTimer = null;
     let finalAnswerRaw = "";
+    let finalThinking = "";
+    let finalThinkSec = 0;
+    let finalImageUrl = null;
+    let finalSources = [];
+    let finalGroundCheck = null;
+    let finalTotalSec = null;
 
     state.abortController = new AbortController();
 
@@ -525,6 +1119,10 @@
           use_web: Boolean(state.prefs.webSearch),
           similarity_threshold: Number(state.prefs.ragThreshold),
           image_name: imgAtt ? imgAtt.storedName : null,
+          custom_instructions: state.prefs.customInstructions || "",
+          temperature: Number(state.prefs.temperature),
+          response_length: state.prefs.responseLength || "balanced",
+          tone: state.prefs.tone || "natural",
         }),
       });
 
@@ -538,15 +1136,17 @@
       let buffer = "";
 
       const handleEvent = (evType, data) => {
-        slot.typingEl.hidden = true;
+        // İlk token, düşünme, görsel veya hata geldiği an yükleniyor noktalarını DOM'dan tamamen sil
+        removeTypingIndicator(slot);
 
         if (evType === "error") {
-          renderMarkdownInto(slot.mdEl, `**Hata:** ${data.detail || "Bilinmeyen hata"}`);
+          finalAnswerRaw = `**Hata:** ${data.detail || "Bilinmeyen hata"}`;
+          renderMarkdownInto(slot.mdEl, finalAnswerRaw);
           return;
         }
 
-        // Düşünme Süreci Akordeonu + Canlı Süre Sayacı
         if (data.thinking) {
+          finalThinking = data.thinking;
           slot.thinkBox.hidden = false;
           slot.thinkContent.textContent = data.thinking;
           if (data.thinking_open) {
@@ -569,6 +1169,7 @@
               : liveThinkStart
                 ? ((performance.now() - liveThinkStart) / 1000).toFixed(1)
                 : "0.1";
+            finalThinkSec = Number(sec);
             slot.thinkSummary.textContent = `🧠 ${sec} sn düşünüldü`;
           }
         }
@@ -580,6 +1181,7 @@
         }
 
         if (data.image_url) {
+          finalImageUrl = data.image_url;
           slot.mediaEl.innerHTML =
             `<div class="gen-image-wrap">` +
             `<img src="${escapeHtml(data.image_url)}" alt="Üretilen görsel" loading="lazy" />` +
@@ -592,85 +1194,36 @@
             clearInterval(liveThinkTimer);
             liveThinkTimer = null;
           }
-
-          // Tıklanabilir Web Kaynak Bağlantıları & Kaynaklar Çekmecesi
-          if (Array.isArray(data.sources) && data.sources.length) {
-            slot.sourcesEl.innerHTML = "";
-
-            const webLinks = data.sources.filter(
-              (s) => s.url && /^https?:\/\//i.test(String(s.url))
-            );
-            if (webLinks.length) {
-              const linkBar = document.createElement("div");
-              linkBar.className = "web-links-bar";
-              webLinks.forEach((s, i) => {
-                const a = document.createElement("a");
-                a.className = "web-link-chip";
-                a.href = s.url;
-                a.target = "_blank";
-                a.rel = "noopener noreferrer";
-                a.title = s.url;
-                a.textContent = `🌐 [${i + 1}] ${String(s.source || "Kaynak").slice(0, 42)} ↗`;
-                linkBar.appendChild(a);
-              });
-              slot.sourcesEl.appendChild(linkBar);
-            }
-
-            const det = document.createElement("details");
-            det.className = "sources-box";
-            const sum = document.createElement("summary");
-            sum.textContent = `📚 ${data.sources.length} Kaynak Kullanıldı ▾`;
-            const list = document.createElement("div");
-            list.className = "sources-list";
-            data.sources.forEach((s, i) => {
-              const item = document.createElement("div");
-              item.className = "source-item";
-              const pct = Math.round((Number(s.score) || 0) * 100);
-              const snip = String(s.text || "").slice(0, 180);
-              const hasSafeUrl = s.url && /^https?:\/\//i.test(String(s.url));
-              const titleHtml = hasSafeUrl
-                ? `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">[${i + 1}] ${escapeHtml(s.source)} ↗</a>`
-                : `<strong>[${i + 1}] ${escapeHtml(s.source)} (s.${escapeHtml(s.page)})</strong>`;
-              item.innerHTML =
-                `${titleHtml} — %${pct}<br/>` +
-                `<span>${escapeHtml(snip)}${String(s.text || "").length > 180 ? "…" : ""}</span>`;
-              list.appendChild(item);
-            });
-            det.appendChild(sum);
-            det.appendChild(list);
-            slot.sourcesEl.appendChild(det);
-          }
-
-          // Yanıt Alt Aksiyon & Güven Rozetleri
-          slot.footerEl.innerHTML = "";
-          const copyAnsBtn = document.createElement("button");
-          copyAnsBtn.type = "button";
-          copyAnsBtn.className = "msg-action-btn";
-          copyAnsBtn.textContent = "Yanıtı Kopyala";
-          copyAnsBtn.addEventListener("click", () =>
-            copyToClipboard(finalAnswerRaw, copyAnsBtn, "Yanıtı Kopyala")
-          );
-          slot.footerEl.appendChild(copyAnsBtn);
-
-          const totalSec = data.metrics && data.metrics.total_turn_ms
+          finalSources = Array.isArray(data.sources) ? data.sources : [];
+          finalGroundCheck = data.ground_check || null;
+          finalTotalSec = data.metrics && data.metrics.total_turn_ms
             ? (Number(data.metrics.total_turn_ms) / 1000).toFixed(2)
             : ((performance.now() - tStart) / 1000).toFixed(2);
-          const durBadge = document.createElement("span");
-          durBadge.className = "meta-badge";
-          durBadge.textContent = `⚡ ${totalSec} sn`;
-          slot.footerEl.appendChild(durBadge);
 
-          if (data.ground_check) {
-            const gc = data.ground_check;
-            const pct = Math.round(Number(gc.support_ratio_pct) || 0);
-            const gcBadge = document.createElement("span");
-            gcBadge.className = "meta-badge " + (pct >= 70 ? "ground-ok" : "ground-mid");
-            gcBadge.title = gc.disclaimer || "BİLGE-Ground Check kaynak örtüşme ölçümü";
-            gcBadge.textContent = `🛡️ Ground Check %${pct} · ${gc.status_label}`;
-            slot.footerEl.appendChild(gcBadge);
-          }
+          renderSourcesInto(slot.sourcesEl, finalSources);
 
-          slot.footerEl.hidden = false;
+          const assistantIdx = chat.messages.length;
+          chat.messages.push({
+            role: "assistant",
+            text: finalAnswerRaw,
+            answer: finalAnswerRaw,
+            thinking: finalThinking,
+            thinkingDurationSec: finalThinkSec,
+            imageUrl: finalImageUrl,
+            sources: finalSources,
+            groundCheck: finalGroundCheck,
+            totalSec: finalTotalSec,
+          });
+          chat.updatedAt = Date.now();
+          saveChats();
+          renderSidebarHistory();
+
+          renderAssistantFooter(slot.footerEl, {
+            msgIndex: assistantIdx,
+            answerText: finalAnswerRaw,
+            totalSec: finalTotalSec,
+            groundCheck: finalGroundCheck,
+          });
 
           if (!data.cancelled) {
             playChime();
@@ -702,16 +1255,34 @@
         }
       }
     } catch (err) {
-      slot.typingEl.hidden = true;
+      removeTypingIndicator(slot);
       if (err && err.name === "AbortError") {
         if (!finalAnswerRaw) {
-          renderMarkdownInto(slot.mdEl, "*Üretim kullanıcı tarafından durduruldu.*");
+          finalAnswerRaw = "*Üretim kullanıcı tarafından durduruldu.*";
+          renderMarkdownInto(slot.mdEl, finalAnswerRaw);
         }
+        const assistantIdx = chat.messages.length;
+        chat.messages.push({
+          role: "assistant",
+          text: finalAnswerRaw,
+          answer: finalAnswerRaw,
+          thinking: finalThinking,
+          thinkingDurationSec: finalThinkSec,
+          totalSec: ((performance.now() - tStart) / 1000).toFixed(2),
+        });
+        saveChats();
+        renderAssistantFooter(slot.footerEl, {
+          msgIndex: assistantIdx,
+          answerText: finalAnswerRaw,
+          totalSec: ((performance.now() - tStart) / 1000).toFixed(2),
+          groundCheck: null,
+        });
         showToast("Üretim durduruldu.");
       } else {
         renderMarkdownInto(slot.mdEl, `**Bağlantı Hatası:** ${escapeHtml(err.message || String(err))}`);
       }
     } finally {
+      removeTypingIndicator(slot);
       if (liveThinkTimer) clearInterval(liveThinkTimer);
       setStreamingUI(false);
       state.abortController = null;
@@ -720,22 +1291,96 @@
   }
 
   /* ------------------------------------------------------------------------
-     Textarea Otomatik Yükseklik & Olay Bağlantıları
+     Sohbeti Dışa Aktarma (.md / .json)
+     ------------------------------------------------------------------------ */
+  function triggerFileDownload(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportActiveChat(format) {
+    const chat = getActiveChat();
+    if (!chat || !chat.messages.length) {
+      showToast("Dışa aktarılacak mesaj bulunamadı.");
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    if (format === "json") {
+      triggerFileDownload(
+        `bilgem-sohbet-${stamp}.json`,
+        JSON.stringify(chat, null, 2),
+        "application/json;charset=utf-8"
+      );
+      showToast("Sohbet JSON olarak indirildi.");
+      return;
+    }
+    const lines = [`# ${chat.title || "BİLGEM AI Sohbeti"}`, ""];
+    chat.messages.forEach((m) => {
+      const who = m.role === "user" ? "## Kullanıcı" : "## BİLGEM AI";
+      lines.push(who, "", m.role === "assistant" ? (m.answer || m.text || "") : (m.text || ""), "");
+    });
+    triggerFileDownload(
+      `bilgem-sohbet-${stamp}.md`,
+      lines.join("\n"),
+      "text/markdown;charset=utf-8"
+    );
+    showToast("Sohbet Markdown (.md) olarak indirildi.");
+  }
+
+  /* ------------------------------------------------------------------------
+     Kenar Çubuğu, Ayarlar Modalı & Kısayollar
      ------------------------------------------------------------------------ */
   function autoResizeInput() {
     el.promptInput.style.height = "auto";
     el.promptInput.style.height = Math.min(el.promptInput.scrollHeight, 180) + "px";
   }
 
+  function isMobileViewport() {
+    return window.matchMedia("(max-width: 900px)").matches;
+  }
+
+  function toggleSidebar() {
+    if (isMobileViewport()) {
+      const open = el.appLayout.classList.toggle("sidebar-mobile-open");
+      el.sidebarBackdrop.hidden = !open;
+    } else {
+      el.appLayout.classList.toggle("sidebar-collapsed");
+    }
+  }
+
+  function closeMobileSidebar() {
+    el.appLayout.classList.remove("sidebar-mobile-open");
+    el.sidebarBackdrop.hidden = true;
+  }
+
   function openSettings() {
     el.settingsBackdrop.hidden = false;
     el.settingsDrawer.hidden = false;
+    updateChatCountBadge();
     refreshHealth();
   }
 
   function closeSettings() {
     el.settingsBackdrop.hidden = true;
     el.settingsDrawer.hidden = true;
+  }
+
+  function switchSettingsTab(tabName) {
+    el.settingsTabs.querySelectorAll(".settings-tab").forEach((btn) => {
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    el.settingsDrawer.querySelectorAll(".settings-panel").forEach((panel) => {
+      panel.hidden = panel.dataset.panel !== tabName;
+    });
   }
 
   function bindEvents() {
@@ -746,7 +1391,19 @@
         sendMessage();
       }
     });
-    el.sendBtn.addEventListener("click", sendMessage);
+    el.sendBtn.addEventListener("click", () => sendMessage());
+    el.voiceInputBtn.addEventListener("click", toggleVoiceInput);
+
+    // Kenar Çubuğu
+    el.sidebarToggleBtn.addEventListener("click", toggleSidebar);
+    el.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
+    el.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    el.sidebarNewChatBtn.addEventListener("click", () => createNewChat(false));
+    el.sidebarSettingsBtn.addEventListener("click", () => {
+      closeMobileSidebar();
+      openSettings();
+    });
+    el.newChatBtn.addEventListener("click", () => createNewChat(false));
 
     // Akıllı otomatik kaydırma izleyici
     el.chatViewport.addEventListener("scroll", () => {
@@ -786,21 +1443,6 @@
       });
     });
 
-    // Yeni Sohbet
-    el.newChatBtn.addEventListener("click", async () => {
-      if (state.streaming) await stopGeneration();
-      if (state.sessionId) {
-        fetch(`/api/session/${encodeURIComponent(state.sessionId)}/clear`, { method: "POST" }).catch(() => {});
-      }
-      state.sessionId = null;
-      state.attachments = [];
-      renderAttachmentChips();
-      el.messagesList.innerHTML = "";
-      el.welcomeView.hidden = false;
-      await ensureSession();
-      showToast("Yeni sohbet başlatıldı.");
-    });
-
     // 📎 Ataş + Sürükle-Bırak
     el.attachBtn.addEventListener("click", () => el.fileInput.click());
     el.fileInput.addEventListener("change", () => uploadFiles(el.fileInput.files));
@@ -825,15 +1467,27 @@
       }
     });
 
-    // ⚙️ Ayarlar Paneli
-    el.settingsOpenBtn.addEventListener("click", openSettings);
-    el.settingsCloseBtn.addEventListener("click", closeSettings);
-    el.settingsBackdrop.addEventListener("click", closeSettings);
+    // Klavye kısayolları: Esc (Durdur/Kapat), Ctrl+K (Yeni Sohbet)
     window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        createNewChat(false);
+        return;
+      }
       if (e.key === "Escape") {
         if (!el.settingsDrawer.hidden) closeSettings();
         else if (state.streaming) stopGeneration();
       }
+    });
+
+    // ⚙️ Ayarlar Paneli & Sekmeler
+    el.settingsOpenBtn.addEventListener("click", openSettings);
+    el.settingsCloseBtn.addEventListener("click", closeSettings);
+    el.settingsBackdrop.addEventListener("click", closeSettings);
+    el.settingsTabs.addEventListener("click", (e) => {
+      const tabBtn = e.target.closest(".settings-tab");
+      if (!tabBtn) return;
+      switchSettingsTab(tabBtn.dataset.tab);
     });
 
     el.themeGrid.addEventListener("click", (e) => {
@@ -848,6 +1502,42 @@
       const btn = e.target.closest(".seg-btn");
       if (!btn) return;
       state.prefs.fontSize = btn.dataset.fontChoice;
+      savePrefs();
+      applyPrefsToUI();
+    });
+
+    el.prefCustomInstructions.addEventListener("input", () => {
+      state.prefs.customInstructions = el.prefCustomInstructions.value;
+      savePrefs();
+    });
+
+    el.prefTemperature.addEventListener("input", () => {
+      const v = Number(el.prefTemperature.value);
+      state.prefs.temperature = v;
+      savePrefs();
+      applyPrefsToUI();
+    });
+
+    el.tempPresets.addEventListener("click", (e) => {
+      const btn = e.target.closest(".mini-btn");
+      if (!btn) return;
+      state.prefs.temperature = Number(btn.dataset.temp);
+      savePrefs();
+      applyPrefsToUI();
+    });
+
+    el.lengthGroup.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      state.prefs.responseLength = btn.dataset.lengthChoice;
+      savePrefs();
+      applyPrefsToUI();
+    });
+
+    el.toneGroup.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      state.prefs.tone = btn.dataset.toneChoice;
       savePrefs();
       applyPrefsToUI();
     });
@@ -891,6 +1581,9 @@
       savePrefs();
     });
 
+    el.exportMdBtn.addEventListener("click", () => exportActiveChat("md"));
+    el.exportJsonBtn.addEventListener("click", () => exportActiveChat("json"));
+
     el.clearVramBtn.addEventListener("click", async () => {
       el.clearVramBtn.disabled = true;
       try {
@@ -907,11 +1600,41 @@
         el.clearVramBtn.disabled = false;
       }
     });
+
+    el.deleteAllChatsBtn.addEventListener("click", async () => {
+      if (!window.confirm("Tüm sohbet geçmişi silinsin mi?")) return;
+      if (state.streaming) await stopGeneration();
+      stopSpeaking();
+      const oldSessions = state.chats.map((c) => c.sessionId).filter(Boolean);
+      oldSessions.forEach((sid) => {
+        fetch(`/api/session/${encodeURIComponent(sid)}`, { method: "DELETE" }).catch(() => {});
+      });
+      state.chats = [];
+      state.activeChatId = null;
+      state.sessionId = null;
+      saveChats();
+      await createNewChat(true);
+      closeSettings();
+      showToast("Tüm sohbet geçmişi temizlendi.");
+    });
   }
 
-  // Başlat
-  applyPrefsToUI();
-  bindEvents();
-  ensureSession();
-  refreshHealth();
+  async function initApp() {
+    applyPrefsToUI();
+    bindEvents();
+    const savedActive = localStorage.getItem(ACTIVE_CHAT_KEY);
+    if (state.chats.length > 0) {
+      const target = state.chats.find((c) => c.id === savedActive) || state.chats[0];
+      state.activeChatId = target.id;
+      state.sessionId = target.sessionId;
+      renderSidebarHistory();
+      renderActiveChatMessages();
+      syncChatToBackend(target);
+    } else {
+      await createNewChat(true);
+    }
+    refreshHealth();
+  }
+
+  initApp();
 })();

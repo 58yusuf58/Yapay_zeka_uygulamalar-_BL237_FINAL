@@ -48,6 +48,7 @@ class HardwareProfile(BaseModel):
     embedding_model_id: str = "BILGEM-AI/Bilge-embedding-1B"
     embedding_device: str = "cuda"
     llm_model_id: str
+    llm_load_in_4bit: bool = True
     vlm_model_id: str = "Qwen/Qwen2-VL-7B-Instruct"
     image_gen_model_id: str = "stabilityai/sdxl-turbo"
     compute_dtype: str = "float16"

@@ -66,6 +66,19 @@ class ChatStreamRequest(BaseModel):
     use_web: bool = Field(default=True)
     similarity_threshold: float = Field(default=0.25, ge=0.05, le=0.90)
     image_name: Optional[str] = Field(default=None, max_length=200)
+    custom_instructions: str = Field(default="", max_length=4000)
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=1.2)
+    response_length: str = Field(default="balanced", max_length=24)
+    tone: str = Field(default="natural", max_length=24)
+
+
+class SessionSyncMessage(BaseModel):
+    role: str = Field(min_length=1, max_length=16)
+    content: str = Field(default="", max_length=32000)
+
+
+class SessionSyncRequest(BaseModel):
+    messages: List[SessionSyncMessage] = Field(default_factory=list)
 
 
 class StopRequest(BaseModel):
@@ -194,6 +207,27 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             "short_term_messages": len(session.memory.get_short_term_window(session.history)),
             "archived_turns": session.memory.archive_count(),
         }
+
+    @app.post("/api/session/{session_id}/sync")
+    async def api_sync_session(session_id: str, req: SessionSyncRequest) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        session = plat.sessions.get_or_create(sid)
+        session.sync_history([m.model_dump() for m in req.messages])
+        return {
+            "status": "ok",
+            "session_id": sid,
+            "total_messages": len(session.history),
+            "short_term_messages": len(session.memory.get_short_term_window(session.history)),
+            "archived_turns": session.memory.archive_count(),
+        }
+
+    @app.delete("/api/session/{session_id}")
+    async def api_delete_session(session_id: str) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        deleted = plat.sessions.delete_session(sid)
+        return {"status": "ok", "session_id": sid, "deleted": deleted}
 
     @app.post("/api/stop")
     async def api_stop_generation(req: StopRequest) -> Dict[str, Any]:
@@ -349,6 +383,10 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                     reasoning_choice=req.reasoning,
                     image_path=image_path,
                     use_web=bool(req.use_web),
+                    custom_instructions=req.custom_instructions,
+                    temperature=req.temperature,
+                    response_length=req.response_length,
+                    tone=req.tone,
                 ):
                     img_url: Optional[str] = None
                     if ev.get("image_path"):
@@ -390,7 +428,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                         session.cancel_event.set()
                         break
                     try:
-                        item = await asyncio.wait_for(queue.get(), timeout=0.4)
+                        item = await asyncio.wait_for(queue.get(), timeout=0.15)
                     except asyncio.TimeoutError:
                         continue
                     if item is None:
@@ -408,7 +446,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             _event_generator(),
             media_type="text/event-stream",
             headers={
-                "Cache-Control": "no-cache, no-transform",
+                "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
             },

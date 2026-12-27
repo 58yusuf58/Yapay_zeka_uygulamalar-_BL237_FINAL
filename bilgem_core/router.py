@@ -219,10 +219,33 @@ _PURE_DATETIME_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+_EXPLICIT_WEB_RE = re.compile(
+    r"(web'?de\s*ara|internette\s*ara|search\s+the\s+web)",
+    flags=re.IGNORECASE,
+)
+
+_PERSONAL_OR_TRICK_RE = re.compile(
+    r"(\bben\s*kimim\b|\bbenim\s*adim\b|\badim\s*ne\b|\bismim\s*ne\b|\bbeni\s*taniyor\s*musun\b|"
+    r"\bsen\s*kimsin\b|\badin\s*ne\b|\bnereliyim\b|\byasim\s*kac\b|\bwho\s+am\s+i\b|\bwhat\s+is\s+my\s+name\b|"
+    r"\bbilmece\b|\bfikra\b|\bsaka\s*yap\b|\btekerleme\b|\bkelime\s*oyunu\b|\btuzak\s*soru\b|"
+    r"\bhangisi\s+daha\s+agir\b|\b1\s*k(?:g|ilo)\s*(?:demir|pamuk)\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def is_personal_or_trick_query(text: str) -> bool:
+    """Kişisel soru ('ben kimim', 'adım ne'), sohbet, bilmece veya tuzak soru olup olmadığını saptar."""
+    fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
+    if not fold or _EXPLICIT_WEB_RE.search(fold):
+        return False
+    return bool(_PERSONAL_OR_TRICK_RE.search(fold))
+
 
 def has_live_web_trigger(text: str) -> bool:
     """Mesajda canlı web bilgisi gerektiren güncel tetikleyici olup olmadığını saptar."""
     fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
+    if is_personal_or_trick_query(text):
+        return False
     if _PURE_DATETIME_RE.search(fold) and not re.search(
         r"(hava\s*durumu|kac\s*tl|dolar|euro|altin|haber|son\s*dakika|guncel|2026|web'?de|internette)",
         fold,
@@ -308,6 +331,9 @@ class BilgeIntentRouter:
             fold,
         ):
             boosts["casual_conversation"] += 0.72
+        if is_personal_or_trick_query(msg):
+            boosts["casual_conversation"] += 0.92
+            boosts["web_research"] = 0.0
 
         # Belgeler yüklüyse hafif öncelik (yalnızca belgesel sorularda)
         if has_documents and boosts["document_analysis"] > 0:
@@ -325,6 +351,7 @@ class BilgeIntentRouter:
         routing_ms: float,
         rationale: str,
         live_web_trigger: bool = False,
+        block_web: bool = False,
     ) -> RouteDecision:
         r_low = normalize_turkish_text(reasoning_choice or "otomatik")
         if "high" in r_low or "derin" in r_low:
@@ -357,17 +384,26 @@ class BilgeIntentRouter:
             selected_model = "bilgem-deterministik"
 
         requires_rag = intent in ("document_analysis", "research_analysis") or ("document_analysis" in secondary)
-        requires_web = bool(use_web) and intent not in (
-            "document_analysis",
-            "image_generation",
-            "image_understanding",
-            "mathematical_reasoning",
-            "datetime_utility",
-        ) and (
-            intent in ("web_research", "research_analysis")
-            or "web_research" in secondary
-            or live_web_trigger
+        requires_web = (
+            bool(use_web)
+            and not block_web
+            and intent not in (
+                "casual_conversation",
+                "document_analysis",
+                "image_generation",
+                "image_understanding",
+                "mathematical_reasoning",
+                "datetime_utility",
+            )
+            and (
+                intent in ("web_research", "research_analysis")
+                or "web_research" in secondary
+                or live_web_trigger
+            )
         )
+        # Hızlı/sohbet modunda dahi açık güncel web tetikleyicisi varsa (örn. "bugün dolar kaç TL?") web aramasını aç
+        if bool(use_web) and not block_web and live_web_trigger and intent == "casual_conversation":
+            requires_web = True
 
         return RouteDecision(
             intent=intent,
@@ -400,6 +436,7 @@ class BilgeIntentRouter:
         t0 = time.perf_counter()
         msg = (message or "").strip()
 
+        personal_or_trick = is_personal_or_trick_query(msg)
         live_trigger = has_live_web_trigger(msg)
 
         # 1) Kullanıcının manuel mod seçimi her zaman otomatik yönlendirmenin önündedir
@@ -415,6 +452,7 @@ class BilgeIntentRouter:
                 routing_ms=(time.perf_counter() - t0) * 1000.0,
                 rationale=f"Manuel mod seçimi uygulandı: {manual_mode}",
                 live_web_trigger=live_trigger,
+                block_web=personal_or_trick,
             )
 
         if has_image:
@@ -490,6 +528,7 @@ class BilgeIntentRouter:
             routing_ms=(time.perf_counter() - t0) * 1000.0,
             rationale=f"Semantik skor={top_sem:.2f}, birleşik güven={top_score:.2f}",
             live_web_trigger=live_trigger,
+            block_web=personal_or_trick,
         )
 
     def evaluate_dataset(self, samples: Sequence[Tuple[str, IntentLabel, bool]]) -> Dict[str, Any]:

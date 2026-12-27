@@ -25,9 +25,11 @@ from bilgem_core.modes import (
     REASONING_PROFILES,
     build_analysis_summary,
     build_system_prompt,
+    build_visual_prompts_fallback,
     enrich_image_prompt,
     extract_thinking_and_answer,
     format_thinking_details,
+    parse_visual_director_output,
     strip_internal_reasoning,
     validate_python_code_blocks,
 )
@@ -40,6 +42,7 @@ logger = logging.getLogger("bilgem.engine")
 
 
 MAX_SAFE_INPUT_TOKENS = 4096
+WEB_SIMILARITY_THRESHOLD = 0.45
 
 
 def _estimate_tokens(text: str) -> int:
@@ -228,16 +231,22 @@ class BilgemPlatform:
         token = self._resolve_hf_token()
         dtype = self._torch_dtype(profile)
         tok = AutoTokenizer.from_pretrained(model_id, token=token)
-        bnb_cfg = self._build_bnb_4bit_config(profile)
+
+        # A100-80GB / H100 (VRAM >= 40 GB): 4-bit yerine doğrudan native torch.bfloat16 + SDPA
+        use_4bit = bool(getattr(profile, "llm_load_in_4bit", True)) or ("bnb-4bit" in model_id.lower())
 
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
-            "quantization_config": bnb_cfg,
             "low_cpu_mem_usage": True,
             "token": token,
         }
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
+
+        if use_4bit:
+            kwargs["quantization_config"] = self._build_bnb_4bit_config(profile)
+        else:
+            kwargs["torch_dtype"] = torch.bfloat16 if dtype == torch.bfloat16 else dtype
 
         try:
             model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
@@ -251,7 +260,12 @@ class BilgemPlatform:
                 raise
 
         model.eval()
-        self.telemetry.record("load_llm", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
+        self.telemetry.record(
+            "load_llm",
+            (time.perf_counter() - t0) * 1000.0,
+            vram_used_gb=self.hw.get_gpu_memory()["used_gb"],
+            extra={"model_id": model_id, "native_bf16": not use_4bit},
+        )
         return tok, model
 
     def _load_vlm(self, model_id: str, profile: HardwareProfile) -> Tuple[Any, Any]:
@@ -300,7 +314,7 @@ class BilgemPlatform:
         return torch.float16, "fp16"
 
     def _load_image_pipeline(self, model_id: str, profile: HardwareProfile) -> Any:
-        from diffusers import StableDiffusionXLPipeline
+        from diffusers import DPMSolverMultistepScheduler, StableDiffusionXLPipeline
 
         t0 = time.perf_counter()
         token = self._resolve_hf_token()
@@ -321,7 +335,16 @@ class BilgemPlatform:
             load_kwargs.pop("variant", None)
             pipe = StableDiffusionXLPipeline.from_pretrained(model_id, **load_kwargs)
 
-        # UNet, Text Encoder ve VAE'nin tamamını tek seferde aynı cihaz ve dtype'a eşitle
+        # SDXL-Base için hızlı ve keskin DPMSolverMultistepScheduler (A100'de 20 adımda ~6-8 sn)
+        if "turbo" not in model_id.lower():
+            try:
+                pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+                    pipe.scheduler.config, use_karras_sigmas=True
+                )
+            except Exception as exc:
+                logger.debug("DPMSolverMultistepScheduler uygulanamadı, varsayılan scheduler korunuyor: %s", exc)
+
+        # UNet, Text Encoder ve VAE'nin tamamını tek seferde aynı cihaz ve dtype'a eşitle (Half/Float çakışmasını önler)
         if torch.cuda.is_available():
             pipe = pipe.to("cuda", dtype=img_dtype)
         else:
@@ -383,11 +406,12 @@ class BilgemPlatform:
             def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kw: Any) -> bool:
                 return cancel_event.is_set()
 
-        fallback_llm = (
-            "unsloth/Qwen3-8B-bnb-4bit"
-            if self.models.profile.llm_model_id != "unsloth/Qwen3-8B-bnb-4bit"
-            else None
-        )
+        if self.models.profile.llm_model_id == "Qwen/Qwen3-14B":
+            fallback_llm = "unsloth/Qwen3-14B-bnb-4bit"
+        elif self.models.profile.llm_model_id != "unsloth/Qwen3-8B-bnb-4bit":
+            fallback_llm = "unsloth/Qwen3-8B-bnb-4bit"
+        else:
+            fallback_llm = None
         tok, model = self.models.switch_model(
             target_slot="llm",
             model_id=self.models.profile.llm_model_id,
@@ -431,19 +455,22 @@ class BilgemPlatform:
                 if isinstance(tid, int) and tid >= 0 and tid not in eos_ids:
                     eos_ids.append(tid)
 
+            temp_val = max(0.0, min(1.2, float(gen_cfg.get("temperature", 0.5))))
+            do_sample = temp_val > 0.01
             gen_kwargs: Dict[str, Any] = {
                 **inputs,
                 "streamer": streamer,
                 "max_new_tokens": max_new,
-                "temperature": float(gen_cfg.get("temperature", 0.5)),
-                "top_p": float(gen_cfg.get("top_p", 0.9)),
                 "repetition_penalty": 1.08,
-                "do_sample": True,
+                "do_sample": do_sample,
                 "use_cache": True,
                 "stopping_criteria": StoppingCriteriaList([_CancelCriteria()]),
                 "pad_token_id": pad_id,
                 "eos_token_id": eos_ids if len(eos_ids) > 1 else (eos_ids[0] if eos_ids else tok.eos_token_id),
             }
+            if do_sample:
+                gen_kwargs["temperature"] = temp_val
+                gen_kwargs["top_p"] = float(gen_cfg.get("top_p", 0.9))
 
             def _worker() -> None:
                 try:
@@ -539,14 +566,16 @@ class BilgemPlatform:
         finally:
             self.models.unmark_in_use("vlm")
 
-    def _prepare_image_prompt(self, prompt_tr: str) -> str:
+    def _prepare_image_prompts(self, prompt_tr: str) -> Tuple[str, str]:
         """
-        Sessiz arka plan çevirisi: Kullanıcı Türkçe görsel istemi girdiğinde, LLM bellekten
-        kaldırılmadan önce istemi kısa, betimleyici ve sahne/karakter detayları net bir
-        İngilizce görsel üretim promptuna çevirir (kullanıcı arayüzünde gösterilmez).
+        Sessiz LLM Görsel Yönetmen Adımı (Arka Planda):
+        Kullanıcı ister Türkçe ister İngilizce bir görsel istemi verdiğinde (özellikle anime/film/oyun
+        karakteri adı geçiyorsa), aktif LLM (enable_thinking=False) ile istemi iki parçaya dönüştürür:
+          1) positive_prompt: İngilizce, cinsiyet/saç/göz/kıyafet/stil açısından görsel olarak somut
+          2) negative_prompt: İstenmeyen cinsiyet/özellik ve anatomi bozulmalarını engelleyen İngilizce liste
+        Arayüzde asla gösterilmez; kullanıcı yalnızca kendi girdiği istemi görür.
         """
         loaded_llm = self.models.get_loaded_artifact("llm")
-        # İlk işlem doğrudan görsel üretmeyse (ve SDXL henüz VRAM'de değilse) çeviri için LLM'i kullan
         if (
             loaded_llm is None
             and self.models.info.cuda_available
@@ -555,9 +584,13 @@ class BilgemPlatform:
         ):
             try:
                 fallback_llm = (
-                    "unsloth/Qwen3-8B-bnb-4bit"
-                    if self.models.profile.llm_model_id != "unsloth/Qwen3-8B-bnb-4bit"
-                    else None
+                    "unsloth/Qwen3-14B-bnb-4bit"
+                    if self.models.profile.llm_model_id == "Qwen/Qwen3-14B"
+                    else (
+                        "unsloth/Qwen3-8B-bnb-4bit"
+                        if self.models.profile.llm_model_id != "unsloth/Qwen3-8B-bnb-4bit"
+                        else None
+                    )
                 )
                 loaded_llm = self.models.switch_model(
                     target_slot="llm",
@@ -566,7 +599,7 @@ class BilgemPlatform:
                     fallback_model_id=fallback_llm,
                 )
             except Exception as exc:
-                logger.debug("Arka plan çeviri için LLM yüklenemedi, yedek zenginleştirici kullanılacak: %s", exc)
+                logger.debug("Görsel yönetmen için LLM yüklenemedi, deterministik yedek kullanılacak: %s", exc)
                 loaded_llm = None
 
         if loaded_llm is not None and self.models.info.cuda_available:
@@ -577,10 +610,19 @@ class BilgemPlatform:
                     {
                         "role": "system",
                         "content": (
-                            "Translate the user's Turkish image request into one concise, vivid English "
-                            "SDXL text-to-image prompt (max 45 words). Clearly specify subject/character "
-                            "physical details, clothing, pose, scene, lighting, and artistic style. "
-                            "Return ONLY the English prompt with no explanations, quotes, or markdown."
+                            "You are an expert SDXL Visual Director. Convert the user's image request "
+                            "(Turkish or English) into two concrete English prompts for SDXL.\n"
+                            "Rules:\n"
+                            "1. If a known anime, movie, game, or book character is mentioned (e.g. Natsuki Subaru from Re:Zero), "
+                            "explicitly describe their canonical gender, age, hair color/style, eye color, iconic outfit/colors, "
+                            "pose, art style, and lighting.\n"
+                            "2. For male characters ALWAYS start positive_prompt with '1boy, male focus, solo,' and include "
+                            "'1girl, female, woman, feminine, skirt, dress, long hair' in negative_prompt.\n"
+                            "3. For female characters ALWAYS start positive_prompt with '1girl, female focus, solo,' and include "
+                            "'1boy, male, man, beard, mustache' in negative_prompt.\n"
+                            "4. Keep positive_prompt concise (25-55 words) and ALWAYS include quality/anatomy blockers in negative_prompt.\n"
+                            "5. Return ONLY valid minified JSON with exact keys: "
+                            "{\"positive_prompt\": \"...\", \"negative_prompt\": \"...\"}. No markdown or explanations."
                         ),
                     },
                     {"role": "user", "content": prompt_tr},
@@ -592,18 +634,24 @@ class BilgemPlatform:
                 except TypeError:
                     p_txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
                 dev = getattr(model, "device", "cuda")
-                inp = tok(p_txt, return_tensors="pt", truncation=True, max_length=512).to(dev)
+                inp = tok(p_txt, return_tensors="pt", truncation=True, max_length=768).to(dev)
                 with torch.inference_mode():
-                    out = model.generate(**inp, max_new_tokens=80, do_sample=False, use_cache=True)
-                translated = tok.decode(out[0][inp.input_ids.shape[1] :], skip_special_tokens=True)
-                translated = strip_internal_reasoning(translated).strip(" \"'`\n")
-                if len(translated) >= 8:
-                    return f"{translated}, high detail, crisp lighting, balanced composition"
+                    out = model.generate(**inp, max_new_tokens=160, do_sample=False, use_cache=True)
+                raw_out = tok.decode(out[0][inp.input_ids.shape[1] :], skip_special_tokens=True)
+                parsed = parse_visual_director_output(raw_out, prompt_tr)
+                return parsed["positive_prompt"], parsed["negative_prompt"]
             except Exception as exc:
-                logger.debug("LLM görsel istem çevirisi atlandı, deterministik zenginleştirici kullanılacak: %s", exc)
+                logger.debug("LLM görsel yönetmen adımı atlandı, deterministik yedek kullanılacak: %s", exc)
             finally:
                 self.models.unmark_in_use("llm")
-        return enrich_image_prompt(prompt_tr)
+
+        fb = build_visual_prompts_fallback(prompt_tr)
+        return fb["positive_prompt"], fb["negative_prompt"]
+
+    def _prepare_image_prompt(self, prompt_tr: str) -> str:
+        """Geriye dönük uyumluluk için yalnızca pozitif İngilizce istemi döndürür."""
+        pos, _ = self._prepare_image_prompts(prompt_tr)
+        return pos
 
     def _release_heavy_models_for_image_gen(self) -> None:
         """
@@ -617,17 +665,18 @@ class BilgemPlatform:
         self.models.clear_vram(keep=("embedding",), force=True)
 
     def generate_image(self, prompt_tr: str, session: SessionContext) -> Dict[str, Any]:
-        """Türkçe istemi arka planda sessizce İngilizceye çevirip SDXL OOM/dtype korumalı PNG üretir."""
+        """İstemi arka planda LLM Görsel Yönetmen ile positive+negative prompta çevirip hızlı/stabil SDXL PNG üretir."""
         t0 = time.perf_counter()
         clean_tr = (prompt_tr or "").strip()
-        # 1) LLM henüz bellekteyse silmeden önce arka planda sessizce İngilizce SDXL promptuna çevir
-        internal_prompt_en = self._prepare_image_prompt(clean_tr)
+        # 1) LLM henüz bellekteyse silmeden önce sessizce İngilizce positive + negative SDXL promptu üret
+        positive_prompt_en, negative_prompt_en = self._prepare_image_prompts(clean_tr)
         res_w, res_h = self.models.profile.image_gen_resolution
-        steps = int(self.models.profile.image_gen_steps)
-        guidance = float(self.models.profile.image_gen_guidance)
+        is_turbo = "turbo" in (self.models.profile.image_gen_model_id or "").lower()
+        steps = 4 if is_turbo else min(20, int(self.models.profile.image_gen_steps))
+        guidance = 0.0 if is_turbo else float(self.models.profile.image_gen_guidance)
 
         if self._image_gen_override is not None:
-            out_file = self._image_gen_override(internal_prompt_en, session.artifact_dir)
+            out_file = self._image_gen_override(positive_prompt_en, session.artifact_dir)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             session.generated_images.append(out_file)
             self.telemetry.record("image_gen", elapsed_ms)
@@ -652,21 +701,32 @@ class BilgemPlatform:
             loader_fn=self._load_image_pipeline,
             fallback_model_id="stabilityai/sdxl-turbo",
         )
+        # Fallback ile turbo'ya düşüldüyse parametreleri buna göre güncelle
+        loaded_img_id = (self.models.get_runtime_status().get("loaded_models") or {}).get("image_gen", "")
+        if "turbo" in loaded_img_id.lower():
+            steps = 4
+            guidance = 0.0
+
         self.models.mark_in_use("image_gen")
         try:
             # VRAM yetersizliği riskinde çözünürlüğü otomatik 512px'e düşür
             if self.hw.get_gpu_memory()["free_gb"] < 2.0 and res_w > 512:
                 res_w = res_h = 512
                 steps = min(steps, 4)
+
+            pipe_kwargs: Dict[str, Any] = {
+                "prompt": positive_prompt_en,
+                "height": res_h,
+                "width": res_w,
+                "num_inference_steps": steps,
+                "guidance_scale": guidance,
+            }
+            if guidance > 0.0 and negative_prompt_en:
+                pipe_kwargs["negative_prompt"] = negative_prompt_en
+
             # Gereksiz autocast olmadan doğrudan inference_mode içinde tek tip dtype ile üret
             with torch.inference_mode():
-                img = pipe(
-                    prompt=internal_prompt_en,
-                    height=res_h,
-                    width=res_w,
-                    num_inference_steps=steps,
-                    guidance_scale=guidance,
-                ).images[0]
+                img = pipe(**pipe_kwargs).images[0]
             out_path = session.artifact_dir / f"bilgem_gen_{int(time.time() * 1000)}.png"
             img.save(out_path)
             session.generated_images.append(str(out_path))
@@ -708,6 +768,45 @@ class BilgemPlatform:
                 )
         return "\n".join(lines)
 
+    def _filter_web_results_by_similarity(
+        self,
+        query: str,
+        raw_results: List[Dict[str, Any]],
+        min_similarity: float = WEB_SIMILARITY_THRESHOLD,
+    ) -> List[Tuple[Dict[str, Any], float]]:
+        """
+        BİLGE Benzerlik Kapısı: Web aramasından dönen sonuçları `Bilge-embedding-1B` kosinüs
+        benzerliğiyle ölçer; `min_similarity` (< 0.45) altındaki alakasız sonuçları bağlama hiç almaz.
+        """
+        if not raw_results or not (query or "").strip():
+            return []
+        try:
+            texts = [f"{item.get('source', '')}. {item.get('text', '')}".strip() for item in raw_results]
+            with torch.inference_mode():
+                q_emb = self.embedder.encode_query([query], convert_to_tensor=True, normalize_embeddings=True)
+                d_emb = self.embedder.encode_document(texts, convert_to_tensor=True, normalize_embeddings=True)
+            if not isinstance(q_emb, torch.Tensor):
+                q_emb = torch.tensor(q_emb, dtype=torch.float32)
+            if not isinstance(d_emb, torch.Tensor):
+                d_emb = torch.tensor(d_emb, dtype=torch.float32)
+            q_emb = q_emb.detach().to("cpu", dtype=torch.float32)
+            d_emb = d_emb.detach().to("cpu", dtype=torch.float32)
+            q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+            d_emb = d_emb / d_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+            sims = (q_emb @ d_emb.T).squeeze(0)
+            scores = [float(sims.item())] if sims.ndim == 0 else [float(x) for x in sims.tolist()]
+        except Exception as exc:
+            logger.warning("Web benzerlik kapısı hesaplanamadı: %s", exc)
+            return []
+
+        filtered: List[Tuple[Dict[str, Any], float]] = []
+        for item, sim in zip(raw_results, scores):
+            sim_clamped = max(0.0, min(1.0, float(sim)))
+            if sim_clamped >= min_similarity:
+                filtered.append((item, sim_clamped))
+        filtered.sort(key=lambda pair: pair[1], reverse=True)
+        return filtered
+
     def stream_turn(
         self,
         session_id: str,
@@ -716,6 +815,10 @@ class BilgemPlatform:
         reasoning_choice: str = "Otomatik",
         image_path: Optional[str] = None,
         use_web: bool = True,
+        custom_instructions: str = "",
+        temperature: Optional[float] = None,
+        response_length: str = "balanced",
+        tone: str = "natural",
     ) -> Generator[Dict[str, Any], None, None]:
         """
         Tek bir kullanıcı turunu oturum izoleli, iptal edilebilir ve gerçek streaming olarak yürütür.
@@ -935,18 +1038,23 @@ class BilgemPlatform:
             if decision.requires_web and manual_mode not in ("Belge İnceleme", "Belge"):
                 web_res = self.web_tool.search(msg, max_results=5)
                 if web_res["online"]:
-                    for idx, item in enumerate(web_res["results"][:5], start=1):
+                    relevant_web = self._filter_web_results_by_similarity(
+                        msg, web_res["results"][:5], min_similarity=WEB_SIMILARITY_THRESHOLD
+                    )
+                    for idx, (item, sim_sc) in enumerate(relevant_web, start=1):
                         href = (item.get("url") or "").strip() or None
+                        rel = float(item.get("reliability", 0.65))
+                        combined_sc = round(max(0.0, min(1.0, 0.65 * sim_sc + 0.35 * rel)), 4)
                         web_sources.append(
                             SearchResult(
                                 chunk_id=f"web#{idx}",
                                 source=item["source"],
                                 page=1,
                                 text=item["text"],
-                                score=round(float(item["reliability"]), 4),
-                                semantic_score=round(float(item["reliability"]), 4),
-                                keyword_score=round(float(item["reliability"]), 4),
-                                relation_note=f"Web güvenilirlik %{int(item['reliability'] * 100)}",
+                                score=combined_sc,
+                                semantic_score=round(sim_sc, 4),
+                                keyword_score=round(rel, 4),
+                                relation_note=f"BİLGE benzerlik %{int(round(sim_sc * 100))} · Güvenilirlik %{int(round(rel * 100))}",
                                 url=href,
                             )
                         )
@@ -965,6 +1073,14 @@ class BilgemPlatform:
             )
             enable_thinking = False if is_fast_path else bool(r_prof["enable_thinking"])
             effective_max_tokens = 256 if is_fast_path else int(decision.max_new_tokens)
+            len_norm = (response_length or "balanced").strip().lower()
+            if len_norm in ("short", "kisa", "kısa"):
+                effective_max_tokens = min(effective_max_tokens, 256)
+            elif len_norm in ("detailed", "detayli", "detaylı"):
+                effective_max_tokens = min(
+                    max(effective_max_tokens, 1536),
+                    int(self.models.profile.max_new_tokens_cap),
+                )
 
             # 10 mesajdan eski turları BİLGE-1B anlamsal belleğe senkronize et ve >= 0.45 olan 2–3 parçayı geri çağır
             session.memory.sync_overflow(session.history)
@@ -978,6 +1094,9 @@ class BilgemPlatform:
                 reasoning_level=decision.reasoning_level,
                 live_datetime_header=live_dt_header,
                 recalled_memories=recalled_memories,
+                custom_instructions=custom_instructions,
+                response_length=response_length,
+                tone=tone,
             )
             if all_sources:
                 ctx_lines = []
@@ -1000,10 +1119,15 @@ class BilgemPlatform:
             raw_llm_messages.append({"role": "user", "content": user_content})
             llm_messages = _trim_messages_to_token_budget(raw_llm_messages, max_tokens=MAX_SAFE_INPUT_TOKENS)
 
+            eff_temp = (
+                max(0.0, min(1.2, float(temperature)))
+                if temperature is not None
+                else float(r_prof["temperature"])
+            )
             gen_cfg = {
                 "enable_thinking": enable_thinking,
                 "max_new_tokens": effective_max_tokens,
-                "temperature": r_prof["temperature"],
+                "temperature": eff_temp,
                 "top_p": r_prof["top_p"],
             }
 
@@ -1021,6 +1145,9 @@ class BilgemPlatform:
                     think_open = False
                     if enable_thinking:
                         live_think, live_ans, think_open = extract_thinking_and_answer(raw_acc)
+                        # Düşünme bloğu hâlâ açıksa iç notlar ASLA ana yanıt balonuna taşmamalı
+                        if think_open:
+                            live_ans = ""
                         if (live_think or think_open) and think_started_at is None:
                             think_started_at = time.perf_counter()
                         if think_started_at is not None and not think_open and think_ended_at is None and live_think:

@@ -67,3 +67,23 @@ def test_router_low_confidence_fallback_multi_intent_and_manual_override():
     assert forced.intent == "coding_debugging"
     assert forced.overridden_by_mode == "Kodlama"
     assert forced.confidence == 1.0
+
+
+def test_personal_and_trick_questions_never_trigger_web_search():
+    """'Ben kimim?', 'adım ne?', bilmece ve tuzak sorularda web araması asla tetiklenmemeli."""
+    from bilgem_core.router import has_live_web_trigger, is_personal_or_trick_query
+
+    router = BilgeIntentRouter()
+    for q in (
+        "Ben kimim?",
+        "Benim adım ne?",
+        "Beni tanıyor musun?",
+        "Bana zor bir bilmece sor",
+        "1 kg demir mi daha ağır yoksa 1 kg pamuk mu?",
+        "Who am I?",
+    ):
+        assert is_personal_or_trick_query(q) is True, f"Kişisel/tuzak algılanmadı: {q}"
+        assert has_live_web_trigger(q) is False
+        dec = router.route(q, manual_mode="Otomatik", use_web=True)
+        assert dec.requires_web is False, f"Web araması tetiklenmemeliydi: {q}"
+        assert dec.intent == "casual_conversation"
