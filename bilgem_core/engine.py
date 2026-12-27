@@ -489,11 +489,36 @@ class BilgemPlatform:
 
     def _prepare_image_prompt(self, prompt_tr: str) -> str:
         """
-        Türkçe görsel istemini zenginleştirir; LLM hâlihazırda bellekteyse (silinmeden önce!)
-        kısa ve net İngilizce görsel isteme çevirmeyi dener, değilse deterministik zenginleştiriciyi kullanır.
+        Sessiz arka plan çevirisi: Kullanıcı Türkçe görsel istemi girdiğinde, LLM bellekten
+        kaldırılmadan önce istemi kısa, betimleyici ve sahne/karakter detayları net bir
+        İngilizce görsel üretim promptuna çevirir (kullanıcı arayüzünde gösterilmez).
         """
         loaded_llm = self.models.get_loaded_artifact("llm")
+        # İlk işlem doğrudan görsel üretmeyse (ve SDXL henüz VRAM'de değilse) çeviri için LLM'i kullan
+        if (
+            loaded_llm is None
+            and self.models.info.cuda_available
+            and self._image_gen_override is None
+            and self.models.get_loaded_artifact("image_gen") is None
+        ):
+            try:
+                fallback_llm = (
+                    "unsloth/Qwen3-8B-bnb-4bit"
+                    if self.models.profile.llm_model_id != "unsloth/Qwen3-8B-bnb-4bit"
+                    else None
+                )
+                loaded_llm = self.models.switch_model(
+                    target_slot="llm",
+                    model_id=self.models.profile.llm_model_id,
+                    loader_fn=self._load_qwen_llm,
+                    fallback_model_id=fallback_llm,
+                )
+            except Exception as exc:
+                logger.debug("Arka plan çeviri için LLM yüklenemedi, yedek zenginleştirici kullanılacak: %s", exc)
+                loaded_llm = None
+
         if loaded_llm is not None and self.models.info.cuda_available:
+            self.models.mark_in_use("llm")
             try:
                 tok, model = loaded_llm
                 msgs = [
@@ -501,25 +526,31 @@ class BilgemPlatform:
                         "role": "system",
                         "content": (
                             "Translate the user's Turkish image request into one concise, vivid English "
-                            "text-to-image prompt (max 35 words). Return ONLY the English prompt."
+                            "SDXL text-to-image prompt (max 45 words). Clearly specify subject/character "
+                            "physical details, clothing, pose, scene, lighting, and artistic style. "
+                            "Return ONLY the English prompt with no explanations, quotes, or markdown."
                         ),
                     },
                     {"role": "user", "content": prompt_tr},
                 ]
                 try:
-                    p_txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+                    p_txt = tok.apply_chat_template(
+                        msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                    )
                 except TypeError:
                     p_txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
                 dev = getattr(model, "device", "cuda")
                 inp = tok(p_txt, return_tensors="pt", truncation=True, max_length=512).to(dev)
                 with torch.inference_mode():
-                    out = model.generate(**inp, max_new_tokens=64, do_sample=False, use_cache=True)
+                    out = model.generate(**inp, max_new_tokens=80, do_sample=False, use_cache=True)
                 translated = tok.decode(out[0][inp.input_ids.shape[1] :], skip_special_tokens=True)
-                translated = strip_internal_reasoning(translated).strip(" \"'\n")
+                translated = strip_internal_reasoning(translated).strip(" \"'`\n")
                 if len(translated) >= 8:
-                    return f"{translated}, high detail, crisp lighting, balanced composition, 4k"
+                    return f"{translated}, high detail, crisp lighting, balanced composition"
             except Exception as exc:
                 logger.debug("LLM görsel istem çevirisi atlandı, deterministik zenginleştirici kullanılacak: %s", exc)
+            finally:
+                self.models.unmark_in_use("llm")
         return enrich_image_prompt(prompt_tr)
 
     def _release_heavy_models_for_image_gen(self) -> None:
@@ -534,26 +565,26 @@ class BilgemPlatform:
         self.models.clear_vram(keep=("embedding",), force=True)
 
     def generate_image(self, prompt_tr: str, session: SessionContext) -> Dict[str, Any]:
-        """Türkçe istemi zenginleştirip SDXL OOM/dtype korumalı biçimde oturum klasörüne PNG kaydeder."""
+        """Türkçe istemi arka planda sessizce İngilizceye çevirip SDXL OOM/dtype korumalı PNG üretir."""
         t0 = time.perf_counter()
-        # 1) Türkçe istemi (LLM henüz bellekteyse silmeden önce!) görsel prompta çevir/zenginleştir
-        enriched = self._prepare_image_prompt(prompt_tr)
+        clean_tr = (prompt_tr or "").strip()
+        # 1) LLM henüz bellekteyse silmeden önce arka planda sessizce İngilizce SDXL promptuna çevir
+        internal_prompt_en = self._prepare_image_prompt(clean_tr)
         res_w, res_h = self.models.profile.image_gen_resolution
         steps = int(self.models.profile.image_gen_steps)
         guidance = float(self.models.profile.image_gen_guidance)
 
         if self._image_gen_override is not None:
-            out_file = self._image_gen_override(enriched, session.artifact_dir)
+            out_file = self._image_gen_override(internal_prompt_en, session.artifact_dir)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             session.generated_images.append(out_file)
             self.telemetry.record("image_gen", elapsed_ms)
             return {
                 "path": out_file,
-                "enriched_prompt": enriched,
+                "prompt_tr": clean_tr,
                 "model": "BİLGEM Görsel Üretim Motoru",
                 "resolution": f"{res_w}x{res_h}",
                 "steps": steps,
-                "guidance": guidance,
                 "duration_ms": elapsed_ms,
             }
 
@@ -578,7 +609,7 @@ class BilgemPlatform:
             # Gereksiz autocast olmadan doğrudan inference_mode içinde tek tip dtype ile üret
             with torch.inference_mode():
                 img = pipe(
-                    prompt=enriched,
+                    prompt=internal_prompt_en,
                     height=res_h,
                     width=res_w,
                     num_inference_steps=steps,
@@ -591,11 +622,10 @@ class BilgemPlatform:
             self.telemetry.record("image_gen", elapsed_ms, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
             return {
                 "path": str(out_path),
-                "enriched_prompt": enriched,
+                "prompt_tr": clean_tr,
                 "model": "BİLGEM Görsel Üretim Motoru",
                 "resolution": f"{res_w}x{res_h}",
                 "steps": steps,
-                "guidance": guidance,
                 "duration_ms": elapsed_ms,
             }
         finally:
@@ -767,11 +797,11 @@ class BilgemPlatform:
                 }
                 return
 
-            # 4) Görsel Üretme (SDXL-Turbo / SDXL 1.0)
+            # 4) Görsel Üretme (Sessiz arka plan çevirisi + %100 Türkçe yanıt kartı)
             if decision.requires_image_generation:
                 yield {
-                    "text": "*İstem zenginleştiriliyor ve görsel üretiliyor...*",
-                    "answer": "*İstem zenginleştiriliyor ve görsel üretiliyor...*",
+                    "text": "*Görsel üretiliyor...*",
+                    "answer": "*Görsel üretiliyor...*",
                     "thinking": "",
                     "thinking_open": False,
                     "thinking_duration_sec": 0.0,
@@ -784,12 +814,12 @@ class BilgemPlatform:
                 }
                 meta = self.generate_image(msg, session)
                 summary = build_analysis_summary(decision)
+                dur_sec = round(float(meta["duration_ms"]) / 1000.0, 2)
                 clean_body = (
-                    f"Görsel üretildi ve oturum klasörüne kaydedildi.\n\n"
-                    f"- **Motor:** `{meta['model']}`\n"
+                    f"Görseliniz başarıyla üretildi.\n\n"
+                    f"- **İstem:** {meta['prompt_tr']}\n"
                     f"- **Çözünürlük / Adım:** `{meta['resolution']}` · `{meta['steps']} adım`\n"
-                    f"- **Zenginleştirilen İstem:** `{meta['enriched_prompt']}`\n"
-                    f"- **Süre:** `{meta['duration_ms']} ms`"
+                    f"- **Süre:** `{dur_sec} sn`"
                 )
                 final_txt = f"{summary}\n\n{clean_body}"
                 meta["total_turn_ms"] = round((time.perf_counter() - t_turn) * 1000.0, 2)

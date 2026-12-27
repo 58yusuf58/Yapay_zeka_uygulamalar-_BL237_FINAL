@@ -165,13 +165,15 @@ def test_fastapi_unified_upload_rag_ground_check_and_image_artifact(tmp_path: Pa
     assert len(done_doc["sources"]) >= 1
     assert done_doc["ground_check"] is not None and done_doc["ground_check"]["support_ratio_pct"] > 0
 
-    # Görsel üretme -> /api/artifacts URL üretmeli ve erişilebilir olmalı
+    # Görsel üretme -> /api/artifacts URL üretmeli, %100 Türkçe kart dönmeli (İngilizce prompt sızmamalı)
     r_ig = client.post(
         "/api/chat",
         json={"session_id": sid, "message": "Bakır tonlarında laboratuvar çiz", "mode": "Görsel Üret", "reasoning": "Low", "use_web": False},
     )
     done_ig = _parse_sse(r_ig.text)[-1][1]
     assert done_ig["image_url"] and client.get(done_ig["image_url"]).status_code == 200
+    assert "Bakır tonlarında laboratuvar çiz" in done_ig["answer"]
+    assert "high detail" not in done_ig["answer"] and "Zenginleştirilen İstem" not in done_ig["answer"]
 
     # Desteklenmeyen dosya reddedilmeli
     r_bad = client.post(

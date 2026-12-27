@@ -99,10 +99,14 @@ def test_02_to_08_all_seven_modes_and_reasoning_levels(tmp_path: Path):
     assert ev_res["decision"]["reasoning_level"] == "high"
     assert ev_res["decision"]["max_new_tokens"] == 2048
 
-    # Görsel Üretme
+    # Görsel Üretme — %100 Türkçe kart (İngilizce enriched prompt ekrana sızmamalı)
     ev_ig = list(platform.stream_turn(sid, "Bana neon İstanbul resmi çiz", manual_mode="Görsel Üretme", use_web=False))[-1]
     assert ev_ig["image_path"] is not None and Path(ev_ig["image_path"]).is_file()
-    assert "BİLGEM Görsel Üretim Motoru" in ev_ig["answer"]
+    assert "Bana neon İstanbul resmi çiz" in ev_ig["answer"]
+    assert "adım" in ev_ig["answer"] and "sn" in ev_ig["answer"]
+    for leaked_en in ("high detail", "crisp lighting", "Zenginleştirilen İstem"):
+        assert leaked_en not in ev_ig["answer"]
+    assert "enriched_prompt" not in ev_ig["metrics"]
 
     # Görsel İnceleme (assets/incelenen_gorsel.png ile)
     sample_img = PROJECT_ROOT / "assets" / "incelenen_gorsel.png"
