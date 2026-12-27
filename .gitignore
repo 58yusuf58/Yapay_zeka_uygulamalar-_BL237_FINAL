@@ -44,4 +44,6 @@ Thumbs.db
 *.mkv
 *.srt
 *.mp3
+*.wav
+*.mpeg
 video_*
