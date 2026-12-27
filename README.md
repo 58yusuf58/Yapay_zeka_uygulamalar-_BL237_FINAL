@@ -173,27 +173,26 @@ uvicorn bilgem_core.server:app --host 127.0.0.1 --port 8000
 
 ## Uygulama Ekran Görüntüleri
 
+Canlı FastAPI web arayüzü (`bilgem_core/server.py`) üzerinden sırayla çalıştırılan 5 temel özellik testine ait yüksek çözünürlüklü ekran görüntüleri (`screenshots/`):
+
+| 1. BİLGE Yönlendirme & Hibrit RAG Sohbet | 2. Görsel Oluşturma (İstem ve Çıktı) |
+| :---: | :---: |
+| ![BİLGE RAG Sohbet](screenshots/01_bilge_rag_sohbet.png) | ![Görsel Oluşturma](screenshots/02_gorsel_olustur.png) |
+| *`Bilge-embedding-1B` yönlendirme, metin belgesi yükleme ve sayfa atıflı Türkçe yanıt* | *`Görsel Üret` modunda istem girişi, çözünürlük bilgisi ve indirilebilir görsel çıktısı* |
+
+| 3. Görsel İnceleme ve OCR Analizi | 4. Çok Sayfalı PDF Belge İnceleme |
+| :---: | :---: |
+| ![Görsel İnceleme](screenshots/03_gorsel_incele.png) | ![Belge İnceleme](screenshots/04_belge_incele.png) |
+| *Yüklenen test kartının çözünürlük, telemetri, bütçe ve OCR doğrulama analizi* | *2 sayfalık PDF yükleme, hibrit RAG kaynak listesi ve canlı Ground Check doğrulama rozeti* |
+
 <div align="center">
-  <img src="assets/architecture.png" alt="BİLGEM AI Sistem Mimarisi" width="94%" /><br />
-  <sub>BİLGEM AI 5 Katmanlı Sistem Mimarisi ve Uzman Model Orkestrasyonu</sub>
+
+| 5. Belge ve Dosya Oluşturma Çıktısı | Sistem Mimarisi Diyagramı |
+| :---: | :---: |
+| ![Belge Oluşturma](screenshots/05_belge_olustur.png) | ![BİLGEM AI Sistem Mimarisi](assets/architecture.png) |
+| *Markdown teknik özet belgesi, AST doğrulanmış Python betiği ve `.md`/JSON dışa aktarma* | *BİLGEM AI 5 katmanlı karar mimarisi ve çok-uzmanlı model orkestrasyonu* |
+
 </div>
-
-<br />
-
-| Genel Sohbet ve Deterministik Matematik | Tema ve Kişiselleştirme Ayarları |
-| :---: | :---: |
-| ![Genel Sohbet](assets/screenshots/01_genel_sohbet.png) | ![Tema ve Ayarlar](assets/screenshots/02_tema_ayarlari.png) |
-| *Canlı VRAM göstergesi, 7 çalışma modu ve hızlı sohbet akışı* | *4 farklı tema, düşünme seviyesi ve kullanıcı ayarları* |
-
-| Hibrit Belge Arama (RAG) ve Doğrulama | Kodlama Modu ve Düşünme Paneli |
-| :---: | :---: |
-| ![Belge RAG](assets/screenshots/03_belge_rag_hafiza.png) | ![Kodlama Modu](assets/screenshots/04_kodlama_onizleme.png) |
-| *Sayfa atıflı belge sorgulama ve Ground Check doğrulama skoru* | *Türkçe planlama akordeonu ve AST doğrulanmış Python kodu* |
-
-| Minimal Açık Tema | Görsel Üretimi (`SDXL`) | Görsel İnceleme (`Qwen2-VL`) |
-| :---: | :---: | :---: |
-| ![Açık Tema](assets/screenshots/05_acik_tema_kagit.png) | ![Üretilen Görsel](assets/uretilen_gorsel.png) | ![İncelenen Görsel](assets/incelenen_gorsel.png) |
-| *Gündüz kullanımı için sade açık tema* | *Metinden üretilen örnek görsel çıktısı* | *OCR ve içerik analizi yapılan örnek görsel* |
 
 > Ayrıntılı rehberler: **[Mimari](docs/ARCHITECTURE.md)** · **[Donanım & VRAM](docs/HARDWARE.md)** · **[Kurulum](docs/INSTALLATION.md)** · **[Güvenlik](docs/SECURITY.md)** · **[Sorun Giderme](docs/TROUBLESHOOTING.md)**
 
@@ -213,7 +212,8 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 ├── bilgem_core/             # Çekirdek paket (router, rag, ground_check, hardware, engine, server, web/)
 ├── docs/                    # Mimari, donanım, kurulum, güvenlik ve sorun giderme belgeleri
 ├── tests/                   # Birim, denetim, stres ve gerçek GPU kıyaslama testleri
-├── assets/                  # Banner, mimari diyagram, ekran görüntüleri ve örnek görseller
+├── screenshots/             # Canlı özellik testlerine ait yüksek çözünürlüklü ekran görüntüleri
+├── assets/                  # Banner, mimari diyagram ve örnek görseller
 └── .github/workflows/       # Otomatik CI doğrulama ve gizlilik taramaları
 ```
 
