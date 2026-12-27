@@ -120,7 +120,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
     app = FastAPI(
         title="BİLGEM AI · Pro",
-        version="5.3.0",
+        version="5.4.0",
         description="BİLGEM AI Pro — Akıllı Yönlendirici, Hibrit RAG, BİLGE-Ground Check ve Canlı SSE Akışı",
         lifespan=lifespan,
     )
@@ -169,7 +169,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }.get(active_slot or "", default_engine)
         return {
             "status": "ok",
-            "version": "5.3.0",
+            "version": "5.4.0",
             "brand": "BİLGEM AI · Pro",
             "gpu_name": rt["gpu_name"],
             "cuda_available": rt["cuda_available"],

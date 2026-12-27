@@ -355,7 +355,7 @@ html, body {
   font-size: 0.78rem;
   color: var(--text-muted);
   white-space: nowrap;
-  max-width: 44vw;
+  max-width: 56vw;
   overflow: hidden;
   text-overflow: ellipsis;
 }

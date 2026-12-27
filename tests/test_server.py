@@ -370,3 +370,141 @@ def test_60fps_streaming_raf_gpu_cjk_mask_and_async_sse(tmp_path: Path):
     assert masked[0, 4].item() == 0.0
     assert masked[0, 2].item() == -float("inf")
     assert masked[0, 3].item() == -float("inf")
+
+
+def test_all_seven_modes_and_settings_via_fastapi_http(tmp_path: Path):
+    """Tüm 7 çalışma modu (Otomatik, Hızlı Sohbet, Araştırma, Kodlama, Belge, Görsel Üret, Görsel İncele) ve ayarlar HTTP üzerinden 0 hatayla çalışmalı."""
+    captured_cfgs = []
+    captured_sys = []
+
+    def _fake_stream(messages, gen_cfg):
+        captured_cfgs.append(dict(gen_cfg))
+        captured_sys.append(messages[0]["content"])
+        u_txt = messages[-1]["content"].lower()
+        if "python" in u_txt or "asal" in u_txt:
+            yield "<think>Asal sayı kontrolünü O(sqrt(n)) karmaşıklıkla yazıyorum.</think>\n\n```python\ndef asal_mi(n: int) -> bool:\n    return n > 1 and all(n % i != 0 for i in range(2, int(n ** 0.5) + 1))\n```"
+        elif "izin" in u_txt:
+            yield "<think>Belge pasajındaki yıllık izin gün sayısını doğruluyorum.</think>\n\n4857 sayılı İş Kanunu belgesine göre 1-5 yıl kıdemli çalışanların yıllık ücretli izni en az 14 iş günüdür."
+        elif "mikroservis" in u_txt:
+            yield "<think>Mikroservis ve monolitik mimarileri karşılaştırıyorum.</think>\n\nMikroservis mimarisi bağımsız ölçekleme sağlar; monolitik mimari başlangıçta daha basit dağıtım sunar."
+        else:
+            yield "Merhaba! BİLGEM AI tüm modlarda hazır."
+
+    def _fake_vlm(img_path: str, question: str) -> str:
+        return f"Görsel analizi ({Path(img_path).name}): OCR kodu BL237-PRO-2026 ve grafik öğeleri tespit edildi."
+
+    def _fake_img_gen(prompt_en: str, out_dir: Path) -> str:
+        out_f = out_dir / "mode_gen.png"
+        Image.new("RGB", (32, 32), color=(200, 125, 85)).save(out_f)
+        return str(out_f)
+
+    plat = BilgemPlatform(
+        llm_stream_override=_fake_stream,
+        vlm_override=_fake_vlm,
+        image_gen_override=_fake_img_gen,
+        output_root=tmp_path,
+    )
+    client = TestClient(create_app(plat))
+    sid = client.post("/api/session").json()["session_id"]
+
+    # Belge + Görsel yükle
+    img_buf = io.BytesIO()
+    Image.new("RGB", (32, 32), color=(47, 168, 155)).save(img_buf, format="PNG")
+    up = client.post(
+        "/api/upload",
+        data={"session_id": sid},
+        files=[
+            ("files", ("kanun.txt", "4857 sayılı İş Kanunu: 1-5 yıl kıdemli çalışanlara yılda en az 14 iş günü yıllık ücretli izin verilir.".encode("utf-8"), "text/plain")),
+            ("files", ("kart.png", img_buf.getvalue(), "image/png")),
+        ],
+    )
+    assert up.status_code == 200
+    stored_img = up.json()["images"][0]["stored_name"]
+
+    # 1) Otomatik (deterministik matematik)
+    r1 = client.post("/api/chat", json={"session_id": sid, "message": "15 çarpı 24 kaç eder?", "mode": "Otomatik", "reasoning": "Oto", "use_web": False})
+    assert r1.status_code == 200 and "360" in _parse_sse(r1.text)[-1][1]["answer"]
+
+    # 2) Hızlı Sohbet + özel ayarlar (temperature, response_length, tone, custom_instructions)
+    r2 = client.post(
+        "/api/chat",
+        json={
+            "session_id": sid,
+            "message": "Selam nasılsın?",
+            "mode": "Hızlı Sohbet",
+            "reasoning": "Low",
+            "use_web": False,
+            "temperature": 0.35,
+            "response_length": "short",
+            "tone": "academic",
+            "custom_instructions": "Örnekleri Türkçe terminolojiyle ver.",
+        },
+    )
+    assert r2.status_code == 200 and _parse_sse(r2.text)[-1][1]["done"] is True
+    assert captured_cfgs[-1]["temperature"] == 0.35 and captured_cfgs[-1]["max_new_tokens"] == 256
+    assert "Türkçe terminolojiyle ver." in captured_sys[-1] and "Akademik" in captured_sys[-1]
+
+    # 3) Araştırma
+    r3 = client.post("/api/chat", json={"session_id": sid, "message": "Mikroservis ve monolitik mimariyi derinlemesine analiz et", "mode": "Araştırma", "reasoning": "High", "use_web": False})
+    d3 = _parse_sse(r3.text)[-1][1]
+    assert r3.status_code == 200 and d3["decision"]["reasoning_level"] == "high" and "Mikroservis" in d3["answer"]
+
+    # 4) Kodlama
+    r4 = client.post("/api/chat", json={"session_id": sid, "message": "Python ile asal sayı kontrolü yaz", "mode": "Kodlama", "reasoning": "High", "use_web": False})
+    d4 = _parse_sse(r4.text)[-1][1]
+    assert r4.status_code == 200 and "```python" in d4["answer"] and "asal_mi" in d4["answer"]
+
+    # 5) Belge
+    r5 = client.post("/api/chat", json={"session_id": sid, "message": "Yıllık ücretli izin süresi kaç iş günüdür?", "mode": "Belge", "reasoning": "Medium", "similarity_threshold": 0.2, "use_web": False})
+    d5 = _parse_sse(r5.text)[-1][1]
+    assert r5.status_code == 200 and len(d5["sources"]) >= 1 and d5["ground_check"]["support_ratio_pct"] >= 50.0
+
+    # 6) Görsel Üret
+    r6 = client.post("/api/chat", json={"session_id": sid, "message": "İstanbul Boğazında bilim merkezi çiz", "mode": "Görsel Üret", "reasoning": "Low", "use_web": False})
+    d6 = _parse_sse(r6.text)[-1][1]
+    assert r6.status_code == 200 and d6["image_url"] and client.get(d6["image_url"]).status_code == 200
+
+    # 7) Görsel İncele
+    r7 = client.post("/api/chat", json={"session_id": sid, "message": "Görseldeki OCR metnini oku", "mode": "Görsel İncele", "image_name": stored_img, "use_web": False})
+    d7 = _parse_sse(r7.text)[-1][1]
+    assert r7.status_code == 200 and "BL237-PRO-2026" in d7["answer"]
+
+
+def test_bilge_five_decision_layers_end_to_end(tmp_path: Path):
+    """BILGEM-AI/Bilge-embedding-1B modelinin 5 kritik karar katmanını (Router, Hibrit RAG, Hafıza, Web Kapısı, Ground Check) tek uçtan uca akışta doğrular."""
+    plat = BilgemPlatform(output_root=tmp_path)
+    sid = plat.sessions.create_session_id()
+    sess = plat.sessions.get_or_create(sid)
+
+    # Katman 1: 9-Sınıflı BİLGE Niyet Yönlendirici
+    dec = plat.router.route("Yüklenen PDF belgesindeki yıllık izin kurallarını analiz et", manual_mode="Otomatik", has_documents=True)
+    assert dec.intent == "document_analysis" and dec.confidence >= 0.50
+
+    # Katman 2: BİLGE Hibrit RAG (%65 Semantik + %35 BM25)
+    sess.rag.add_file_bytes("bilgem_politika.txt", "TÜBİTAK BİLGEM politikasına göre yıllık izin 1-5 yıl arasında en az 14 iş günüdür.".encode("utf-8"))
+    hits, _ = sess.rag.search("yıllık izin kaç iş günüdür?", top_k=3, threshold=0.20)
+    assert hits and hits[0].semantic_score > 0.0 and hits[0].keyword_score > 0.0
+
+    # Katman 3: BİLGE Uzun Süreli Anlamsal Hafıza (>= 0.45)
+    sess.record_turn("Gizli araştırma kodum ANKA-2026 ve bütçem 70500 TL.", "ANKA-2026 kodunu ve 70500 TL bütçeyi kaydettim.")
+    for idx in range(6):
+        sess.record_turn(f"Kısa ara sohbet {idx}", f"Yanıt {idx}")
+    recalled = sess.memory.recall("Gizli araştırma kodum ANKA-2026 bütçem ne kadardı?", top_k=3, min_similarity=0.45)
+    assert recalled and "ANKA-2026" in recalled[0][0] and recalled[0][1] >= 0.45
+
+    # Katman 4: BİLGE Web Benzerlik Kapısı (>= 0.45)
+    filtered_web = plat._filter_web_results_by_similarity(
+        "TÜBİTAK BİLGEM yapay zekâ embedding modeli",
+        [
+            {"source": "TÜBİTAK BİLGEM", "text": "TÜBİTAK BİLGEM yapay zekâ Bilge-embedding-1B Türkçe embedding modeli.", "reliability": 0.95},
+            {"source": "Yemek Tarifi", "text": "Fırında patates ve mercimek çorbası tarifi malzemeleri.", "reliability": 0.70},
+        ],
+        min_similarity=0.45,
+    )
+    assert len(filtered_web) == 1 and "TÜBİTAK" in filtered_web[0][0]["source"] and filtered_web[0][1] >= 0.45
+
+    # Katman 5: BİLGE-Ground Check (İddia Doğrulama + Halüsinasyon Tespiti)
+    rep_ok = plat.ground_checker.verify("TÜBİTAK BİLGEM politikasına göre yıllık izin 1-5 yıl arasında en az 14 iş günüdür.", hits)
+    rep_bad = plat.ground_checker.verify("Jüpiter gezegeninde çalışanlara yılda 999 gün uzay tatili verilmektedir.", hits)
+    assert rep_ok.support_ratio_pct >= 80.0 and rep_ok.unsupported_count == 0
+    assert rep_bad.support_ratio_pct < 40.0 and rep_bad.needs_regeneration is True

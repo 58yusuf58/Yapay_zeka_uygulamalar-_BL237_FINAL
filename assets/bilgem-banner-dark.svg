@@ -52,28 +52,28 @@
   <!-- Title, subtitle & subtle tech tags -->
   <g transform="translate(268, 86)">
     <text x="0" y="44" fill="#ECE8E1" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="54" font-weight="700" letter-spacing="-1.2">BİLGEM AI</text>
-    <text x="0" y="84" fill="#98938B" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="19" font-weight="500">Türkçe RAG · Gerçek Web Sayfası Okuma · Çok Modlu Yapay Zekâ Asistanı</text>
+    <text x="0" y="84" fill="#98938B" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="18.5" font-weight="500">Çok-Uzmanlı (Multi-Expert) Türkçe AI · Hibrit RAG · BİLGE-Ground Check</text>
 
     <g transform="translate(0, 114)">
-      <rect x="0" y="0" width="212" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <rect x="0" y="0" width="196" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
       <circle cx="16" cy="17" r="4" fill="#D98245"/>
-      <text x="29" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">Bilge-embedding-1B</text>
+      <text x="29" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12">Bilge-embedding-1B</text>
 
-      <rect x="224" y="0" width="184" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
-      <circle cx="240" cy="17" r="4" fill="#2FA89B"/>
-      <text x="253" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">Qwen3-8B (4-bit)</text>
+      <rect x="208" y="0" width="208" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="224" cy="17" r="4" fill="#2FA89B"/>
+      <text x="237" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12">Multi-Expert 32B+8B</text>
 
-      <rect x="420" y="0" width="142" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
-      <circle cx="436" cy="17" r="4" fill="#D98245"/>
-      <text x="449" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">FastAPI SSE</text>
+      <rect x="428" y="0" width="140" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="444" cy="17" r="4" fill="#D98245"/>
+      <text x="457" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12">FastAPI SSE</text>
 
-      <rect x="574" y="0" width="122" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
-      <circle cx="590" cy="17" r="4" fill="#2FA89B"/>
-      <text x="603" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">PyMuPDF</text>
+      <rect x="580" y="0" width="142" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="596" cy="17" r="4" fill="#2FA89B"/>
+      <text x="609" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12">Ground Check</text>
 
-      <rect x="708" y="0" width="132" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
-      <circle cx="724" cy="17" r="4" fill="#D4A373"/>
-      <text x="737" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5">5 Tema UI</text>
+      <rect x="734" y="0" width="136" height="34" rx="9" fill="#1D1F24" stroke="#ECE8E1" stroke-opacity="0.13"/>
+      <circle cx="750" cy="17" r="4" fill="#D4A373"/>
+      <text x="763" y="21.5" fill="#ECE8E1" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12">7 Mod · 4 Tema</text>
     </g>
   </g>
 </svg>
