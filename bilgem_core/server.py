@@ -27,6 +27,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
@@ -107,8 +109,14 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        get_platform()
-        yield
+        plat = get_platform()
+        try:
+            yield
+        finally:
+            if platform is None:
+                plat.shutdown()
+            else:
+                plat.models._release_cuda_memory()
 
     app = FastAPI(
         title="BİLGEM AI · Pro",
@@ -446,8 +454,10 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                 session.cancel_event.set()
                 raise
             finally:
-                if worker.is_alive() and session.cancel_event.is_set():
-                    worker.join(timeout=1.5)
+                if session.cancel_event.is_set():
+                    if worker.is_alive():
+                        worker.join(timeout=1.5)
+                    plat.models._release_cuda_memory()
 
         return StreamingResponse(
             _event_generator(),
@@ -491,12 +501,16 @@ def stop_web_server(port: int = 8000) -> None:
         _RUNTIME_HANDLES["server"] = None
         _RUNTIME_HANDLES["thread"] = None
 
-    # Linux/Colab ortamında eski cloudflared süreçlerini temizle
+    # Linux/Colab ortamında eski cloudflared ve hayalet uvicorn süreçlerini temizle
     if os.name != "nt":
         subprocess.run(["pkill", "-f", "cloudflared"], stderr=subprocess.DEVNULL, check=False)
+        my_pid = str(os.getpid())
+        probe_uv = subprocess.run(["pgrep", "-f", "uvicorn"], capture_output=True, text=True, check=False)
+        for p in (probe_uv.stdout or "").split():
+            if p.strip().isdigit() and p.strip() != my_pid:
+                subprocess.run(["kill", "-9", p.strip()], stderr=subprocess.DEVNULL, check=False)
         # Port hâlâ başka bir süreç tarafından tutuluyorsa (kendi PID'imizi öldürmeden) boşalt
         if _is_port_open(port):
-            my_pid = str(os.getpid())
             probe = subprocess.run(
                 ["fuser", f"{port}/tcp"], capture_output=True, text=True, check=False
             )

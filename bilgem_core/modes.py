@@ -108,6 +108,10 @@ _META_LEAK_LINE_RE = re.compile(
     r"^(?:\*{0,2}(?:[iİ]nceleme\s+[sS]onucu|g[üu]venilmeyen\s+veri)\s*:?\*{0,2}\s*)+",
     flags=re.IGNORECASE | re.MULTILINE,
 )
+_FORBIDDEN_META_INLINE_RE = re.compile(
+    r"(?:\s*—?\s*g[üu]venilmeyen\s+veri\b|\breliability\s+score\b|\buntrust[w]orthy\b)",
+    flags=re.IGNORECASE,
+)
 
 
 def strip_cjk_characters(text: str) -> str:
@@ -129,7 +133,8 @@ def clean_meta_labels(text: str) -> str:
     if not text:
         return ""
     cleaned = _META_LEAK_LINE_RE.sub("", text)
-    cleaned = re.sub(r"\s*—?\s*g[üu]venilmeyen\s+veri\s*", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = _FORBIDDEN_META_INLINE_RE.sub("", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     return cleaned.lstrip()
 
 
@@ -423,58 +428,239 @@ DEFAULT_IMAGE_NEGATIVE_PROMPT = (
     "blurry, watermark, text, signature, worst quality, low quality"
 )
 
-_MALE_CHARACTER_PROFILES: Dict[str, str] = {
-    "natsuki subaru": (
-        "1boy, solo male, male focus, teenage boy, short messy spiky black hair, sharp dark eyes, "
-        "black and white tracksuit jacket with orange stripes, confident pose, anime key visual style, "
-        "crisp lighting, high detail, masterpiece"
-    ),
-    "subaru natsuki": (
-        "1boy, solo male, male focus, teenage boy, short messy spiky black hair, sharp dark eyes, "
-        "black and white tracksuit jacket with orange stripes, confident pose, anime key visual style, "
-        "crisp lighting, high detail, masterpiece"
-    ),
-    "naruto": (
-        "1boy, solo male, male focus, teenage boy, spiky blonde hair, whisker marks on cheeks, bright blue eyes, "
-        "orange and black ninja jumpsuit, metal leaf headband, anime key visual style, crisp lighting, masterpiece"
-    ),
-    "luffy": (
-        "1boy, solo male, male focus, young man, messy black hair, scar under left eye, iconic yellow straw hat with red ribbon, "
-        "red open vest, wide grin, anime key visual style, crisp lighting, masterpiece"
-    ),
-    "goku": (
-        "1boy, solo male, male focus, muscular man, iconic spiky black hair, orange and blue martial arts gi, "
-        "dynamic anime art style, crisp lighting, masterpiece"
-    ),
-    "geralt": (
-        "1boy, solo male, male focus, rugged older man, long white hair, golden cat eyes, facial scar, "
-        "dark medieval leather witcher armor, two swords on back, cinematic fantasy realism, crisp lighting, masterpiece"
-    ),
+_MALE_NEG_LOCK = "1girl, female, woman, skirt, dress, feminine, long hair"
+_FEMALE_NEG_LOCK = "1boy, male, man, beard, mustache, masculine"
+_ANIME_NEG_LOCK = "photorealistic, 3d, real photo, live action"
+_PHOTO_NEG_LOCK = "anime, cartoon, 3d render, cel shaded, manga"
+
+_CHARACTER_VISUAL_PROFILES: Dict[str, Dict[str, str]] = {
+    "patrick jane": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic portrait of 1boy, solo male, masculine, "
+            "charming Caucasian man in his late 30s, wavy messy blond hair, subtle mischievous smirk, "
+            "wearing a tailored dark three-piece vest and suit without tie, crisp white shirt, "
+            "warm office lighting, sharp focus, shallow depth of field, masterpiece"
+        ),
+    },
+    "the mentalist": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic portrait of 1boy, solo male, masculine, "
+            "charming Caucasian man in his late 30s, wavy messy blond hair, subtle mischievous smirk, "
+            "wearing a tailored dark three-piece vest and suit without tie, crisp white shirt, "
+            "warm office lighting, sharp focus, masterpiece"
+        ),
+    },
+    "natsuki subaru": {
+        "gender": "male",
+        "style": "anime",
+        "positive": (
+            "2D anime key visual, cel shaded, 1boy, solo male, masculine, male focus, teenage boy, "
+            "short spiky messy black hair, sharp dark eyes, black and white tracksuit jacket with orange stripes, "
+            "determined expression, dynamic anime cel shading, crisp lighting, high detail, masterpiece"
+        ),
+    },
+    "subaru natsuki": {
+        "gender": "male",
+        "style": "anime",
+        "positive": (
+            "2D anime key visual, cel shaded, 1boy, solo male, masculine, male focus, teenage boy, "
+            "short spiky messy black hair, sharp dark eyes, black and white tracksuit jacket with orange stripes, "
+            "determined expression, dynamic anime cel shading, crisp lighting, high detail, masterpiece"
+        ),
+    },
+    "spider-man": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic action shot of 1boy, solo male, masculine, "
+            "athletic superhero wearing iconic red and blue webbed Spider-Man suit with expressive white eye lenses "
+            "and black spider emblem on chest, perched on a city skyscraper at sunset, dramatic rim lighting, masterpiece"
+        ),
+    },
+    "spiderman": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic action shot of 1boy, solo male, masculine, "
+            "athletic superhero wearing iconic red and blue webbed Spider-Man suit with expressive white eye lenses "
+            "and black spider emblem on chest, perched on a city skyscraper at sunset, dramatic rim lighting, masterpiece"
+        ),
+    },
+    "örümcek adam": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic action shot of 1boy, solo male, masculine, "
+            "athletic superhero wearing iconic red and blue webbed Spider-Man suit with expressive white eye lenses "
+            "and black spider emblem on chest, perched on a city skyscraper at sunset, dramatic rim lighting, masterpiece"
+        ),
+    },
+    "naruto": {
+        "gender": "male",
+        "style": "anime",
+        "positive": (
+            "2D anime key visual, cel shaded, 1boy, solo male, masculine, teenage boy, spiky blonde hair, "
+            "whisker marks on cheeks, bright blue eyes, orange and black ninja jumpsuit, metal leaf headband, "
+            "crisp lighting, masterpiece"
+        ),
+    },
+    "luffy": {
+        "gender": "male",
+        "style": "anime",
+        "positive": (
+            "2D anime key visual, cel shaded, 1boy, solo male, masculine, young man, messy black hair, "
+            "scar under left eye, iconic yellow straw hat with red ribbon, open red vest, wide grin, crisp lighting, masterpiece"
+        ),
+    },
+    "goku": {
+        "gender": "male",
+        "style": "anime",
+        "positive": (
+            "2D anime key visual, cel shaded, 1boy, solo male, masculine, muscular martial artist, "
+            "iconic spiky black hair, orange and blue martial arts gi, dynamic aura, crisp lighting, masterpiece"
+        ),
+    },
+    "geralt": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic fantasy portrait of 1boy, solo male, masculine, "
+            "rugged older man, long white hair, golden cat eyes, facial scar, dark medieval leather armor, "
+            "two swords on back, moody dramatic lighting, masterpiece"
+        ),
+    },
+    "walter white": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, dramatic portrait of 1boy, solo male, masculine, "
+            "middle-aged bald man with goatee, rectangular eyeglasses, black porkpie hat, dark jacket, "
+            "warm desert sunlight, cinematic film grain, masterpiece"
+        ),
+    },
+    "sherlock": {
+        "gender": "male",
+        "style": "photorealistic",
+        "positive": (
+            "photorealistic, 85mm photograph, cinematic portrait of 1boy, solo male, masculine, "
+            "sharp-featured British man in his 30s, dark curly hair, long dark wool Belstaff coat with upturned collar, "
+            "navy scarf, misty London street background, dramatic lighting, masterpiece"
+        ),
+    },
 }
 
 _MALE_HINT_RE = re.compile(
-    r"\b(subaru|natsuki\s+subaru|naruto|sasuke|luffy|zoro|goku|vegeta|eren|levi|gojo|tanjiro|ichigo|"
-    r"geralt|batman|spider-?man|iron\s*man|kratos|arthur\s+morgan|steve|"
+    r"\b(patrick\s+jane|mentalist|subaru|natsuki\s+subaru|naruto|sasuke|luffy|zoro|goku|vegeta|eren|levi|gojo|tanjiro|ichigo|"
+    r"geralt|batman|spider-?man|örümcek\s+adam|orumcek\s+adam|iron\s*man|kratos|arthur\s+morgan|walter\s+white|sherlock|joker|john\s+wick|"
     r"erkek|adam|oğlan|oglan|delikanlı|delikanli|prens|kral|şövalye|sovalye|samuray|"
     r"boy|male|man|guy|gentleman|king|prince|knight)\b",
     flags=re.IGNORECASE,
 )
 
 _FEMALE_HINT_RE = re.compile(
-    r"\b(emilia|rem|ram|mikasa|hinata|sakura|nami|robin|asuna|frieren|makima|2b|ciri|yennefer|lara\s+croft|"
+    r"\b(emilia|rem|ram|mikasa|hinata|sakura|nami|robin|asuna|frieren|makima|2b|ciri|yennefer|lara\s+croft|wonder\s+woman|"
     r"kadın|kadin|kız|kiz|prenses|kraliçe|kralice|hanım|hanim|"
     r"girl|female|woman|lady|princess|queen)\b",
     flags=re.IGNORECASE,
 )
 
+_ANIME_STYLE_HINT_RE = re.compile(
+    r"\b(anime|manga|re:zero|rezero|subaru|emilia|rem|naruto|sasuke|luffy|one\s+piece|goku|dragon\s+ball|"
+    r"attack\s+on\s+titan|eren|levi|gojo|jujutsu|tanjiro|demon\s+slayer|ichigo|bleach|frieren|makima|asuna|"
+    r"çizgi\s*film|cizgi\s*film|çizgi\s*karakter|cizgi\s*karakter|2d|cel\s*shad)\b",
+    flags=re.IGNORECASE,
+)
+
+_PHOTO_STYLE_HINT_RE = re.compile(
+    r"\b(patrick\s+jane|mentalist|spider-?man|örümcek\s+adam|orumcek\s+adam|batman|iron\s*man|geralt|walter\s+white|"
+    r"breaking\s+bad|sherlock|john\s+wick|dizi|film|sinema|sinematik|gerçekçi|gercekci|fotoğraf|fotograf|"
+    r"portre|aktör|aktor|oyuncu|movie|tv\s+series|live\s+action|photorealistic|real\s+person)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _detect_visual_gender_and_style(prompt_text: str) -> Tuple[str, str]:
+    """İstemden cinsiyet ('male'|'female'|'neutral') ve stil kilidini ('anime'|'photorealistic'|'neutral') belirler."""
+    low = (prompt_text or "").lower()
+    for key, prof in _CHARACTER_VISUAL_PROFILES.items():
+        if key in low:
+            return prof["gender"], prof["style"]
+
+    has_male = bool(_MALE_HINT_RE.search(low))
+    has_female = bool(_FEMALE_HINT_RE.search(low))
+    gender = "male" if (has_male and not has_female) else ("female" if (has_female and not has_male) else "neutral")
+
+    has_anime = bool(_ANIME_STYLE_HINT_RE.search(low))
+    has_photo = bool(_PHOTO_STYLE_HINT_RE.search(low))
+    style = "anime" if has_anime else ("photorealistic" if has_photo else "neutral")
+    return gender, style
+
+
+def _apply_visual_locks(pos: str, neg: str, original_prompt: str) -> Dict[str, str]:
+    """
+    Pozitif ve negatif istemlere cinsiyet kilidi + stil kilidi + kalite bozulma korumasını
+    deterministik olarak uygular.
+    """
+    gender, style = _detect_visual_gender_and_style(original_prompt)
+    pos_out = pos.strip(" ,")
+    neg_out = neg.strip(" ,")
+
+    # 1) Cinsiyet Kilidi
+    if gender == "male":
+        pos_low = pos_out.lower()
+        missing_male = [t for t in ("1boy", "solo male", "masculine", "male focus") if t not in pos_low]
+        if missing_male:
+            pos_out = f"{', '.join(missing_male)}, {pos_out}"
+        neg_low = neg_out.lower()
+        if any(t not in neg_low for t in ("1girl", "female", "woman", "skirt", "dress", "feminine")):
+            neg_out = f"{_MALE_NEG_LOCK}, {neg_out}".strip(", ")
+    elif gender == "female":
+        pos_low = pos_out.lower()
+        missing_fem = [t for t in ("1girl", "solo female", "feminine") if t not in pos_low]
+        if missing_fem:
+            pos_out = f"{', '.join(missing_fem)}, {pos_out}"
+        neg_low = neg_out.lower()
+        if any(t not in neg_low for t in ("1boy", "male", "man", "masculine")):
+            neg_out = f"{_FEMALE_NEG_LOCK}, {neg_out}".strip(", ")
+
+    # 2) Stil Kilidi (Dizi/Film/Gerçek kişi -> photorealistic; Anime/Çizgi -> 2D anime key visual)
+    if style == "anime":
+        pos_low = pos_out.lower()
+        if "2d anime key visual" not in pos_low or "cel shad" not in pos_low:
+            pos_out = f"2D anime key visual, cel shaded, {pos_out}"
+        neg_low = neg_out.lower()
+        if any(t not in neg_low for t in ("photorealistic", "3d", "real photo")):
+            neg_out = f"{neg_out}, {_ANIME_NEG_LOCK}".strip(", ")
+    elif style == "photorealistic":
+        pos_low = pos_out.lower()
+        if "photorealistic" not in pos_low or "85mm" not in pos_low:
+            pos_out = f"photorealistic, 85mm photograph, {pos_out}"
+        neg_low = neg_out.lower()
+        if any(t not in neg_low for t in ("anime", "cartoon", "3d render")):
+            neg_out = f"{neg_out}, {_PHOTO_NEG_LOCK}".strip(", ")
+
+    # 3) Taban anatomi/kalite negatif kilidi
+    if "lowres" not in neg_out.lower() or "bad anatomy" not in neg_out.lower():
+        neg_out = f"{neg_out}, {DEFAULT_IMAGE_NEGATIVE_PROMPT}".strip(", ")
+
+    return {"positive_prompt": pos_out, "negative_prompt": neg_out}
+
 
 def build_visual_prompts_fallback(prompt_text: str) -> Dict[str, str]:
     """
-    LLM kullanılamadığında (CPU/test veya ayrıştırma yedeği) cinsiyet/karakter tutarlılığını
-    koruyan deterministik İngilizce `positive_prompt` + `negative_prompt` çifti üretir.
+    LLM kullanılamadığında (CPU/test veya ayrıştırma yedeği) karakter fiziksel tarifi,
+    stil kilidi ve cinsiyet tutarlılığını garanti eden İngilizce `positive_prompt` + `negative_prompt` çifti üretir.
     """
     raw = (prompt_text or "").strip()
     low = raw.lower()
+    for key, prof in _CHARACTER_VISUAL_PROFILES.items():
+        if key in low:
+            return _apply_visual_locks(prof["positive"], "", raw)
+
     clean = re.sub(
         r"\b(bana|lütfen|bir|resim\s*çiz|resmini\s*çiz|görsel\s*oluştur|görsel\s*üret|görselini\s*üret|çiz)\b",
         " ",
@@ -483,51 +669,26 @@ def build_visual_prompts_fallback(prompt_text: str) -> Dict[str, str]:
     )
     clean = re.sub(r"\s+", " ", clean).strip(" .,!?")
     subject = clean or raw or "modern futuristic Turkish AI lab"
-
-    for key, profile_prompt in _MALE_CHARACTER_PROFILES.items():
-        if key in low:
-            return {
-                "positive_prompt": profile_prompt,
-                "negative_prompt": (
-                    "1girl, female, woman, feminine, skirt, dress, long hair, "
-                    + DEFAULT_IMAGE_NEGATIVE_PROMPT
-                ),
-            }
-
-    is_male = bool(_MALE_HINT_RE.search(low))
-    is_female = bool(_FEMALE_HINT_RE.search(low))
-
-    if is_male and not is_female:
-        pos = f"1boy, solo male, male focus, {subject}, high detail, crisp lighting, balanced composition, masterpiece"
-        neg = "1girl, female, woman, feminine, skirt, dress, long hair, " + DEFAULT_IMAGE_NEGATIVE_PROMPT
-    elif is_female and not is_male:
-        pos = f"1girl, solo female, female focus, {subject}, high detail, crisp lighting, balanced composition, masterpiece"
-        neg = "1boy, male, man, beard, mustache, masculine, " + DEFAULT_IMAGE_NEGATIVE_PROMPT
-    else:
-        pos = f"{subject}, high detail, crisp lighting, balanced composition, clean editorial illustration, 4k"
-        neg = DEFAULT_IMAGE_NEGATIVE_PROMPT
-
-    return {"positive_prompt": pos, "negative_prompt": neg}
+    base_pos = f"{subject}, high detail, crisp lighting, balanced composition, masterpiece"
+    return _apply_visual_locks(base_pos, "", raw)
 
 
 def parse_visual_director_output(raw_text: str, original_prompt: str) -> Dict[str, str]:
     """
     LLM Görsel Yönetmen çıktısından `positive_prompt` ve `negative_prompt` alanlarını
-    güvenli biçimde ayıklar; erkek/kadın karakter korumalarını garanti eder.
+    güvenli biçimde ayıklar; stil kilidi ve cinsiyet korumasını garanti eder.
     """
     fallback = build_visual_prompts_fallback(original_prompt)
     cleaned = strip_internal_reasoning(raw_text or "").strip()
     if not cleaned:
         return fallback
 
-    # Kod çiti içindeki JSON'u ayıkla
     fence_m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE)
     candidate = fence_m.group(1).strip() if fence_m else cleaned
 
     pos = ""
     neg = ""
 
-    # 1) JSON ayrıştırma
     json_m = re.search(r"\{[\s\S]*\}", candidate)
     if json_m:
         try:
@@ -538,7 +699,6 @@ def parse_visual_director_output(raw_text: str, original_prompt: str) -> Dict[st
         except Exception:
             pass
 
-    # 2) Satır tabanlı (POSITIVE: / NEGATIVE:) yedek ayrıştırma
     if not pos:
         pm = re.search(r"positive(?:_prompt)?\s*:\s*(.+)", candidate, flags=re.IGNORECASE)
         nm = re.search(r"negative(?:_prompt)?\s*:\s*(.+)", candidate, flags=re.IGNORECASE)
@@ -550,32 +710,7 @@ def parse_visual_director_output(raw_text: str, original_prompt: str) -> Dict[st
     if len(pos) < 8:
         return fallback
 
-    # Erkek/kadın karakter sapmasını kesin önleyen cinsiyet koruyucu katman
-    orig_low = (original_prompt or "").lower()
-    is_male = bool(_MALE_HINT_RE.search(orig_low)) and not bool(_FEMALE_HINT_RE.search(orig_low))
-    is_female = bool(_FEMALE_HINT_RE.search(orig_low)) and not bool(_MALE_HINT_RE.search(orig_low))
-
-    if is_male:
-        if "1boy" not in pos.lower() or "solo male" not in pos.lower():
-            pos = f"1boy, solo male, {pos}"
-        for req_neg in ("1girl", "female", "skirt", "dress"):
-            if req_neg not in neg.lower():
-                neg = f"1girl, female, woman, skirt, dress, long hair, {neg}".strip(", ")
-                break
-    elif is_female:
-        if "1girl" not in pos.lower():
-            pos = f"1girl, solo female, {pos}"
-        for req_neg in ("1boy", "male"):
-            if req_neg not in neg.lower():
-                neg = f"1boy, male, man, beard, mustache, {neg}".strip(", ")
-                break
-
-    if not neg:
-        neg = fallback["negative_prompt"]
-    elif "lowres" not in neg.lower() and "deformed" not in neg.lower():
-        neg = f"{neg}, {DEFAULT_IMAGE_NEGATIVE_PROMPT}"
-
-    return {"positive_prompt": pos, "negative_prompt": neg}
+    return _apply_visual_locks(pos, neg, original_prompt)
 
 
 def enrich_image_prompt(turkish_prompt: str) -> str:

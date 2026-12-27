@@ -9,12 +9,15 @@ yapıda birleştirir.
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, Iterable, List, Optional, Tuple
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import torch
 from PIL import Image
@@ -541,9 +544,22 @@ class BilgemPlatform:
 
         if hasattr(pipe, "enable_vae_slicing"):
             pipe.enable_vae_slicing()
+        if hasattr(pipe, "enable_attention_slicing"):
+            pipe.enable_attention_slicing()
 
         self.telemetry.record("load_image_gen", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return pipe
+
+    def shutdown(self) -> None:
+        """Sunucu kapanışında tüm aktif oturumları iptal eder ve zombi VRAM/geçici dosyaları serbest bırakır."""
+        try:
+            with self.sessions._lock:
+                for sess in list(self.sessions._sessions.values()):
+                    sess.cancel_event.set()
+        except Exception:
+            pass
+        self.models.clear_vram(keep=(), force=True)
+        self.models._release_cuda_memory()
 
     # ------------------------------------------------------------------
     # GERÇEK STREAMING (TextIteratorStreamer + THREADING + İPTAL)
@@ -617,6 +633,8 @@ class BilgemPlatform:
             fallback_model_id=fallback_llm,
         )
         self.models.mark_in_use(expert_slot)
+        inputs = None
+        gen_kwargs: Dict[str, Any] = {}
         try:
             enable_think = bool(gen_cfg.get("enable_thinking", False)) and (expert_slot != "tr_llm")
             try:
@@ -655,7 +673,7 @@ class BilgemPlatform:
 
             temp_val = max(0.0, min(1.2, float(gen_cfg.get("temperature", 0.5))))
             do_sample = temp_val > 0.01
-            gen_kwargs: Dict[str, Any] = {
+            gen_kwargs = {
                 **inputs,
                 "streamer": streamer,
                 "max_new_tokens": max_new,
@@ -711,7 +729,12 @@ class BilgemPlatform:
                 raise gen_errors[0]
         finally:
             self.models.unmark_in_use(expert_slot)
-            if torch.cuda.is_available() and not self.models.profile.allow_concurrent_models:
+            gen_kwargs.clear()
+            del inputs
+            if cancel_event.is_set() or not self.models.profile.allow_concurrent_models:
+                self.models._release_cuda_memory()
+            elif torch.cuda.is_available():
+                gc.collect()
                 torch.cuda.empty_cache()
 
         elapsed = max(1e-6, time.perf_counter() - t_start)
@@ -748,6 +771,8 @@ class BilgemPlatform:
             loader_fn=self._load_vlm,
         )
         self.models.mark_in_use("vlm")
+        inputs = None
+        out = None
         try:
             with Image.open(image_path) as raw_img:
                 img = raw_img.convert("RGB")
@@ -766,9 +791,13 @@ class BilgemPlatform:
             }
             with torch.inference_mode():
                 out = model.generate(**gen_kwargs)
-            return proc.batch_decode(out[:, inputs.input_ids.shape[1] :], skip_special_tokens=True)[0].strip()
+            return strip_cjk_characters(
+                proc.batch_decode(out[:, inputs.input_ids.shape[1] :], skip_special_tokens=True)[0].strip()
+            )
         finally:
             self.models.unmark_in_use("vlm")
+            del inputs, out
+            self.models._release_cuda_memory()
 
     def _prepare_image_prompts(self, prompt_tr: str) -> Tuple[str, str]:
         """
@@ -814,6 +843,8 @@ class BilgemPlatform:
 
         if loaded_llm is not None and self.models.info.cuda_available:
             self.models.mark_in_use(director_slot)
+            inp = None
+            out = None
             try:
                 tok, model = loaded_llm
                 msgs = [
@@ -822,15 +853,24 @@ class BilgemPlatform:
                         "content": (
                             "You are an expert SDXL Visual Director. Convert the user's image request "
                             "(Turkish or English) into two concrete English prompts for SDXL.\n"
-                            "Rules:\n"
-                            "1. If a known anime, movie, game, or book character is mentioned (e.g. Natsuki Subaru from Re:Zero), "
-                            "explicitly describe their canonical gender, age, hair color/style, eye color, iconic outfit/colors, "
-                            "pose, art style, and lighting.\n"
-                            "2. For male characters ALWAYS start positive_prompt with '1boy, solo male, male focus,' and include "
-                            "'1girl, female, woman, feminine, skirt, dress, long hair' in negative_prompt.\n"
-                            "3. For female characters ALWAYS start positive_prompt with '1girl, solo female, female focus,' and include "
-                            "'1boy, male, man, beard, mustache' in negative_prompt.\n"
-                            "4. Keep positive_prompt concise (25-55 words) and ALWAYS include quality/anatomy blockers in negative_prompt.\n"
+                            "STRICT RULES:\n"
+                            "1. NEVER rely solely on a character's name! Always translate known TV, movie, anime, or game "
+                            "characters into concrete physical visual tags: gender, age, ethnicity, hair color/style, "
+                            "eye color, facial expression, iconic outfit & colors, pose, lighting, and art/camera style.\n"
+                            "   - Example (Patrick Jane / The Mentalist): \"photorealistic, 85mm photograph, cinematic portrait of "
+                            "1boy, solo male, masculine, charming Caucasian man in his late 30s, wavy messy blond hair, subtle "
+                            "mischievous smirk, wearing a tailored dark three-piece vest and suit without tie, crisp white shirt, "
+                            "warm office lighting\" | negative: \"1girl, female, woman, skirt, dress, feminine, anime, cartoon, 3d render\"\n"
+                            "   - Example (Natsuki Subaru / Re:Zero): \"2D anime key visual, cel shaded, 1boy, solo male, masculine "
+                            "teenage boy, short spiky messy black hair, sharp dark eyes, black and white tracksuit jacket with orange "
+                            "stripes, dynamic anime cel shading\" | negative: \"1girl, female, woman, skirt, dress, feminine, photorealistic, 3d, real photo\"\n"
+                            "2. STYLE LOCK: For live-action TV/movie/real people ALWAYS include 'photorealistic, 85mm photograph' in "
+                            "positive_prompt and 'anime, cartoon, 3d render' in negative_prompt. For anime/cartoon characters ALWAYS "
+                            "include '2D anime key visual, cel shaded' in positive_prompt and 'photorealistic, 3d, real photo' in negative_prompt.\n"
+                            "3. GENDER LOCK: For male characters ALWAYS include '1boy, solo male, masculine' in positive_prompt and "
+                            "'1girl, female, woman, skirt, dress, feminine' in negative_prompt. For female characters ALWAYS include "
+                            "'1girl, solo female, feminine' in positive_prompt and '1boy, male, man, beard, mustache, masculine' in negative_prompt.\n"
+                            "4. Keep positive_prompt vivid (30-60 words) and ALWAYS include anatomy/quality blockers in negative_prompt.\n"
                             "5. Return ONLY valid minified JSON with exact keys: "
                             "{\"positive_prompt\": \"...\", \"negative_prompt\": \"...\"}. No markdown or explanations."
                         ),
@@ -844,9 +884,9 @@ class BilgemPlatform:
                 except TypeError:
                     p_txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
                 dev = getattr(model, "device", "cuda")
-                inp = tok(p_txt, return_tensors="pt", truncation=True, max_length=768).to(dev)
+                inp = tok(p_txt, return_tensors="pt", truncation=True, max_length=1024).to(dev)
                 with torch.inference_mode():
-                    out = model.generate(**inp, max_new_tokens=160, do_sample=False, use_cache=True)
+                    out = model.generate(**inp, max_new_tokens=180, do_sample=False, use_cache=True)
                 raw_out = tok.decode(out[0][inp.input_ids.shape[1] :], skip_special_tokens=True)
                 parsed = parse_visual_director_output(raw_out, prompt_tr)
                 return parsed["positive_prompt"], parsed["negative_prompt"]
@@ -854,6 +894,9 @@ class BilgemPlatform:
                 logger.debug("LLM görsel yönetmen adımı atlandı, deterministik yedek kullanılacak: %s", exc)
             finally:
                 self.models.unmark_in_use(director_slot)
+                del inp, out
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
 
         fb = build_visual_prompts_fallback(prompt_tr)
         return fb["positive_prompt"], fb["negative_prompt"]
@@ -919,13 +962,15 @@ class BilgemPlatform:
             guidance = 1.5
 
         self.models.mark_in_use("image_gen")
+        img = None
+        pipe_kwargs: Dict[str, Any] = {}
         try:
             # VRAM yetersizliği riskinde çözünürlüğü otomatik 512px'e düşür
             if self.hw.get_gpu_memory()["free_gb"] < 2.0 and res_w > 512:
                 res_w = res_h = 512
                 steps = min(steps, 4)
 
-            pipe_kwargs: Dict[str, Any] = {
+            pipe_kwargs = {
                 "prompt": positive_prompt_en,
                 "height": res_h,
                 "width": res_w,
@@ -953,6 +998,8 @@ class BilgemPlatform:
             }
         finally:
             self.models.unmark_in_use("image_gen")
+            pipe_kwargs.clear()
+            del img
             self.models._release_cuda_memory()
 
     # ------------------------------------------------------------------
