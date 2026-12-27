@@ -38,3 +38,10 @@ Thumbs.db
 *.tmp
 *.bak
 *_backup.txt
+
+# Video, ses ve tanıtım kayıt dosyaları (repoya alınmaz)
+*.mp4
+*.mkv
+*.srt
+*.mp3
+video_*

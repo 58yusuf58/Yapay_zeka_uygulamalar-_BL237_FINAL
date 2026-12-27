@@ -1,25 +1,27 @@
-# BİLGEM AI — Sistem Mimarisi (`ARCHITECTURE.md`)
+# Sistem Mimarisi (`ARCHITECTURE.md`)
 
-## 1. Genel Veri Akışı ve Çok-Uzmanlı Orkestrasyon
+## 1. Genel Veri Akışı
+
+BİLGEM AI, kullanıcı isteklerini tek bir monolitik model yerine görev odaklı uzman bileşenler arasında dağıtan katmanlı bir mimari kullanır.
 
 ```mermaid
 flowchart TB
-    U["Kullanıcı Tarayıcısı<br/>Modern Pro SPA · 7 Mod · 4 Tema · TTS/STT · rAF 60fps"]
+    U["Web Arayüzü (SPA · 7 Mod · 4 Tema · TTS/STT)"]
     CF["Cloudflare Quick Tunnel (trycloudflare.com)"]
-    API["FastAPI + Uvicorn Async SSE<br/>/api/chat · /api/upload · /api/stop · /api/vram/clear · /api/health"]
+    API["FastAPI + Uvicorn Async Delta SSE<br/>/api/chat · /api/upload · /api/stop · /api/vram/clear · /api/health"]
 
-    subgraph BILGE["TÜBİTAK BILGEM-AI/Bilge-embedding-1B — 5 Kritik Karar Katmanı"]
-        B1["1. 9-Sınıflı Niyet Yönlendirici<br/>(Saf Kosinüs Benzerliği + Yapısal Durumlar)"]
-        B2["2. Hibrit RAG Motoru<br/>(%65 Semantik + %35 Okapi BM25 + Rerank)"]
-        B3["3. Uzun Süreli Anlamsal Hafıza<br/>(10 Mesaj Penceresi + >= 0.45 Geri Çağırma)"]
-        B4["4. Akıllı Web Benzerlik Kapısı<br/>(DDGS + Wikipedia · < 0.45 Eleme)"]
-        B5["5. BİLGE-Ground Check<br/>(İddia Bazlı Doğrulama + Sayısal Ceza)"]
+    subgraph BILGE["BILGEM-AI/Bilge-embedding-1B — 5 Karar Katmanı"]
+        B1["1. 9 Sınıflı Niyet Yönlendirici"]
+        B2["2. Hibrit RAG Motoru (%65 Semantik + %35 BM25)"]
+        B3["3. Çift Katmanlı Hafıza (10 Mesaj + CPU Arşiv)"]
+        B4["4. Web Benzerlik Kapısı (Eşik: 0.45)"]
+        B5["5. BİLGE-Ground Check (İddia Doğrulama)"]
     end
 
-    subgraph EXPERTS["Donanım Duyarlı Uzman Katmanı (A100-80GB / A100-40GB / L4 / T4 / CPU)"]
-        TR["Türkçe Uzman<br/>Trendyol-LLM-8B-T1 (BF16 / 4-bit)"]
-        DEEP["Derin Akıl & Kodlama<br/>Qwen3-32B / 14B (SDPA · GPU CJK Mask · AST)"]
-        VIS["Çoklu-Ortam Katmanı<br/>Qwen2-VL-7B (OCR) · SDXL + Görsel Yönetmen"]
+    subgraph EXPERTS["Donanım Duyarlı Uzman Katmanı (T4 / L4 / A100 / CPU)"]
+        TR["Türkçe Sohbet Uzmanı<br/>Trendyol-LLM-8B-T1"]
+        DEEP["Derin Analiz & Kodlama<br/>Qwen3-32B / 14B (SDPA · GPU CJK Mask)"]
+        VIS["Çoklu-Ortam<br/>Qwen2-VL-7B (OCR) · SDXL"]
         TOOLS["Deterministik Araçlar<br/>AST+SymPy · Europe/Istanbul Saat"]
     end
 
@@ -35,33 +37,33 @@ flowchart TB
 
 | Modül | Sorumluluk |
 | :--- | :--- |
-| `bilgem_core/__init__.py` | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` başlangıç ayarı ve dışa aktarılan genel API (`__version__ = "5.4.0"`). |
-| `bilgem_core/schemas.py` | Pydantic v2 ile doğrulanmış veri sözleşmeleri (`HardwareInfo`, `HardwareProfile`, `RouteDecision`, `ChunkRecord`, `SearchResult`, `ClaimVerification`, `GroundCheckReport`, `RAGSettings`, `TelemetryEvent`). |
-| `bilgem_core/hardware.py` | Gerçek VRAM ölçümüyle 5 profilli otomatik ölçekleme (`HardwareManager`) ve `threading.RLock` korumalı, OOM/CPU-offload kurtarmalı, `ipc_collect()` destekli yaşam döngüsü yöneticisi (`ModelManager`). |
-| `bilgem_core/router.py` | `BILGEM-AI/Bilge-embedding-1B` merkezli 9 sınıflı niyet yönlendirici (`BilgeIntentRouter`), kişisel/tuzak soru istisnası (`is_personal_or_trick_query`), canlı web tetikleyicisi ve Accuracy/Precision/Recall/F1 değerlendiricisi. |
-| `bilgem_core/rag.py` | Magic-byte dosya doğrulamalı `DocumentProcessor` (PDF `pymupdf`/`pypdf`, DOCX, TXT, MD, CSV), saf Python Türkçe `BM25Index`, prompt-injection tarayıcısı ve Semantik (%65) + BM25 (%35) + reranking destekli `HybridRAGPipeline`. |
-| `bilgem_core/ground_check.py` | LLM yanıtından doğrulanabilir iddiaları çıkaran, BİLGE-1B anlamsal benzerlik (%55) + sözcüksel örtüşme (%45) - sayısal çelişki cezası (`0.35`) ile `GroundCheckReport` üreten `BilgeGroundChecker`. |
-| `bilgem_core/tools.py` | Sıfır `eval()` prensipli `MathEngine` (AST + SymPy), `Europe/Istanbul` saat dilimli `DateTimeTool` ve DuckDuckGo (`ddgs`) + Türkçe Wikipedia + BeautifulSoup temizlemeli `WebResearchTool`. |
-| `bilgem_core/modes.py` | 7 çalışma modu, 3 düşünme ağırlığı profili (`Low`/`Medium`/`High`), kod-bloğu korumalı `<think>` ayırıcısı, CJK/meta temizleyicileri, Python `ast.parse` doğrulayıcısı ve Stil/Cinsiyet kilitli Görsel Yönetmen guardrail katmanı. |
-| `bilgem_core/session.py` | Çift Katmanlı Hafıza (`DualLayerMemory`: son 10 mesaj + BİLGE-1B CPU vektör arşivi `>= 0.45`), sınırlı LRU oturum izolasyonu (`SessionManager`) ve performans telemetrisi (`TelemetryTracker`). |
-| `bilgem_core/engine.py` | Çok-Uzmanlı orkestratör (`BilgemPlatform`): GPU-native `_SuppressCJKLogitsProcessor`, `TextIteratorStreamer` + `StoppingCriteria`, 4096 token kayan pencere, BİLGE Web Benzerlik Kapısı (`>= 0.45`), VLM ve SDXL üretim hattı. |
-| `bilgem_core/server.py` | FastAPI + Uvicorn + non-blocking `asyncio.Queue` SSE sunucusu (`X-Accel-Buffering: no`), birleşik `/api/upload`, `/api/stop`, `/api/vram/clear`, oturum senkronizasyonu ve Cloudflare Quick Tunnel başlatıcısı. |
-| `bilgem_core/web/` | Harici derleme gerektirmeyen Modern AI SPA (`index.html`, `styles.css`, `app.js`): 4 tema, 4 sekmeli Ayarlar modalı, sohbet geçmişi kenar çubuğu, `requestAnimationFrame` (`35 ms`) 60 FPS akış, TTS/STT ve Markdown/JSON dışa aktarma. |
+| `bilgem_core/__init__.py` | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` ayarı ve genel paket dışa aktarımları. |
+| `bilgem_core/schemas.py` | Pydantic v2 tabanlı veri sözleşmeleri (`HardwareInfo`, `HardwareProfile`, `RouteDecision`, `ChunkRecord`, `SearchResult`, `GroundCheckReport`, `RAGSettings`, `TelemetryEvent`). |
+| `bilgem_core/hardware.py` | Çalışma anı GPU/VRAM ölçümü (`HardwareManager`) ve `threading.RLock` korumalı, OOM kurtarmalı model yaşam döngüsü yöneticisi (`ModelManager`). |
+| `bilgem_core/router.py` | `Bilge-embedding-1B` kosinüs benzerliği tabanlı 9 sınıflı niyet yönlendirici (`BilgeIntentRouter`), kişisel/tuzak soru istisnası ve sınıflandırma metrik değerlendiricisi. |
+| `bilgem_core/rag.py` | Magic-byte dosya doğrulamalı `DocumentProcessor` (PDF, DOCX, TXT, MD, CSV), Türkçe ek-duyarlı `BM25Index`, prompt-injection tespiti ve CPU vektör tabanlı `HybridRAGPipeline`. |
+| `bilgem_core/ground_check.py` | Yanıt içindeki iddiaları kaynak pasajlarla anlamsal (%55) ve sözcüksel (%45) örtüşme ile sayısal tutarsızlık cezası (`0.35`) üzerinden değerlendiren `BilgeGroundChecker`. |
+| `bilgem_core/tools.py` | `eval()` kullanmayan AST+SymPy `MathEngine`, `Europe/Istanbul` saat dilimli `DateTimeTool` ve paralel, zaman aşımı korumalı `WebResearchTool`. |
+| `bilgem_core/modes.py` | 7 çalışma modu, 3 düşünme profili (`Low`/`Medium`/`High`), kod-bloğu korumalı `<think>` ayrıştırıcı, CJK/meta temizleyicileri, Python `ast.parse` denetimi ve görsel istem guardrail fonksiyonları. |
+| `bilgem_core/session.py` | Son 10 mesajlık kısa pencere ile CPU `float32` vektör arşivini birleştiren `DualLayerMemory`, sınırlı LRU `SessionManager` ve `TelemetryTracker`. |
+| `bilgem_core/engine.py` | Çok-uzmanlı çıkarım, GPU-native CJK `LogitsProcessor`, zaman aşımı korumalı `TextIteratorStreamer`, `StoppingCriteria`, sağ-korumalı 4096 token bağlam penceresi, VLM ve SDXL orkestrasyonu. |
+| `bilgem_core/server.py` | FastAPI + Uvicorn non-blocking artımlı delta SSE sunucusu, `keepalive` kalp atışı, `asyncio.to_thread` dosya yükleme, `/api/stop`, `/api/vram/clear` ve Cloudflare Quick Tunnel başlatıcısı. |
+| `bilgem_core/web/` | Harici derleme aracı gerektirmeyen tek sayfa web arayüzü (`index.html`, `styles.css`, `app.js`): 4 tema, 4 sekmeli Ayarlar, sohbet geçmişi, `requestAnimationFrame` (`35 ms`) akış çizimi ve TTS/STT. |
 
-## 3. 9 Sınıflı BİLGE Intent Router
+## 3. 9 Sınıflı Niyet Yönlendirici
 
-1. `casual_conversation` — Gündelik sohbet, kısa yanıtlar ve kişisel/tuzak sorular (A100-80GB'de doğrudan Türkçe Uzman `Trendyol-LLM-8B-T1`)
-2. `research_analysis` — Derin araştırma, teknik karşılaştırma, Hibrit RAG + BİLGE `>= 0.45` web kapısı + Ground Check
-3. `coding_debugging` — Kod yazma, hata ayıklama, refactoring ve Python `ast.parse` doğrulaması
-4. `document_analysis` — Yalnızca yüklenen belgelere dayalı sıkı kaynaklı analiz ve sayfa atfı
-5. `mathematical_reasoning` — Sıfır `eval()` güvenli AST + SymPy sayısal ve sembolik denklem çözümü
-6. `image_understanding` — `Qwen2-VL-7B` OCR, nesne ve sahne analizi
-7. `image_generation` — Sessiz LLM Görsel Yönetmen + Stil/Cinsiyet kilidi + aktif `negative_prompt` ile SDXL üretimi
-8. `web_research` — DuckDuckGo + Türkçe Wikipedia + BeautifulSoup temizleme + BİLGE `>= 0.45` benzerlik kapısı
-9. `datetime_utility` — `Europe/Istanbul` (UTC+3) yerel tarih, saat ve gün farkı hesabı
+1. `casual_conversation`: Günlük sohbet ve kişisel/tuzak sorular (A100-80GB'de doğrudan Türkçe sohbet uzmanına yönlendirilir).
+2. `research_analysis`: Teknik karşılaştırma ve kapsamlı araştırma (Hibrit RAG + benzerlik filtreli web araması + Ground Check).
+3. `coding_debugging`: Kod üretimi, hata ayıklama ve Python `ast.parse` sözdizimi doğrulaması.
+4. `document_analysis`: Yalnızca yüklenen belgelere dayalı, sayfa atıflı analiz.
+5. `mathematical_reasoning`: Güvenli AST ve SymPy ile deterministik sayısal/sembolik hesaplama.
+6. `image_understanding`: `Qwen2-VL-7B-Instruct` ile OCR, nesne ve sahne incelemesi.
+7. `image_generation`: LLM destekli görsel istem düzenleme ve negatif istem kurallarıyla SDXL üretimi.
+8. `web_research`: DuckDuckGo + Türkçe Wikipedia araması ve `>= 0.45` benzerlik filtresi.
+9. `datetime_utility`: `Europe/Istanbul` saat diliminde güncel tarih, saat ve gün farkı hesabı.
 
-## 4. Düşünme Güvenliği, CJK Koruması ve BİLGE-Ground Check
+## 4. Çıktı Güvenliği ve Doğrulama
 
-- **GPU-Native CJK Engeli:** Model yüklenirken sözlükteki tüm CJK (`\u3400-\u4dbf`, `\u4e00-\u9fff`, `\uf900-\ufaff`, `\u3000-\u303f`) token ID'leri tek seferde GPU tensörüne alınır; her üretim adımında `scores[:, banned_ids] = -inf` (~0.01 ms) ile Çince sızıntı sıfırlanır.
-- **Türkçe `<think>` & Kapalı Akordeon:** Sistem promptu iç düşünme sürecini Türkçe olarak zorlar; `extract_thinking_and_answer()` kod bloklarına dokunmadan düşünceyi ayırır ve arayüzde varsayılan kapalı `<details>` akordeonunda sunar.
-- **BİLGE-Ground Check:** Belge veya web kaynakları kullanıldığında her doğrulanabilir cümle BİLGE-1B anlamsal yakınlık + sözcüksel örtüşme + sayısal tutarsızlık cezasıyla puanlanır ve kalibrasyon notuyla birlikte raporlanır.
+- **GPU-Native CJK Maskeleme:** Model yüklenirken sözlükteki CJK karakterleri ve tam genişlikli CJK noktalama token'ları tek seferde GPU tensörüne alınır (`scores[:, banned_ids] = -inf`); önbellek `WeakKeyDictionary` ile tutulduğundan model boşaltıldığında GPU tensörü serbest kalır.
+- **Türkçe `<think>` Akordeonu:** Medium ve High profillerinde modelden kısa ve Türkçe düşünmesi istenir; `extract_thinking_and_answer()` kod bloklarına dokunmadan düşünme sürecini ayırır ve varsayılan kapalı `<details>` bloğunda gösterir.
+- **BİLGE-Ground Check:** Belge veya web kaynakları kullanıldığında her iddia kaynaklarla karşılaştırılır ve destek oranı kalibrasyon uyarısıyla birlikte sunulur.

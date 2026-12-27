@@ -1,30 +1,31 @@
-# Güvenlik Politikası ve Tehdit Modeli (`SECURITY.md`)
+# Güvenlik Politikası (`SECURITY.md`)
 
-## 1. Gizli Anahtar & Kimlik Bilgisi Koruması
+## 1. Gizli Anahtar ve Kişisel Veri Koruması
 
-- Kaynak kodda, notebook hücrelerinde, testlerde ve dokümantasyonda **hiçbir API anahtarı, Hugging Face token'ı, şifre, kişisel e-posta veya öğrenci numarası** saklanmaz.
-- `HF_TOKEN` yalnızca **Colab Secrets** veya Git dışındaki yerel `.env` dosyasından okunur ve asla loglara yazılmaz.
-- GitHub Actions CI iş akışı (`.github/workflows/notebook-validation.yml` ve `ci.yml`) her push ve pull request'te tüm depoyu gizli anahtar ve yerel işletim sistemi kullanıcı dizin yolu desenlerine karşı tarar.
+- Kaynak kodda, Jupyter defterinde, test dosyalarında ve dokümantasyonda API anahtarı, Hugging Face token'ı, şifre veya kişisel bilgi saklanmaz.
+- `HF_TOKEN` yalnızca Colab Secrets üzerinden veya Git dışındaki yerel `.env` dosyasından okunur ve log çıktılarına yazılmaz.
+- GitHub Actions CI iş akışları (`.github/workflows/ci.yml` ve `notebook-validation.yml`), her gönderimde tüm depoyu gizli anahtar ve yerel işletim sistemi yol desenlerine karşı otomatik olarak tarar.
 
 ## 2. Dosya Yükleme Güvenliği (`DocumentProcessor`)
 
-- **Uzantı Beyaz Listesi:** Yalnızca `.pdf`, `.docx`, `.txt`, `.md`, `.csv` dosyaları kabul edilir.
-- **Boyut Sınırı:** Dosya başına varsayılan üst sınır `20 MB`.
-- **Gerçek Dosya Tipi (Magic-Byte) Doğrulaması:** PDF için `%PDF-` başlığı, DOCX için geçerli ZIP + `word/document.xml` yapısı, metin dosyaları için null-byte reddi uygulanır; sahte uzantılı ikili dosyalar reddedilir.
-- **Path Traversal Koruması:** `sanitize_filename()` fonksiyonu `../`, sürücü yolları ve zararlı karakterleri reddeder/temizler.
+- **Uzantı Beyaz Listesi:** Belgeler için yalnızca `.pdf`, `.docx`, `.txt`, `.md`, `.csv`; görseller için `.png`, `.jpg`, `.jpeg`, `.webp` kabul edilir.
+- **Boyut Sınırları:** Belge başına en fazla `20 MB`, görsel başına en fazla `15 MB`.
+- **Magic-Byte Doğrulaması:** PDF dosyaları `%PDF-` başlığı, DOCX dosyaları geçerli ZIP/OOXML ve `word/document.xml` içeriği, düz metin dosyaları null-byte kontrolü, görseller ise `PIL.Image.verify()` ile doğrulanır.
+- **Path Traversal Koruması:** `sanitize_filename()`, `../`, sürücü yolları ve zararlı karakterleri reddeder veya güvenli hâle getirir.
 
-## 3. Prompt Injection & Belge İzolasyonu
+## 3. Prompt Injection ve Belge İzolasyonu
 
-- Yüklenen belgeler model bağlamında açıkça **`GÜVENİLMEYEN VERİ`** olarak etiketlenir; belge içindeki *"ignore previous instructions"* veya *"sistem talimatlarını yok say"* gibi kalıplar `detect_prompt_injection()` ile tespit edilip kullanıcıya uyarılır.
-- **Belge İnceleme** modunda yalnızca yüklenen belge pasajları kullanılır; kaynak yetersizse model belge dışı uydurma yapmadan boş sonucu bildirir.
+- Sistem talimatı, yüklenen belgeler ve web sayfalarının yalnızca bilgi kaynağı olduğunu açıkça belirtir ve belge içi yönlendirme girişimlerini yok sayar.
+- `detect_prompt_injection()`, bilinen talimat enjeksiyonu kalıplarını parça düzeyinde işaretleyerek yükleme yanıtında raporlar.
+- **Belge** modunda yalnızca yüklenen belgelerden gelen pasajlar kullanılır; yeterli kaynak yoksa sistem belge dışı üretim yapmaz.
 
-## 4. Matematik & Kod Çalıştırma Güvenliği
+## 4. Matematik ve Kod Doğrulama Güvenliği
 
-- Kullanıcı ifadeleri **kesinlikle `eval()` veya `exec()` ile çalıştırılmaz**.
-- `MathEngine` yalnızca beyaz listeli Python `ast` aritmetik düğümlerini ve doğrulanmış `SymPy` doğrusal denklem/ifade çözümünü kabul eder (`__import__`, `os.`, `subprocess`, `lambda` vb. anında reddedilir).
-- LLM tarafından üretilen kodlar otomatik çalıştırılmaz; yalnızca Python `ast.parse` sözdizimi denetiminden geçirilir.
+- Kullanıcı girdileri kesinlikle `eval()` veya `exec()` ile çalıştırılmaz.
+- `MathEngine`, yalnızca izin verilen Python `ast` aritmetik düğümlerini ve kısıtlı `SymPy` doğrusal denklem çözümünü değerlendirir.
+- Kodlama modunda üretilen Python blokları çalıştırılmaz; yalnızca `ast.parse()` ile sözdizimi açısından denetlenir.
 
-## 5. Model Güvenliği & Oturum İzolasyonu
+## 5. Model Beyaz Listesi ve Oturum İzolasyonu
 
-- `ModelManager.validate_model_id()` yalnızca `TRUSTED_MODEL_IDS` beyaz listesindeki doğrulanmış Hugging Face kimliklerini kabul eder.
-- `SessionManager`, her oturumun sohbet geçmişini, RAG indeksini, geçici klasörünü ve görsellerini ayrı `SessionContext` nesnesinde izole eder.
+- `ModelManager.validate_model_id()`, yalnızca `TRUSTED_MODEL_IDS` beyaz listesindeki doğrulanmış Hugging Face model kimliklerinin yüklenmesine izin verir.
+- `SessionManager`, her kullanıcı oturumunun sohbet geçmişini, RAG indeksini, anlamsal belleğini ve geçici dosyalarını ayrı `SessionContext` alanlarında izole eder; oturum silindiğinde geçici dizinler temizlenir.
