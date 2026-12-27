@@ -433,8 +433,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
-        worker = threading.Thread(target=_producer, daemon=True)
-        worker.start()
+        producer_future = loop.run_in_executor(None, _producer)
 
         async def _event_generator():
             try:
@@ -443,7 +442,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                         session.cancel_event.set()
                         break
                     try:
-                        item = await asyncio.wait_for(queue.get(), timeout=0.15)
+                        item = await asyncio.wait_for(queue.get(), timeout=0.2)
                     except asyncio.TimeoutError:
                         continue
                     if item is None:
@@ -455,8 +454,10 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                 raise
             finally:
                 if session.cancel_event.is_set():
-                    if worker.is_alive():
-                        worker.join(timeout=1.5)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(producer_future), timeout=1.5)
+                    except Exception:
+                        pass
                     plat.models._release_cuda_memory()
 
         return StreamingResponse(

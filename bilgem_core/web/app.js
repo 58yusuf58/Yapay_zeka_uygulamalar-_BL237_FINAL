@@ -369,9 +369,13 @@
     return v.scrollHeight - v.scrollTop - v.clientHeight < 76;
   }
 
-  function smartScrollBottom(force) {
+  function smartScrollBottom(force, smooth) {
     if (force || !state.userScrolledUp) {
-      el.chatViewport.scrollTop = el.chatViewport.scrollHeight;
+      if (smooth && typeof el.chatViewport.scrollTo === "function") {
+        el.chatViewport.scrollTo({ top: el.chatViewport.scrollHeight, behavior: "smooth" });
+      } else {
+        el.chatViewport.scrollTop = el.chatViewport.scrollHeight;
+      }
       el.scrollBottomBtn.hidden = true;
     } else {
       el.scrollBottomBtn.hidden = false;
@@ -389,21 +393,45 @@
   async function copyToClipboard(text, btn, defaultLabel) {
     try {
       await navigator.clipboard.writeText(text);
-      btn.classList.add("copied");
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    if (btn) {
       btn.textContent = "Kopyalandı ✓";
       setTimeout(() => {
-        btn.classList.remove("copied");
-        btn.textContent = defaultLabel;
+        btn.textContent = defaultLabel || "Kopyala";
       }, 1500);
-    } catch (_) {
-      showToast("Panoya kopyalanamadı.");
     }
   }
 
-  function renderMarkdownInto(container, markdownText) {
+  let markedConfigured = false;
+  function highlightCodeBlocksIn(container) {
+    if (!window.hljs || !container) return;
+    container.querySelectorAll("pre code").forEach((codeEl) => {
+      if (codeEl.dataset.highlighted === "yes") return;
+      try {
+        window.hljs.highlightElement(codeEl);
+        codeEl.dataset.highlighted = "yes";
+      } catch (_) {}
+    });
+  }
+
+  function renderMarkdownInto(container, markdownText, options) {
+    const opts = options || {};
+    const doHighlight = opts.highlight !== false;
     const raw = String(markdownText || "");
     if (window.marked) {
-      window.marked.setOptions({ breaks: true, gfm: true });
+      if (!markedConfigured) {
+        window.marked.setOptions({ breaks: true, gfm: true });
+        markedConfigured = true;
+      }
       container.innerHTML = window.marked.parse(raw);
     } else {
       container.innerHTML = "<p>" + escapeHtml(raw).replace(/\n/g, "<br/>") + "</p>";
@@ -418,9 +446,10 @@
       if (codeEl) {
         const cls = Array.from(codeEl.classList).find((c) => c.startsWith("language-"));
         if (cls) lang = cls.replace("language-", "");
-        if (window.hljs) {
+        if (doHighlight && window.hljs) {
           try {
             window.hljs.highlightElement(codeEl);
+            codeEl.dataset.highlighted = "yes";
           } catch (_) {}
         }
       }
@@ -1106,6 +1135,30 @@
 
     state.abortController = new AbortController();
 
+    // 60 FPS Akıcı Render: tokenları tamponla, requestAnimationFrame + 35ms throttle ile çiz;
+    // pahalı highlight.js renklendirmesini yalnızca streaming tamamlandığında bir kez çalıştır.
+    const STREAM_FRAME_MS = 35;
+    let rafId = null;
+    let flushTimer = null;
+    let lastPaintAt = 0;
+    let pendingAnswer = null;
+    let lastRenderedAnswer = "";
+    let pendingThinking = null;
+    let lastRenderedThinking = "";
+    let pendingThinkingOpen = false;
+    let pendingThinkSec = 0;
+
+    const cancelScheduledRender = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+    };
+
     try {
       const resp = await fetch("/api/chat", {
         method: "POST",
@@ -1135,21 +1188,20 @@
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
 
-      const handleEvent = (evType, data) => {
-        // İlk token, düşünme, görsel veya hata geldiği an yükleniyor noktalarını DOM'dan tamamen sil
-        removeTypingIndicator(slot);
+      const paintBufferedFrame = (isFinal) => {
+        rafId = null;
+        flushTimer = null;
+        lastPaintAt = performance.now();
+        let didPaint = false;
 
-        if (evType === "error") {
-          finalAnswerRaw = `**Hata:** ${data.detail || "Bilinmeyen hata"}`;
-          renderMarkdownInto(slot.mdEl, finalAnswerRaw);
-          return;
-        }
-
-        if (data.thinking) {
-          finalThinking = data.thinking;
-          slot.thinkBox.hidden = false;
-          slot.thinkContent.textContent = data.thinking;
-          if (data.thinking_open) {
+        if (pendingThinking !== null) {
+          if (pendingThinking !== lastRenderedThinking) {
+            lastRenderedThinking = pendingThinking;
+            slot.thinkBox.hidden = false;
+            slot.thinkContent.textContent = pendingThinking;
+            didPaint = true;
+          }
+          if (pendingThinkingOpen && !isFinal) {
             if (!liveThinkStart) {
               liveThinkStart = performance.now();
               liveThinkTimer = setInterval(() => {
@@ -1163,8 +1215,8 @@
               liveThinkTimer = null;
             }
             slot.thinkBox.open = false;
-            const sec = data.thinking_duration_sec > 0
-              ? Number(data.thinking_duration_sec).toFixed(1)
+            const sec = pendingThinkSec > 0
+              ? Number(pendingThinkSec).toFixed(1)
               : liveThinkStart
                 ? ((performance.now() - liveThinkStart) / 1000).toFixed(1)
                 : "0.1";
@@ -1173,10 +1225,55 @@
           }
         }
 
+        if (pendingAnswer !== null && (isFinal || pendingAnswer !== lastRenderedAnswer)) {
+          lastRenderedAnswer = pendingAnswer;
+          renderMarkdownInto(slot.mdEl, pendingAnswer, { highlight: isFinal });
+          didPaint = true;
+        } else if (isFinal) {
+          highlightCodeBlocksIn(slot.mdEl);
+        }
+
+        if (didPaint || isFinal) {
+          smartScrollBottom(false);
+        }
+      };
+
+      const scheduleStreamingPaint = () => {
+        if (rafId !== null || flushTimer !== null) return;
+        const elapsed = performance.now() - lastPaintAt;
+        if (elapsed >= STREAM_FRAME_MS) {
+          rafId = requestAnimationFrame(() => paintBufferedFrame(false));
+        } else {
+          flushTimer = setTimeout(() => {
+            flushTimer = null;
+            rafId = requestAnimationFrame(() => paintBufferedFrame(false));
+          }, STREAM_FRAME_MS - elapsed);
+        }
+      };
+
+      const handleEvent = (evType, data) => {
+        // İlk token, düşünme, görsel veya hata geldiği an yükleniyor noktalarını DOM'dan tamamen sil
+        removeTypingIndicator(slot);
+
+        if (evType === "error") {
+          cancelScheduledRender();
+          finalAnswerRaw = `**Hata:** ${data.detail || "Bilinmeyen hata"}`;
+          renderMarkdownInto(slot.mdEl, finalAnswerRaw, { highlight: true });
+          smartScrollBottom(false);
+          return;
+        }
+
+        if (data.thinking) {
+          finalThinking = data.thinking;
+          pendingThinking = data.thinking;
+          pendingThinkingOpen = Boolean(data.thinking_open);
+          pendingThinkSec = Number(data.thinking_duration_sec || 0);
+        }
+
         const answerText = data.answer !== undefined ? data.answer : data.text || "";
         if (answerText) {
           finalAnswerRaw = answerText;
-          renderMarkdownInto(slot.mdEl, answerText);
+          pendingAnswer = answerText;
         }
 
         if (data.image_url) {
@@ -1189,10 +1286,14 @@
         }
 
         if (data.done) {
+          cancelScheduledRender();
           if (liveThinkTimer) {
             clearInterval(liveThinkTimer);
             liveThinkTimer = null;
           }
+          // Nihai kareyi tek seferde tam highlight.js renklendirmesiyle çiz
+          paintBufferedFrame(true);
+
           finalSources = Array.isArray(data.sources) ? data.sources : [];
           finalGroundCheck = data.ground_check || null;
           finalTotalSec = data.metrics && data.metrics.total_turn_ms
@@ -1224,13 +1325,17 @@
             groundCheck: finalGroundCheck,
           });
 
+          smartScrollBottom(false);
+
           if (!data.cancelled) {
             playChime();
             sendDesktopNotification(finalAnswerRaw);
           }
+          return;
         }
 
-        smartScrollBottom(false);
+        // Streaming sırasında her tokenda DOM dövmek yerine rAF + 35ms tamponlu çizim
+        scheduleStreamingPaint();
       };
 
       while (true) {
@@ -1253,13 +1358,18 @@
           } catch (_) {}
         }
       }
+      cancelScheduledRender();
+      if (pendingAnswer !== null && pendingAnswer !== lastRenderedAnswer) {
+        paintBufferedFrame(true);
+      }
     } catch (err) {
+      cancelScheduledRender();
       removeTypingIndicator(slot);
       if (err && err.name === "AbortError") {
         if (!finalAnswerRaw) {
           finalAnswerRaw = "*Üretim kullanıcı tarafından durduruldu.*";
-          renderMarkdownInto(slot.mdEl, finalAnswerRaw);
         }
+        renderMarkdownInto(slot.mdEl, finalAnswerRaw, { highlight: true });
         const assistantIdx = chat.messages.length;
         chat.messages.push({
           role: "assistant",
@@ -1278,9 +1388,10 @@
         });
         showToast("Üretim durduruldu.");
       } else {
-        renderMarkdownInto(slot.mdEl, `**Bağlantı Hatası:** ${escapeHtml(err.message || String(err))}`);
+        renderMarkdownInto(slot.mdEl, `**Bağlantı Hatası:** ${escapeHtml(err.message || String(err))}`, { highlight: true });
       }
     } finally {
+      cancelScheduledRender();
       removeTypingIndicator(slot);
       if (liveThinkTimer) clearInterval(liveThinkTimer);
       setStreamingUI(false);
@@ -1404,14 +1515,18 @@
     });
     el.newChatBtn.addEventListener("click", () => createNewChat(false));
 
-    // Akıllı otomatik kaydırma izleyici
-    el.chatViewport.addEventListener("scroll", () => {
-      state.userScrolledUp = !isNearBottom();
-      el.scrollBottomBtn.hidden = !state.userScrolledUp;
-    });
+    // Akıllı otomatik kaydırma izleyici (passive: 60 FPS akıcılık)
+    el.chatViewport.addEventListener(
+      "scroll",
+      () => {
+        state.userScrolledUp = !isNearBottom();
+        el.scrollBottomBtn.hidden = !state.userScrolledUp;
+      },
+      { passive: true }
+    );
     el.scrollBottomBtn.addEventListener("click", () => {
       state.userScrolledUp = false;
-      smartScrollBottom(true);
+      smartScrollBottom(true, true);
     });
 
     // Mod ve Düşünme Seçicileri

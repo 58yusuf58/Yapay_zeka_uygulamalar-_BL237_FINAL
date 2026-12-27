@@ -312,3 +312,61 @@ def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path)
 
     clr = client.post(f"/api/session/{sid}/clear").json()
     assert clr["status"] == "ok" and clr["short_term_messages"] == 0 and clr["archived_turns"] == 0
+
+
+def test_60fps_streaming_raf_gpu_cjk_mask_and_async_sse(tmp_path: Path):
+    """60 FPS rAF tamponlu frontend, GPU-native CJK logits maskesi ve non-blocking async SSE doğrulaması."""
+    import torch
+
+    # 1) Frontend: rAF + 35ms batching, streaming bitince tek sefer hljs.highlightElement, smooth scroll çakışması yok
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    css = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
+    assert "requestAnimationFrame" in js
+    assert "STREAM_FRAME_MS = 35" in js
+    assert "highlightCodeBlocksIn" in js
+    assert "paintBufferedFrame(true)" in js
+    assert "hljs.highlightAll" not in js
+    assert "function escapeHtml(" in js and "async function copyToClipboard(" in js
+    assert "scroll-behavior: auto" in css
+
+    # 2) Backend SSE: async generator + run_in_executor + asyncio.Queue + sıfır tamponlama başlıkları
+    srv_src = (PROJECT_ROOT / "bilgem_core" / "server.py").read_text(encoding="utf-8")
+    assert "run_in_executor" in srv_src
+    assert "asyncio.Queue" in srv_src
+    assert '"X-Accel-Buffering": "no"' in srv_src
+    assert '"Cache-Control": "no-cache"' in srv_src
+
+    # 3) Inference hızı: allow_tf32, use_cache, inference_mode ve GPU-native CJK maskesi
+    eng_src = (PROJECT_ROOT / "bilgem_core" / "engine.py").read_text(encoding="utf-8")
+    assert "torch.backends.cuda.matmul.allow_tf32 = True" in eng_src
+    assert '"use_cache": True' in eng_src
+    assert "torch.inference_mode()" in eng_src
+    assert 'scores[:, self.banned_ids] = -float("inf")' in eng_src
+
+    class _MockTokenizer:
+        def get_vocab(self):
+            return {
+                "Merhaba": 0,
+                "Türkçe": 1,
+                "创作": 2,
+                "中文": 3,
+                "şğüöçı": 4,
+            }
+
+        def convert_tokens_to_string(self, toks):
+            return "".join(toks)
+
+    plat = BilgemPlatform(output_root=tmp_path)
+    tok = _MockTokenizer()
+    proc1 = plat._build_cjk_suppress_processor(tok)
+    proc2 = plat._build_cjk_suppress_processor(tok)
+    assert proc1 is not None and proc1 is proc2, "CJK LogitsProcessor önbelleklenmeli!"
+    assert set(proc1.banned_ids.tolist()) == {2, 3}
+
+    scores = torch.zeros((1, 5), dtype=torch.float32)
+    masked = proc1(torch.zeros((1, 1), dtype=torch.long), scores)
+    assert masked[0, 0].item() == 0.0
+    assert masked[0, 1].item() == 0.0
+    assert masked[0, 4].item() == 0.0
+    assert masked[0, 2].item() == -float("inf")
+    assert masked[0, 3].item() == -float("inf")

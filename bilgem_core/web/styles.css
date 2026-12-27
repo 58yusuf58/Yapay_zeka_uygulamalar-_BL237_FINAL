@@ -403,7 +403,7 @@ html, body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   padding: 20px 16px 28px;
 }
 .chat-viewport::-webkit-scrollbar { width: 7px; }

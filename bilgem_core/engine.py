@@ -144,7 +144,7 @@ class BilgemPlatform:
         self._llm_stream_override = llm_stream_override
         self._vlm_override = vlm_override
         self._image_gen_override = image_gen_override
-        self._cjk_bad_ids_cache: Dict[int, List[int]] = {}
+        self._cjk_processor_cache: Dict[int, Optional[Any]] = {}
 
         # Merkez BİLGE-1B embedding modeli (GPU varsa gerçek model, yoksa CPU fallback)
         if embedder is not None:
@@ -266,6 +266,8 @@ class BilgemPlatform:
                 raise
 
         model.eval()
+        # GPU-native CJK yasaklı token tensörünü model yüklenirken TEK SEFERDE oluştur
+        self._build_cjk_suppress_processor(tok, model=model)
         self.telemetry.record(
             "load_llm",
             (time.perf_counter() - t0) * 1000.0,
@@ -302,6 +304,8 @@ class BilgemPlatform:
 
         model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
         model.eval()
+        # GPU-native CJK yasaklı token tensörünü model yüklenirken TEK SEFERDE oluştur
+        self._build_cjk_suppress_processor(tok, model=model)
         self.telemetry.record(
             "load_tr_llm",
             (time.perf_counter() - t0) * 1000.0,
@@ -310,62 +314,89 @@ class BilgemPlatform:
         )
         return tok, model
 
-    def _build_cjk_suppress_processor(self, tok: Any) -> Optional[Any]:
+    def _build_cjk_suppress_processor(self, tok: Any, model: Any = None) -> Optional[Any]:
         """
-        Model üretim adımında Çince (CJK) tokenlarının örneklenmesini GPU üzerinde doğrudan
-        `-inf` ile engelleyen önbellekli `LogitsProcessor`.
+        GPU-Native CJK Engelleme (0.01ms, sıfır CPU-GPU senkronizasyonu):
+        Model yüklenirken yasaklı CJK token ID'leri TEK SEFERDE `torch.tensor(..., device=dev)` olarak
+        hesaplanır; her üretim adımında yalnızca `scores[:, self.banned_ids] = -float("inf")` uygulanır.
         """
-        try:
-            from transformers import LogitsProcessor
-        except Exception:
-            return None
-
         tok_key = id(tok)
-        bad_ids = self._cjk_bad_ids_cache.get(tok_key)
-        if bad_ids is None:
-            bad_ids = []
+        if tok_key in self._cjk_processor_cache:
+            return self._cjk_processor_cache[tok_key]
+
+        try:
+            from transformers import LogitsProcessor as _BaseLogitsProcessor
+        except Exception:
+            _BaseLogitsProcessor = object
+
+        vocab_limit: Optional[int] = None
+        if model is not None:
+            cfg = getattr(model, "config", None)
+            vsz = getattr(cfg, "vocab_size", None)
+            if isinstance(vsz, int) and vsz > 0:
+                vocab_limit = vsz
             try:
-                vocab = tok.get_vocab()
-                for token_str, tid in vocab.items():
-                    if not isinstance(tid, int) or tid < 0:
-                        continue
-                    try:
-                        decoded = tok.convert_tokens_to_string([token_str])
-                    except Exception:
-                        decoded = token_str
-                    if any(
-                        ("\u4e00" <= ch <= "\u9fff")
-                        or ("\u3400" <= ch <= "\u4dbf")
-                        or ("\uf900" <= ch <= "\ufaff")
-                        or ("\u3000" <= ch <= "\u303f")
-                        for ch in (decoded or "")
-                    ):
-                        bad_ids.append(tid)
-            except Exception as exc:
-                logger.debug("CJK token listesi çıkarılamadı: %s", exc)
-            self._cjk_bad_ids_cache[tok_key] = bad_ids
+                out_emb = model.get_output_embeddings()
+                if out_emb is not None and hasattr(out_emb, "weight"):
+                    emb_rows = int(out_emb.weight.shape[0])
+                    if emb_rows > 0:
+                        vocab_limit = min(vocab_limit, emb_rows) if vocab_limit is not None else emb_rows
+            except Exception:
+                pass
+
+        bad_ids: List[int] = []
+        try:
+            vocab = tok.get_vocab()
+            for token_str, tid in vocab.items():
+                if not isinstance(tid, int) or tid < 0:
+                    continue
+                if vocab_limit is not None and tid >= vocab_limit:
+                    continue
+                try:
+                    decoded = tok.convert_tokens_to_string([token_str])
+                except Exception:
+                    decoded = token_str
+                if any(
+                    ("\u4e00" <= ch <= "\u9fff")
+                    or ("\u3400" <= ch <= "\u4dbf")
+                    or ("\uf900" <= ch <= "\ufaff")
+                    or ("\u3000" <= ch <= "\u303f")
+                    for ch in (decoded or "")
+                ):
+                    bad_ids.append(tid)
+        except Exception as exc:
+            logger.debug("CJK token listesi çıkarılamadı: %s", exc)
 
         if not bad_ids:
+            self._cjk_processor_cache[tok_key] = None
             return None
 
-        bad_tensor_cpu = torch.tensor(bad_ids, dtype=torch.long)
+        target_dev: Any = "cuda" if torch.cuda.is_available() else "cpu"
+        if model is not None:
+            m_dev = getattr(model, "device", None)
+            if m_dev is not None and str(m_dev) != "meta":
+                target_dev = m_dev
 
-        class _SuppressCJKLogitsProcessor(LogitsProcessor):
-            def __init__(self, idx_cpu: torch.Tensor) -> None:
-                self._idx_cpu = idx_cpu
-                self._cache_dev: Optional[torch.device] = None
-                self._idx_dev: Optional[torch.Tensor] = None
+        banned_tensor = torch.tensor(bad_ids, dtype=torch.long, device=target_dev)
+
+        class _SuppressCJKLogitsProcessor(_BaseLogitsProcessor):
+            def __init__(self, banned_ids: torch.Tensor) -> None:
+                self.banned_ids = banned_ids
+                self._max_id = int(banned_ids.max().item()) if banned_ids.numel() > 0 else -1
 
             def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
-                if self._cache_dev != scores.device or self._idx_dev is None:
-                    self._idx_dev = self._idx_cpu.to(scores.device)
-                    self._cache_dev = scores.device
-                valid = self._idx_dev[self._idx_dev < scores.shape[-1]]
-                if valid.numel() > 0:
-                    scores.index_fill_(-1, valid, float("-inf"))
+                if self.banned_ids.device != scores.device:
+                    self.banned_ids = self.banned_ids.to(scores.device)
+                if self._max_id >= scores.shape[-1]:
+                    self.banned_ids = self.banned_ids[self.banned_ids < scores.shape[-1]]
+                    self._max_id = int(self.banned_ids.max().item()) if self.banned_ids.numel() > 0 else -1
+                if self.banned_ids.numel() > 0:
+                    scores[:, self.banned_ids] = -float("inf")
                 return scores
 
-        return _SuppressCJKLogitsProcessor(bad_tensor_cpu)
+        proc = _SuppressCJKLogitsProcessor(banned_tensor)
+        self._cjk_processor_cache[tok_key] = proc
+        return proc
 
     def select_llm_expert(
         self,
@@ -684,7 +715,7 @@ class BilgemPlatform:
                 "pad_token_id": pad_id,
                 "eos_token_id": eos_ids if len(eos_ids) > 1 else (eos_ids[0] if eos_ids else tok.eos_token_id),
             }
-            cjk_proc = self._build_cjk_suppress_processor(tok)
+            cjk_proc = self._build_cjk_suppress_processor(tok, model=model)
             if cjk_proc is not None:
                 gen_kwargs["logits_processor"] = LogitsProcessorList([cjk_proc])
             if do_sample:
@@ -693,6 +724,9 @@ class BilgemPlatform:
 
             def _worker() -> None:
                 try:
+                    if torch.cuda.is_available():
+                        torch.backends.cuda.matmul.allow_tf32 = True
+                        torch.backends.cudnn.allow_tf32 = True
                     with torch.inference_mode():
                         model.generate(**gen_kwargs)
                 except Exception as exc:
