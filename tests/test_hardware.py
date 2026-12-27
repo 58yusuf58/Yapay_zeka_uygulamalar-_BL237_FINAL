@@ -47,19 +47,20 @@ def test_15_hardware_profiles_l4_a100_h100_t4_and_cpu_fallback():
         assert prof.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit" and prof.llm_load_in_4bit is True
         assert prof.tr_specialist_model_id == "Trendyol/Trendyol-LLM-8B-T1" and prof.tr_specialist_load_in_4bit is False
         assert prof.vlm_model_id == "Qwen/Qwen2-VL-7B-Instruct" and prof.vlm_max_resolution == (768, 768)
-        assert prof.image_gen_model_id == "stabilityai/sdxl-turbo" and prof.image_gen_steps == 4 and prof.image_gen_guidance == 0.0
+        assert prof.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and prof.image_gen_steps == 20 and prof.image_gen_guidance == 6.5
 
-    # A100-40GB: Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM/SDXL
+    # A100-40GB: Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM/SDXL-Base (DPMSolver, guidance=6.5)
     assert p_a100_40.tier == "A100_40GB" and p_a100_40.allow_concurrent_models is True and p_a100_40.warm_preload_experts is False
     assert p_a100_40.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit" and p_a100_40.tr_specialist_model_id is None
+    assert p_a100_40.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p_a100_40.image_gen_guidance == 6.5
 
-    # L4 Pro (20-35 GB): Qwen3-14B 4-bit + SDXL-Turbo
+    # L4 Pro (20-35 GB): Qwen3-14B 4-bit + SDXL-Turbo (guidance=1.5)
     assert p_l4.tier == "L4_PRO" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.llm_load_in_4bit is True
-    assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 0.0
+    assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 1.5
 
-    # T4 Eco (< 20 GB): Trendyol-LLM-8B-T1 4-bit + 512px VLM & SDXL-Turbo
+    # T4 Eco (< 20 GB): Trendyol-LLM-8B-T1 4-bit + 512px VLM & SDXL-Turbo (guidance=1.5)
     assert p_t4.tier == "T4_ECO" and p_t4.llm_model_id == "Trendyol/Trendyol-LLM-8B-T1" and p_t4.llm_load_in_4bit is True
-    assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512) and p_t4.image_gen_steps == 4
+    assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512) and p_t4.image_gen_steps == 4 and p_t4.image_gen_guidance == 1.5
 
     assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu"
 

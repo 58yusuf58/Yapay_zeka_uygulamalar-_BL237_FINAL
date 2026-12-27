@@ -5,13 +5,17 @@
 
 # Python önbellek ve sanal ortamlar
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
 .ipynb_checkpoints/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
+node_modules/
 
 venv/
 .venv/

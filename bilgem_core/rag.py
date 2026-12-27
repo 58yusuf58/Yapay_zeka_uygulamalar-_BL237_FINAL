@@ -4,7 +4,7 @@ Gelişmiş Hibrit RAG Hattı (Semantik BİLGE-1B + Okapi BM25) ve Güvenli Belge
 Aşamalar:
   1. Dosya doğrulama (uzantı, boyut limiti, gerçek magic-byte MIME kontrolü, ad sanitizasyonu, path traversal koruması)
   2. Güvenli metin çıkarımı (sayfa numaralı PDF `pymupdf`/`pypdf`, DOCX, TXT, MD, CSV)
-  3. Prompt injection denetimi (belge içeriği talimat değil güvenilmeyen veri olarak etiketlenir)
+  3. Prompt injection denetimi (belge içeriği talimat değil yalnızca bilgi kaynağı olarak işlenir)
   4. Yapılandırılabilir parçalama (chunk_size, chunk_overlap)
   5. Çift indeksleme: BİLGE vektör matrisi + Okapi BM25 anahtar kelime indeksi
   6. Normalize hibrit füzyon + opsiyonel reranking + sayfa numaralı kaynak raporlama

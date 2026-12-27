@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import torch
 
 from bilgem_core.schemas import HardwareInfo, HardwareProfile
@@ -186,7 +188,7 @@ class HardwareManager:
                 safety_margin_gb=1.0,
             )
 
-        # Hedef Profil: NVIDIA A100-80GB / H100 (VRAM >= 60 GB) — Tüm 5 uzman sıcak VRAM'de (~52.4 GB / 80 GB)
+        # Hedef Profil: NVIDIA A100-80GB / H100 (VRAM >= 60 GB) — Tüm 5 uzman sıcak VRAM'de (~52.6 GB / 80 GB)
         if hw.total_vram_gb >= 60.0:
             return HardwareProfile(
                 tier="A100_80GB_ULTRA",
@@ -197,7 +199,7 @@ class HardwareManager:
                 tr_specialist_model_id="Trendyol/Trendyol-LLM-8B-T1",
                 tr_specialist_load_in_4bit=False,
                 vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
-                image_gen_model_id="stabilityai/sdxl-turbo",
+                image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
                 compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
                 use_sdpa=True,
                 max_context_tokens=16384,
@@ -205,15 +207,15 @@ class HardwareManager:
                 embed_batch_size=128,
                 vlm_max_resolution=(768, 768),
                 vlm_max_new_tokens=384,
-                image_gen_resolution=(768, 768),
-                image_gen_steps=4,
-                image_gen_guidance=0.0,
+                image_gen_resolution=(1024, 1024),
+                image_gen_steps=20,
+                image_gen_guidance=6.5,
                 allow_concurrent_models=True,
                 warm_preload_experts=True,
                 safety_margin_gb=4.0,
             )
 
-        # A100-40GB (35 <= VRAM < 60 GB): Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM / SDXL-Turbo
+        # A100-40GB (35 <= VRAM < 60 GB): Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM / SDXL-Base (DPMSolver 6.5)
         if hw.total_vram_gb >= 35.0:
             return HardwareProfile(
                 tier="A100_40GB",
@@ -223,7 +225,7 @@ class HardwareManager:
                 llm_load_in_4bit=True,
                 tr_specialist_model_id=None,
                 vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
-                image_gen_model_id="stabilityai/sdxl-turbo",
+                image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
                 compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
                 use_sdpa=True,
                 max_context_tokens=12288,
@@ -231,15 +233,15 @@ class HardwareManager:
                 embed_batch_size=64,
                 vlm_max_resolution=(768, 768),
                 vlm_max_new_tokens=320,
-                image_gen_resolution=(768, 768),
-                image_gen_steps=4,
-                image_gen_guidance=0.0,
+                image_gen_resolution=(1024, 1024),
+                image_gen_steps=20,
+                image_gen_guidance=6.5,
                 allow_concurrent_models=True,
                 warm_preload_experts=False,
                 safety_margin_gb=3.0,
             )
 
-        # NVIDIA L4 (fiziksel 24 GB; kullanılabilir ~20-23 GB): Bilge-1B + Qwen3-14B (4-bit) + talep üzerine VLM/SDXL
+        # NVIDIA L4 (fiziksel 24 GB; kullanılabilir ~20-23 GB): Bilge-1B + Qwen3-14B (4-bit) + SDXL-Turbo (guidance 1.5)
         if hw.total_vram_gb >= 19.5:
             return HardwareProfile(
                 tier="L4_PRO",
@@ -258,13 +260,13 @@ class HardwareManager:
                 vlm_max_new_tokens=320,
                 image_gen_resolution=(768, 768),
                 image_gen_steps=4,
-                image_gen_guidance=0.0,
+                image_gen_guidance=1.5,
                 allow_concurrent_models=False,
                 warm_preload_experts=False,
                 safety_margin_gb=2.2,
             )
 
-        # Ücretsiz Colab T4 (fiziksel 16 GB; kullanılabilir ~14.7-15 GB): Trendyol-LLM-8B-T1 (4-bit) / Qwen3-8B fallback
+        # Ücretsiz Colab T4 (fiziksel 16 GB; kullanılabilir ~14.7-15 GB): Trendyol-LLM-8B-T1 (4-bit) + SDXL-Turbo (guidance 1.5)
         return HardwareProfile(
             tier="T4_ECO",
             display_name=f"T4 Ekonomik Mod ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
@@ -282,7 +284,7 @@ class HardwareManager:
             vlm_max_new_tokens=256,
             image_gen_resolution=(512, 512),
             image_gen_steps=4,
-            image_gen_guidance=0.0,
+            image_gen_guidance=1.5,
             allow_concurrent_models=False,
             warm_preload_experts=False,
             safety_margin_gb=1.8,

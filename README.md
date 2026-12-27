@@ -76,12 +76,12 @@ Ayrıntılı teknik mimari için **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)*
 | **Görsel Üret** | Türkçe istemden yüksek detaylı görsel üretimi ve indirme | L4/T4 OOM ön temizlik + tek tip `BF16`/`FP16` + VAE slicing |
 | **Görsel İncele** | Yüklenen PNG/JPG/WEBP görsellerde OCR, nesne ve sahne analizi | Tekrar önleyici parametreler + izole oturum depolaması |
 
-**Pro Web Arayüzü Özellikleri (`bilgem_core/web/`):**
-- **Güncel Bilgi Erişimi (API Anahtarsız):** Her LLM çağrısının başına canlı Türkiye tarih/saati (`Europe/Istanbul`) otomatik enjekte edilir; `bugün`, `güncel`, `son dakika`, `şu an`, `kaç tl`, `hava durumu`, `2026`, `haber` tetikleyicileri veya araştırma/web rotasında `ddgs` + Türkçe Wikipedia üzerinden 4–5 güncel sonuç çekilip yanıt altında tıklanabilir kaynak bağlantılarıyla sunulur.
-- **Çift Katmanlı Sohbet Hafızası (`DualLayerMemory`):** Oturum bazlı son **10 mesaj** doğrudan modele iletilir; 10 mesajdan eski turlar `Bilge-embedding-1B` ile vektörleştirilerek saklanır ve kosinüs benzerliği `>= 0.45` olan en alakalı 2–3 eski konuşma `[Önceki Sohbetten Hatırlananlar]` olarak geri çağrılır (toplam girdi bağlamı L4 VRAM güvenliği için en fazla **4096 token** ile sınırlıdır; *Yeni Sohbet* oturum belleğini tamamen sıfırlar).
-- **Sade & Markalı Deneyim:** Yalnızca **BİLGEM AI** kimliği; üst ince durum barı, tek kutu akıllı mesaj çubuğu, sürükle-bırak **📎 Ataş** yükleyici ve gerçek GPU **Durdur** (`AbortController` + `/api/stop` + `StoppingCriteria`).
-- **⚙️ Ayarlar Paneli (`localStorage`):** **Pro Bakır & Obsidyen** (varsayılan), **Gece Safiri**, **Zümrüt Koyu**, **Minimal Açık** temaları; harici MP3 gerektirmeyen **Web Audio API** bildirim sesi; arka plan sekmesinde masaüstü bildirimi (`Notification API`); yazı boyutu, RAG eşiği ve tek tıkla **VRAM Temizle**.
-- **Zengin Markdown & Akordeon:** `marked.js` + `highlight.js` + her kod bloğunda **Kopyala**, canlı süreli `<think>` akordeonu (`🧠 3.4 sn düşünüldü`), akıllı otomatik kaydırma ve **BİLGE-Ground Check** güven rozeti.
+**Modern AI Web Arayüzü Özellikleri (`bilgem_core/web/`):**
+- **ChatGPT / Gemini Düzeni & Sohbet Geçmişi:** Katlanabilir sol kenar çubuğu (`localStorage` + backend `session_id` senkronlu), tek tıkla sohbet değiştirme/yeniden adlandırma/silme; her mesaj balonunda **Kopyala**, **↻ Yeniden Üret**, **🔊 Sesli Oku** (Türkçe TTS), **✏️ Düzenle & Tekrar Gönder** ve giriş çubuğunda **🎤 Türkçe Sesli Yazma** (`tr-TR`) + kısayollar (`Enter`, `Shift+Enter`, `Esc`, `Ctrl+K`).
+- **Sekmeli ⚙️ Ayarlar Paneli (`localStorage`):** 4 tema (**Pro Bakır & Obsidyen** varsayılan, **Gece Safiri**, **Zümrüt Koyu**, **Minimal Açık**), yazı boyutu, kalıcı **Özel Talimatlar**, **Temperature** (`0.0–1.2`), **Yanıt Uzunluğu**, **Konuşma Tonu**, **Web Audio API** bildirim sesi, arka plan masaüstü bildirimi, Web Araması/RAG eşiği, **Markdown (`.md`) / JSON dışa aktarma**, tüm geçmişi silme ve **VRAM Temizle**.
+- **Güncel Bilgi & Akıllı Web Filtresi:** Canlı Türkiye tarih/saati (`Europe/Istanbul`), kişisel/tuzak sorularda (`ben kimim`, `adım ne`, `selam`) Araştırma modunda dahi web/uzun düşünme istisnası ve `Bilge-embedding-1B` kosinüs benzerliği `< 0.45` olan alakasız web sonuçlarını bağlama hiç almayan benzerlik kapısı.
+- **Çift Katmanlı Sohbet Hafızası (`DualLayerMemory`):** Son **10 mesaj** kısa süreli pencerede, eski turlar `Bilge-embedding-1B` vektör arşivinde tutulur (`>= 0.45` geri çağırma, `4096` token VRAM koruması).
+- **Sıfır CJK & Türkçe Düşünme:** GPU seviyesinde Çince (CJK) token engelleyici `LogitsProcessor` + anlık akış filtresi, Türkçe `<think>` zorunluluğu ve varsayılan kapalı `<details>` akordeonu; yalnızca **BİLGEM AI** markası görünür.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
@@ -91,10 +91,10 @@ Ayrıntılı teknik mimari için **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)*
 
 | Profil | Hedef Donanım | Merkez & Akıl Yürütme Uzmanları | Türkçe Uzman & Çoklu-Ortam | VRAM Politikası |
 | :--- | :--- | :--- | :--- | :--- |
-| **`A100_80GB_ULTRA`** *(Hedef Multi-Expert)* | NVIDIA A100 80GB / H100 (`>= 60 GB`) | `Bilge-embedding-1B` (BF16, ~2.4 GB) + `Qwen3-32B` (4-bit NF4, ~20.5 GB, `16K` ctx) | **`Trendyol-LLM-8B-T1`** (Native BF16, ~16.0 GB) + `Qwen2-VL-7B` (4-bit, `768px`, ~6.5 GB) + `SDXL-Turbo` (BF16, 4 adım, ~7.0 GB) | **5 uzman sıcak VRAM'de (~52.4 / 80 GB, sıfır swap)** |
-| **`A100_40GB`** | NVIDIA A100 40GB (`35–60 GB`) | `Bilge-embedding-1B` + `Qwen3-32B` (4-bit NF4, `12K` ctx) | Talep üzerine `Qwen2-VL-7B` (`768px`) & `SDXL-Turbo` (`768px`, 4 adım) | Kontrollü eşzamanlı (`3.0 GB` güvenlik payı) |
-| **`L4_PRO`** | NVIDIA L4 24GB (`20–35 GB`) | `Bilge-embedding-1B` + `Qwen3-14B` (4-bit NF4, `8K` ctx) | Talep üzerine `Qwen2-VL-7B` (`768px`) & `SDXL-Turbo` (`768px`, 4 adım) | Görsel üretim öncesi LLM/VLM tam temizlik |
-| **`T4_ECO`** | NVIDIA T4 16GB (`10–20 GB`) | `Bilge-embedding-1B` + `Trendyol-LLM-8B-T1` (4-bit) / `Qwen3-8B` fallback (`4K` ctx) | `Qwen2-VL-7B` (`512px`) + `SDXL-Turbo` (`float16`, `512px`, 4 adım) | Agresif `del` + GC + `ipc_collect()` swap |
+| **`A100_80GB_ULTRA`** *(Hedef Multi-Expert)* | NVIDIA A100 80GB / H100 (`>= 60 GB`) | `Bilge-embedding-1B` (BF16, ~2.4 GB) + `Qwen3-32B` (4-bit NF4, ~20.5 GB, `16K` ctx) | **`Trendyol-LLM-8B-T1`** (Native BF16, ~16.0 GB) + `Qwen2-VL-7B` (4-bit, `768px`, ~6.5 GB) + `SDXL-Base 1.0` (`BF16`, `DPMSolver`, 20 adım, `guidance=6.5`, ~7.2 GB) | **5 uzman sıcak VRAM'de (~52.6 / 80 GB, sıfır swap)** |
+| **`A100_40GB`** | NVIDIA A100 40GB (`35–60 GB`) | `Bilge-embedding-1B` + `Qwen3-32B` (4-bit NF4, `12K` ctx) | Talep üzerine `Qwen2-VL-7B` (`768px`) & `SDXL-Base 1.0` (`DPMSolver`, 20 adım, `guidance=6.5`) | Kontrollü eşzamanlı (`3.0 GB` güvenlik payı) |
+| **`L4_PRO`** | NVIDIA L4 24GB (`20–35 GB`) | `Bilge-embedding-1B` + `Qwen3-14B` (4-bit NF4, `8K` ctx) | Talep üzerine `Qwen2-VL-7B` (`768px`) & `SDXL-Turbo` (`768px`, 4 adım, `guidance=1.5`) | Görsel üretim öncesi LLM/VLM tam temizlik |
+| **`T4_ECO`** | NVIDIA T4 16GB (`10–20 GB`) | `Bilge-embedding-1B` + `Trendyol-LLM-8B-T1` (4-bit) / `Qwen3-8B` fallback (`4K` ctx) | `Qwen2-VL-7B` (`512px`) + `SDXL-Turbo` (`float16`, `512px`, 4 adım, `guidance=1.5`) | Agresif `del` + GC + `ipc_collect()` swap |
 | **`CPU_FALLBACK`** | GPU yok / `< 10 GB` | Zorla yüklenmez | Yüklenmez | Router, Hibrit RAG, Ground Check, AST+SymPy çalışır |
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
@@ -135,8 +135,9 @@ pip install -r requirements.txt
 # Yerel FastAPI Pro Web Arayüzünü başlat (http://127.0.0.1:8000)
 uvicorn bilgem_core.server:app --host 127.0.0.1 --port 8000
 
-# Tüm otomatik testleri çalıştır
+# Tüm otomatik testleri ve 8 kriterli tam denetimi çalıştır
 pytest -v tests/
+python tests/run_full_audit.py
 ```
 
 <details>
@@ -191,7 +192,8 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 │   ├── test_hardware.py
 │   ├── test_math.py
 │   ├── test_ui.py
-│   └── test_server.py
+│   ├── test_server.py
+│   └── run_full_audit.py                    # 8 zorunlu çıkış kriteri tam otonom denetim betiği
 └── .github/workflows/
     ├── notebook-validation.yml              # Notebook JSON/AST + pytest + güvenlik CI
     └── ci.yml                               # Sözdizimi, varlık, bağlantı ve gizlilik CI

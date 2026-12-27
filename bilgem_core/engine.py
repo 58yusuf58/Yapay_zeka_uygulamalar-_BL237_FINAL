@@ -826,9 +826,9 @@ class BilgemPlatform:
                             "1. If a known anime, movie, game, or book character is mentioned (e.g. Natsuki Subaru from Re:Zero), "
                             "explicitly describe their canonical gender, age, hair color/style, eye color, iconic outfit/colors, "
                             "pose, art style, and lighting.\n"
-                            "2. For male characters ALWAYS start positive_prompt with '1boy, male focus, solo,' and include "
+                            "2. For male characters ALWAYS start positive_prompt with '1boy, solo male, male focus,' and include "
                             "'1girl, female, woman, feminine, skirt, dress, long hair' in negative_prompt.\n"
-                            "3. For female characters ALWAYS start positive_prompt with '1girl, female focus, solo,' and include "
+                            "3. For female characters ALWAYS start positive_prompt with '1girl, solo female, female focus,' and include "
                             "'1boy, male, man, beard, mustache' in negative_prompt.\n"
                             "4. Keep positive_prompt concise (25-55 words) and ALWAYS include quality/anatomy blockers in negative_prompt.\n"
                             "5. Return ONLY valid minified JSON with exact keys: "
@@ -884,7 +884,7 @@ class BilgemPlatform:
         res_w, res_h = self.models.profile.image_gen_resolution
         is_turbo = "turbo" in (self.models.profile.image_gen_model_id or "").lower()
         steps = 4 if is_turbo else min(20, int(self.models.profile.image_gen_steps))
-        guidance = 0.0 if is_turbo else float(self.models.profile.image_gen_guidance)
+        guidance = max(1.5, float(self.models.profile.image_gen_guidance)) if is_turbo else max(1.0, float(self.models.profile.image_gen_guidance))
 
         if self._image_gen_override is not None:
             out_file = self._image_gen_override(positive_prompt_en, session.artifact_dir)
@@ -912,11 +912,11 @@ class BilgemPlatform:
             loader_fn=self._load_image_pipeline,
             fallback_model_id="stabilityai/sdxl-turbo",
         )
-        # Fallback ile turbo'ya düşüldüyse parametreleri buna göre güncelle
+        # Fallback ile turbo'ya düşüldüyse parametreleri buna göre güncelle (negative_prompt için guidance=1.5)
         loaded_img_id = (self.models.get_runtime_status().get("loaded_models") or {}).get("image_gen", "")
         if "turbo" in loaded_img_id.lower():
             steps = 4
-            guidance = 0.0
+            guidance = 1.5
 
         self.models.mark_in_use("image_gen")
         try:

@@ -2,7 +2,7 @@
 BİLGEM AI Pro — FastAPI + Uvicorn + SSE Streaming + Cloudflare Quick Tunnel Sunucusu (`bilgem_core.server`).
 
 Özellikler:
-  - Gradio bağımlılığı olmadan saf, hızlı Tek Sayfa Web Arayüzü (`bilgem_core/web/`)
+  - Harici framework bağımlılığı olmadan saf, hızlı Tek Sayfa Web Arayüzü (`bilgem_core/web/`)
   - Server-Sent Events (`StreamingResponse`) canlı akış + gerçek GPU durdurma (`/api/stop` + `AbortController` + `StoppingCriteria`)
   - Birleşik belge (PDF/DOCX/TXT/MD/CSV) & görsel (PNG/JPG/WEBP) yükleme (`/api/upload`)
   - Oturum izolasyonu, canlı GPU/VRAM sağlık kontrolü (`/api/health`), manuel VRAM temizliği (`/api/vram/clear`)

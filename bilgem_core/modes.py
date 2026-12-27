@@ -105,7 +105,7 @@ _THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", flags=re.IGNORECASE)
 _UNCLOSED_THINK_RE = re.compile(r"<think>[\s\S]*$", flags=re.IGNORECASE)
 _CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f]+")
 _META_LEAK_LINE_RE = re.compile(
-    r"^(?:\*{0,2}(?:İnceleme\s+Sonucu|GÜVENİLMEYEN\s+VERİ)\s*:?\*{0,2}\s*)+",
+    r"^(?:\*{0,2}(?:[iİ]nceleme\s+[sS]onucu|g[üu]venilmeyen\s+veri)\s*:?\*{0,2}\s*)+",
     flags=re.IGNORECASE | re.MULTILINE,
 )
 
@@ -125,11 +125,11 @@ def strip_cjk_characters(text: str) -> str:
 
 
 def clean_meta_labels(text: str) -> str:
-    """Modelin yanlışlıkla üretebileceği iç meta etiketleri ('İnceleme Sonucu:', 'GÜVENİLMEYEN VERİ') temizler."""
+    """Modelin yanlışlıkla üretebileceği iç meta etiketlerini ve robotik başlıkları temizler."""
     if not text:
         return ""
     cleaned = _META_LEAK_LINE_RE.sub("", text)
-    cleaned = re.sub(r"\s*—?\s*GÜVENİLMEYEN\s+VERİ\s*", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*—?\s*g[üu]venilmeyen\s+veri\s*", " ", cleaned, flags=re.IGNORECASE)
     return cleaned.lstrip()
 
 
@@ -291,21 +291,15 @@ def extract_thinking_and_answer(raw_text: str, prefilled_think: bool = False) ->
 
 
 def format_thinking_details(thinking_text: str, in_progress: bool = False) -> str:
-    """Medium/High modlarında `<think>...</think>` içeriğini katlanabilir HTML `<details>` bloğuna sarar."""
+    """Medium/High modlarında `<think>...</think>` içeriğini varsayılan kapalı `<details>` bloğuna sarar."""
     safe = (thinking_text or "").strip()
     if not safe:
         return ""
     safe = safe.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    if in_progress:
-        return (
-            "<details open>\n"
-            "<summary>🧠 Düşünme Süreci (devam ediyor...)</summary>\n\n"
-            f"{safe}\n"
-            "</details>"
-        )
+    summary = "🧠 Düşünme Süreci (devam ediyor...)" if in_progress else "🧠 Düşünme Süreci"
     return (
         "<details>\n"
-        "<summary>🧠 Düşünme Süreci</summary>\n\n"
+        f"<summary>{summary}</summary>\n\n"
         f"{safe}\n"
         "</details>"
     )
@@ -333,8 +327,9 @@ def build_system_prompt(
     base = (
         f"{prefix}"
         f"Adın BİLGEM AI ({model_label}). Merkez yönlendiricin ve belge analiz motorun TÜBİTAK BİLGEM altyapısıdır. "
+        "İç düşünme (<think>) sürecin dahil her zaman yalnızca Türkçe düşün ve Türkçe yanıtla; asla İngilizce veya Çince düşünme. "
         "Yalnızca doğal, akıcı ve hatasız Türkçe yaz; asla Çince (CJK) veya başka alfabelerden karakter kullanma. "
-        "Asla 'Verilen kaynakta yer alan...', 'Bağlama göre...', 'İnceleme Sonucu:', 'Not:' gibi robotik meta ifadeler kullanma. "
+        "Asla 'Verilen kaynakta yer alan...', 'Bağlama göre...' gibi robotik meta ifadeler veya iç rapor etiketleri kullanma. "
         "Doğal bir insan uzman gibi konuş. "
         "Tuzak soruları, kelime oyunlarını ve eksik/kişisel bilgi içeren soruları (örn. 'ben kimim?') "
         "fark edip zekice ve doğal yanıtla. "
@@ -430,29 +425,29 @@ DEFAULT_IMAGE_NEGATIVE_PROMPT = (
 
 _MALE_CHARACTER_PROFILES: Dict[str, str] = {
     "natsuki subaru": (
-        "1boy, male focus, solo, teenage boy, short messy spiky black hair, sharp dark eyes, "
+        "1boy, solo male, male focus, teenage boy, short messy spiky black hair, sharp dark eyes, "
         "black and white tracksuit jacket with orange stripes, confident pose, anime key visual style, "
         "crisp lighting, high detail, masterpiece"
     ),
     "subaru natsuki": (
-        "1boy, male focus, solo, teenage boy, short messy spiky black hair, sharp dark eyes, "
+        "1boy, solo male, male focus, teenage boy, short messy spiky black hair, sharp dark eyes, "
         "black and white tracksuit jacket with orange stripes, confident pose, anime key visual style, "
         "crisp lighting, high detail, masterpiece"
     ),
     "naruto": (
-        "1boy, male focus, solo, teenage boy, spiky blonde hair, whisker marks on cheeks, bright blue eyes, "
+        "1boy, solo male, male focus, teenage boy, spiky blonde hair, whisker marks on cheeks, bright blue eyes, "
         "orange and black ninja jumpsuit, metal leaf headband, anime key visual style, crisp lighting, masterpiece"
     ),
     "luffy": (
-        "1boy, male focus, solo, young man, messy black hair, scar under left eye, iconic yellow straw hat with red ribbon, "
+        "1boy, solo male, male focus, young man, messy black hair, scar under left eye, iconic yellow straw hat with red ribbon, "
         "red open vest, wide grin, anime key visual style, crisp lighting, masterpiece"
     ),
     "goku": (
-        "1boy, male focus, solo, muscular man, iconic spiky black hair, orange and blue martial arts gi, "
+        "1boy, solo male, male focus, muscular man, iconic spiky black hair, orange and blue martial arts gi, "
         "dynamic anime art style, crisp lighting, masterpiece"
     ),
     "geralt": (
-        "1boy, male focus, solo, rugged older man, long white hair, golden cat eyes, facial scar, "
+        "1boy, solo male, male focus, rugged older man, long white hair, golden cat eyes, facial scar, "
         "dark medieval leather witcher armor, two swords on back, cinematic fantasy realism, crisp lighting, masterpiece"
     ),
 }
@@ -503,10 +498,10 @@ def build_visual_prompts_fallback(prompt_text: str) -> Dict[str, str]:
     is_female = bool(_FEMALE_HINT_RE.search(low))
 
     if is_male and not is_female:
-        pos = f"1boy, male focus, solo, {subject}, high detail, crisp lighting, balanced composition, masterpiece"
+        pos = f"1boy, solo male, male focus, {subject}, high detail, crisp lighting, balanced composition, masterpiece"
         neg = "1girl, female, woman, feminine, skirt, dress, long hair, " + DEFAULT_IMAGE_NEGATIVE_PROMPT
     elif is_female and not is_male:
-        pos = f"1girl, female focus, solo, {subject}, high detail, crisp lighting, balanced composition, masterpiece"
+        pos = f"1girl, solo female, female focus, {subject}, high detail, crisp lighting, balanced composition, masterpiece"
         neg = "1boy, male, man, beard, mustache, masculine, " + DEFAULT_IMAGE_NEGATIVE_PROMPT
     else:
         pos = f"{subject}, high detail, crisp lighting, balanced composition, clean editorial illustration, 4k"
@@ -518,7 +513,7 @@ def build_visual_prompts_fallback(prompt_text: str) -> Dict[str, str]:
 def parse_visual_director_output(raw_text: str, original_prompt: str) -> Dict[str, str]:
     """
     LLM Görsel Yönetmen çıktısından `positive_prompt` ve `negative_prompt` alanlarını
-    güvenli biçimde ayıklar; bozuk çıktı olursa deterministik yedeğe düşer.
+    güvenli biçimde ayıklar; erkek/kadın karakter korumalarını garanti eder.
     """
     fallback = build_visual_prompts_fallback(original_prompt)
     cleaned = strip_internal_reasoning(raw_text or "").strip()
@@ -554,6 +549,26 @@ def parse_visual_director_output(raw_text: str, original_prompt: str) -> Dict[st
 
     if len(pos) < 8:
         return fallback
+
+    # Erkek/kadın karakter sapmasını kesin önleyen cinsiyet koruyucu katman
+    orig_low = (original_prompt or "").lower()
+    is_male = bool(_MALE_HINT_RE.search(orig_low)) and not bool(_FEMALE_HINT_RE.search(orig_low))
+    is_female = bool(_FEMALE_HINT_RE.search(orig_low)) and not bool(_MALE_HINT_RE.search(orig_low))
+
+    if is_male:
+        if "1boy" not in pos.lower() or "solo male" not in pos.lower():
+            pos = f"1boy, solo male, {pos}"
+        for req_neg in ("1girl", "female", "skirt", "dress"):
+            if req_neg not in neg.lower():
+                neg = f"1girl, female, woman, skirt, dress, long hair, {neg}".strip(", ")
+                break
+    elif is_female:
+        if "1girl" not in pos.lower():
+            pos = f"1girl, solo female, {pos}"
+        for req_neg in ("1boy", "male"):
+            if req_neg not in neg.lower():
+                neg = f"1boy, male, man, beard, mustache, {neg}".strip(", ")
+                break
 
     if not neg:
         neg = fallback["negative_prompt"]

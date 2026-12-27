@@ -6,7 +6,11 @@ BİLGE-Ground Check, donanım duyarlı model/VRAM yöneticisi (A100/H100/L4/T4/C
 7 çalışma modu, oturum izolasyonu, canlı SSE streaming motoru ve Pro Web Arayüzünü içerir.
 """
 
-__version__ = "5.3.0"
+import os
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+__version__ = "5.4.0"
 
 from bilgem_core.hardware import HardwareManager, ModelManager
 from bilgem_core.router import BilgeIntentRouter, LocalBilgeEmbedder, has_live_web_trigger

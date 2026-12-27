@@ -1150,7 +1150,6 @@
           slot.thinkBox.hidden = false;
           slot.thinkContent.textContent = data.thinking;
           if (data.thinking_open) {
-            slot.thinkBox.open = true;
             if (!liveThinkStart) {
               liveThinkStart = performance.now();
               liveThinkTimer = setInterval(() => {
