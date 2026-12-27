@@ -1,0 +1,74 @@
+1
+00:00:00,500 --> 00:00:09,500
+Merhaba, ben Yusuf. Bu videoda BL237 Yapay Zekâ Uygulamaları final projem olan
+BİLGEM AI v4.0 Pro platformunu 3 dakikada tanıtıyorum.
+
+2
+00:00:09,500 --> 00:00:20,000
+BİLGEM AI, TÜBİTAK BİLGEM'in yerli Bilge-embedding-1B modelini sistemin 5 ayrı
+karar katmanına yerleştiren çok-uzmanlı bir Türkçe yapay zekâ platformudur.
+
+3
+00:00:20,000 --> 00:00:30,000
+Saf kosinüs yönlendirici, hibrit RAG, çift katmanlı hafıza, web benzerlik kapısı
+ve halüsinasyon önleyen BİLGE-Ground Check tek mimaride birleşiyor.
+
+4
+00:00:30,500 --> 00:00:42,000
+Şimdi projenin tek-tık Google Colab kurulum defteri olan bilgem_v1.ipynb dosyasına bakalım.
+Otomatik depo eşitleme, bağımlılık kurulumu ve Hugging Face girişi tamamen hazır gelir.
+
+5
+00:00:42,000 --> 00:00:54,000
+Defter çalıştırıldığında HardwareManager mevcut GPU'nun gerçek boş VRAM'ini ölçer
+ve T4, L4 veya A100 için en dengeli model ve 4-bit quantization ayarını otomatik seçer.
+
+6
+00:00:54,000 --> 00:01:05,000
+Ücretsiz Colab T4'te başlangıçta yalnızca Bilge-1B yüklenir; ağır modeller sadece
+çağrıldığında on-demand açılır ve geçişlerde bellekten sıfır sızıntıyla temizlenir.
+
+7
+00:01:05,000 --> 00:01:15,000
+L4'te Qwen3-14B, A100'de ise Qwen3-32B ile yerel Türkçe uzman Trendyol-LLM-8B-T1,
+görsel analiz ve SDXL görsel üretimi tek çatı altında çalışır.
+
+8
+00:01:15,500 --> 00:01:25,000
+Şimdi canlı web arayüzümüze geçelim. Üstte canlı GPU/VRAM telemetrisi, altta ise
+7 çalışma modu ve Low-Medium-High düşünme seviyesi seçicileri yer alıyor.
+
+9
+00:01:25,500 --> 00:01:39,000
+İlk örneğimizde Hızlı Sohbet modunda BİLGEM AI'dan kendi 5 katmanlı mimarisini
+3 kısa maddede özetlemesini istiyoruz.
+
+10
+00:01:39,000 --> 00:01:51,000
+Artımlı delta SSE akışı ve GPU-native Çince karakter filtresi sayesinde yanıt
+takılmadan, son derece akıcı ve temiz bir Türkçeyle ekrana yansıyor.
+
+11
+00:01:52,000 --> 00:02:06,000
+İkinci örneğimizde Kodlama moduna geçip Python'da bir listedeki tekrarları
+sırayı bozmadan temizleyen fonksiyon ve test yazmasını istiyoruz.
+
+12
+00:02:06,000 --> 00:02:18,000
+Model önce kapalı Türkçe düşünme akordeonunda çözümü planlıyor, ardından
+sözdizimi vurgulu ve AST doğrulamasından geçmiş temiz Python kodunu üretiyor.
+
+13
+00:02:18,000 --> 00:02:30,000
+Ayrıca PDF ve DOCX belgelerde sayfa atıflı hibrit RAG, Ground Check doğrulaması,
+sesli okuma, sesli yazma ve gerçek GPU durdurma desteği de doğrudan yerleşik.
+
+14
+00:02:30,500 --> 00:02:44,000
+Özetle BİLGEM AI v4.0 Pro; 34 birim testi, 8 otonom denetim kriteri ve
+5 stres testini sıfır hata ve sıfır bellek sızıntısıyla başarıyla geçmiştir.
+
+15
+00:02:44,000 --> 00:02:59,500
+Apache 2.0 açık kaynak koduna ve tek tık Google Colab bağlantısına açıklamadaki
+GitHub reposundan ulaşabilirsiniz. İzlediğiniz için teşekkürler!
