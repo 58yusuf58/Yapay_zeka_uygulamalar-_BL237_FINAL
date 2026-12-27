@@ -77,7 +77,7 @@ class RouteDecision(BaseModel):
     requires_image_generation: bool = False
     requires_math: bool = False
     requires_datetime: bool = False
-    selected_model: str = "qwen3"
+    selected_model: str = "bilgem-cekirdek"
     max_new_tokens: int = 512
     overridden_by_mode: Optional[str] = None
     routing_ms: float = 0.0

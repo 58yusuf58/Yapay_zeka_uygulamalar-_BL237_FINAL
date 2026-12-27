@@ -267,9 +267,10 @@
       el.statusDot.classList.remove("busy");
       el.statusDot.classList.add("online");
       const vramLabel = data.cuda_available
-        ? `${data.vram_used_gb.toFixed(1)}/${data.vram_total_gb.toFixed(1)} GB`
+        ? `${data.vram_used_gb.toFixed(1)}/${data.vram_total_gb.toFixed(1)} GB VRAM`
         : `CPU · ${data.ram_total_gb.toFixed(0)} GB RAM`;
-      el.statusText.textContent = `${data.gpu_name} · ${vramLabel} · ${data.active_model}`;
+      const engineName = data.active_engine || data.active_model || "BİLGEM Çekirdek";
+      el.statusText.textContent = `${data.gpu_name} · ${vramLabel} · Aktif Motor: ${engineName}`;
       el.drawerVramInfo.textContent = vramLabel;
     } catch (_) {
       el.statusDot.classList.remove("online", "busy");

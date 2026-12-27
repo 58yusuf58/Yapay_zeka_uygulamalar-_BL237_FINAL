@@ -11,7 +11,7 @@
 <br />
 <br />
 
-**BİLGEM AI**, TÜBİTAK BİLGEM'in [`Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) modelini merkezi anlamsal yönlendirici, hibrit RAG (Semantik + Okapi BM25) ve **BİLGE-Ground Check** kaynak doğrulama motoru olarak kullanan; Türkçe sohbet, belge analizi, kodlama, web araştırması, görsel inceleme ve görsel üretmeyi tek platformda birleştiren modüler, açık kaynaklı hibrit yapay zekâ uygulamasıdır.
+**BİLGEM AI**, TÜBİTAK BİLGEM'in [`Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) modelini merkezi anlamsal yönlendirici, hibrit RAG (Semantik + Okapi BM25) ve **BİLGE-Ground Check** kaynak doğrulama motoru olarak kullanan; Türkçe sohbet, belge analizi, kodlama, web araştırması, görsel inceleme ve görsel üretmeyi tek bir **FastAPI + Pro Web Arayüzü + Cloudflare Tunnel** platformunda birleştiren açık kaynaklı hibrit yapay zekâ uygulamasıdır.
 
 <br />
 
@@ -22,12 +22,15 @@
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/Python-3.11+-2FA89B?style=flat-square&labelColor=17181C&logo=python&logoColor=ECE8E1" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/PyTorch-CUDA%20%7C%20CPU-D98245?style=flat-square&labelColor=17181C&logo=pytorch&logoColor=ECE8E1" alt="PyTorch" />
-  <img src="https://img.shields.io/badge/Arayüz-FastAPI%20%2B%20Pro%20Web%20UI%20%2B%20Cloudflare-C87D55?style=flat-square&labelColor=141211" alt="FastAPI + Cloudflare Tunnel" />
-  <img src="https://img.shields.io/badge/Hedef%20GPU-L4%2024GB%20%7C%20A100%20%7C%20T4-2FA89B?style=flat-square&labelColor=17181C" alt="GPU Support" />
+  <img src="https://img.shields.io/badge/Python-3.11+-2FA89B?style=flat-square&labelColor=141211&logo=python&logoColor=ECE8E3" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/FastAPI-SSE%20%2B%20Pro%20UI-C87D55?style=flat-square&labelColor=141211&logo=fastapi&logoColor=ECE8E3" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/PyTorch-CUDA%20%7C%20CPU-2FA89B?style=flat-square&labelColor=141211&logo=pytorch&logoColor=ECE8E3" alt="PyTorch" />
+  <img src="https://img.shields.io/badge/T%C3%9CB%C4%B0TAK%20B%C4%B0LGE-Bilge--1B%20RAG-C87D55?style=flat-square&labelColor=141211" alt="TÜBİTAK BİLGE" />
+  <a href="https://colab.research.google.com/github/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL/blob/main/bilgem_v1.ipynb">
+    <img src="https://img.shields.io/badge/Google%20Colab-L4%20%7C%20A100%20%7C%20T4-F9AB00?style=flat-square&labelColor=141211&logo=googlecolab&logoColor=ECE8E3" alt="Google Colab" />
+  </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-Apache%202.0-D98245?style=flat-square&labelColor=17181C" alt="Apache 2.0" />
+    <img src="https://img.shields.io/badge/License-Apache%202.0-2FA89B?style=flat-square&labelColor=141211" alt="Apache 2.0" />
   </a>
 </p>
 
@@ -35,126 +38,90 @@
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Mimari Diyagram
+## Sistem Mimarisi
 
 <div align="center">
   <img src="assets/architecture.png" alt="BİLGEM AI Sistem Mimarisi" width="100%" />
 </div>
 
-```text
-                 USER
-                  |
-                  v
-    CLOUDFLARE TUNNEL / PRO WEB UI
-          (FastAPI + SSE)
-                  |
-                  v
-          BILGE INTENT ROUTER
-                  |
-        +---------+---------+
-        |         |         |
-        v         v         v
-     CHAT       RAG       VISION
-        |         |         |
-        v         v         v
-     QWEN3     BILGE      QWEN2-VL
-        |     EMBEDDING
-        |         |
-        |      HYBRID
-        |      SEARCH
-        |         |
-        +---------+
-              |
-              v
-        GROUND CHECK
-              |
-              v
-         FINAL ANSWER
+```mermaid
+flowchart LR
+    U["Kullanıcı Tarayıcısı\n(Pro Bakır & 4 Tema SPA)"] --> CF["Cloudflare Quick Tunnel\n(trycloudflare.com)"]
+    CF --> API["FastAPI + Uvicorn\n(SSE Akışı · /api/stop · /api/upload)"]
+    API --> R["TÜBİTAK BİLGE-1B\n9 Sınıflı Merkez Yönlendirici"]
+    R --> C["Sohbet & Kodlama\n(Fast-Path / Thinking Effort)"]
+    R --> RAG["Hibrit RAG\n(Semantik + Okapi BM25)"]
+    R --> V["Görsel Üretme & İnceleme\n(OOM & Dtype Korumalı)"]
+    R --> T["Deterministik Araçlar\n(AST+SymPy · TR Saat · Web)"]
+    RAG --> GC["BİLGE-Ground Check\n(İddia Bazlı Kaynak Doğrulama)"]
+    C --> OUT["Canlı SSE Yanıtı"]
+    GC --> OUT
+    V --> OUT
+    T --> OUT
 ```
 
-Ayrıntılı modül tasarımı için **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** dosyasını inceleyin.
+Ayrıntılı teknik mimari için **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** dosyasını inceleyin.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Model Tablosu
+## 7 Çalışma Modu & Pro Web Arayüzü
 
-| Katman | Model / Motor | Görev | Doğrulama & Güvenlik |
-| :--- | :--- | :--- | :--- |
-| **Merkez Router & Embedding** | [`BILGEM-AI/Bilge-embedding-1B`](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) | 9 sınıflı anlamsal niyet yönlendirme, semantik arama ve Ground Check | CUDA `BF16`/`FP16` · CPU'da `LocalBilgeEmbedder` fallback |
-| **Ana LLM (L4 / A100 / H100)** | [`unsloth/Qwen3-14B-bnb-4bit`](https://huggingface.co/unsloth/Qwen3-14B-bnb-4bit) | Türkçe sohbet, araştırma sentezi, kodlama ve hata ayıklama | 4-bit NF4 · `SDPA` · `TF32` · `TextIteratorStreamer` |
-| **Ekonomik LLM (T4)** | [`unsloth/Qwen3-8B-bnb-4bit`](https://huggingface.co/unsloth/Qwen3-8B-bnb-4bit) | Ücretsiz Colab T4 (16 GB) uyumlu ana dil modeli | OOM sonrası otomatik fallback hedefi |
-| **Görsel İnceleme (VLM)** | [`Qwen/Qwen2-VL-7B-Instruct`](https://huggingface.co/Qwen/Qwen2-VL-7B-Instruct) | OCR, nesne, sahne ve ekran görüntüsü analizi | 4-bit NF4 · `repetition_penalty=1.2`, `no_repeat_ngram_size=4` |
-| **Görsel Üretme** | [`stabilityai/sdxl-turbo`](https://huggingface.co/stabilityai/sdxl-turbo) · `sdxl-base-1.0` | Zenginleştirilmiş Türkçe istemden görsel üretimi | L4 `768×768` (4 adım) · T4 `512×512` (2 adım) · A100 `1024×1024` |
-| **Deterministik Araçlar** | `MathEngine` (AST + SymPy) · `DateTimeTool` · `WebResearchTool` | Sıfır `eval()` matematik, `Europe/Istanbul` zaman/tarih, Wikipedia + DDGS | Beyaz listeli AST · Alan güvenilirlik skoru |
+| Mod | Amaç & Yetenek | Düşünme & Doğrulama |
+| :--- | :--- | :--- |
+| **Otomatik** | 9 sınıflı BİLGE semantik yönlendirici en uygun yolu otomatik seçer | Güven eşiği korumalı çoklu niyet tespiti |
+| **Hızlı Sohbet** | Düşük gecikmeli, akıcı ve doğal Türkçe sohbet | `Fast-Path`: `enable_thinking=False`, `256` token |
+| **Araştırma** | Hibrit belge RAG + isteğe bağlı web taraması + yapılandırılmış analiz | `High` (`2048` tok) + **BİLGE-Ground Check** |
+| **Kodlama** | Temiz kod üretimi, hata ayıklama, refactoring ve birim test | `High` (`2048` tok) + Python `ast.parse` doğrulaması |
+| **Belge** | Yalnızca yüklenen PDF/DOCX/TXT/MD/CSV belgelerine dayalı yanıt | Sayfa atfı + Ground Check; belge dışı bilgi üretmez |
+| **Görsel Üret** | Türkçe istemden yüksek detaylı görsel üretimi ve indirme | L4/T4 OOM ön temizlik + tek tip `BF16`/`FP16` + VAE slicing |
+| **Görsel İncele** | Yüklenen PNG/JPG/WEBP görsellerde OCR, nesne ve sahne analizi | Tekrar önleyici parametreler + izole oturum depolaması |
 
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## GPU Uyumluluk Tablosu
-
-`HardwareManager` sabit varsayım yapmaz; çalışma anında `torch.cuda.mem_get_info`, compute capability, `BF16`/`TF32` ve sistem RAM'ini ölçer ([docs/HARDWARE.md](docs/HARDWARE.md)):
-
-| Profil | Donanım (Fiziksel VRAM) | LLM | VLM | Görsel Üretme | Bellek Politikası |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`H100_ULTRA`** | NVIDIA H100 (80 GB) | `Qwen3-14B` (16K ctx) | `Qwen2-VL-7B` (`1024px`) | `SDXL 1.0` (`1024px`, 25 adım) | Kontrollü eşzamanlı (`4.0 GB` pay) |
-| **`A100_ULTRA`** | NVIDIA A100 (40/80 GB) | `Qwen3-14B` (12K ctx) | `Qwen2-VL-7B` (`1024px`) | `SDXL 1.0` (`1024px`, 25 adım) | Kontrollü eşzamanlı (`3.0 GB` pay) |
-| **`L4_PRO`** *(Ana Hedef)* | NVIDIA L4 (24 GB) | `Qwen3-14B` (8K ctx) | `Qwen2-VL-7B` (`768px`) | `SDXL-Turbo` (`768px`, 4 adım) | `Bilge-1B` + LLM öncelikli, VLM/SDXL güvenli swap |
-| **`T4_FALLBACK`** | NVIDIA T4 (16 GB) | `Qwen3-8B` (4K ctx) | `Qwen2-VL-7B` (`512px`) | `SDXL-Turbo` (`512px`, 2 adım) | Agresif `clear_vram()` swap (`1.8 GB` pay) |
-| **`CPU_FALLBACK`** | GPU yok / `< 10 GB` | Zorla yüklenmez | Yüklenmez | Yüklenmez | Router, Hibrit RAG, Ground Check, AST+SymPy çalışır |
+**Pro Web Arayüzü Özellikleri (`bilgem_core/web/`):**
+- **Sade & Markalı Deneyim:** Yalnızca **BİLGEM AI** kimliği; üst ince durum barı, tek kutu akıllı mesaj çubuğu, sürükle-bırak **📎 Ataş** yükleyici ve gerçek GPU **Durdur** (`AbortController` + `/api/stop` + `StoppingCriteria`).
+- **⚙️ Ayarlar Paneli (`localStorage`):** **Pro Bakır & Obsidyen** (varsayılan), **Gece Safiri**, **Zümrüt Koyu**, **Minimal Açık** temaları; harici MP3 gerektirmeyen **Web Audio API** bildirim sesi; arka plan sekmesinde masaüstü bildirimi (`Notification API`); yazı boyutu, RAG eşiği ve tek tıkla **VRAM Temizle**.
+- **Zengin Markdown & Akordeon:** `marked.js` + `highlight.js` + her kod bloğunda **Kopyala**, canlı süreli `<think>` akordeonu (`🧠 3.4 sn düşünüldü`), akıllı otomatik kaydırma ve **BİLGE-Ground Check** güven rozeti.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Yedi Çalışma Modu & Düşünme Ağırlığı
+## Donanım (A100 / L4 / T4) Otomatik Uyumluluk Tablosu
 
-1. **Otomatik (BİLGE Router):** 9 sınıflı semantik yönlendirici uygun modu, düşünme seviyesini ve araçları seçer; belirsiz düşük güven skorlarında sohbete düşer.
-2. **Hızlı Sohbet:** Düşük gecikmeli doğal Türkçe sohbet (`enable_thinking=False`, `max_new_tokens=256`, gerçek streaming).
-3. **Araştırma ve Analiz:** Hibrit RAG + isteğe bağlı web araması + derin analiz + **BİLGE-Ground Check**.
-4. **Kodlama:** Yazılım mühendisi talimatları, hata ayıklama, refactoring, birim test önerisi ve Python `ast.parse` sözdizimi doğrulaması.
-5. **Belge İnceleme:** Yalnızca yüklenen belgelere dayanır; sayfa numarası, benzerlik skoru ve Ground Check verir; kaynak yoksa belge dışı üretim yapmaz.
-6. **Görsel Üretme:** Türkçe istemi zenginleştirip oturuma özel çıktı klasörüne PNG üretir; önizleme, indirme ve parametre özetini sunar.
-7. **Görsel İnceleme:** `Qwen2-VL-7B-Instruct` ile OCR, nesne, sahne ve görsel ilişki açıklaması.
+`HardwareManager` çalışma anında gerçek GPU belleğini (`torch.cuda.mem_get_info`), `BF16`/`TF32` desteğini ve sistem RAM'ini ölçerek en uygun profili otomatik seçer ([docs/HARDWARE.md](docs/HARDWARE.md)):
 
-**Düşünme Ağırlığı (`Oto` / `Low` / `Medium` / `High`) & Pro Web Arayüzü:**
-- **Fast-Path (`Hızlı Sohbet` / `Low`):** `enable_thinking=False`, kısa Türkçe sistem talimatı ve `max_new_tokens=256` ile anında canlı SSE token akışı.
-- **Derin Düşünme (`Medium` 1024 / `High` 2048):** `<think>...</think>` blokları canlı süre sayacıyla (`🧠 3.4 sn düşünüldü`) katlanabilir şık bir akordeonda gösterilir.
-- **Gerçek Durdurma:** Frontend `AbortController` + backend `/api/stop` (`threading.Event` + `StoppingCriteria`) ile GPU üretimi anında kesilir.
-- **Kişiselleştirme (`⚙️ Ayarlar`, `localStorage`):** 4 renk paleti (**Pro Bakır & Obsidyen** varsayılan, **Gece Safiri**, **Zümrüt Koyu**, **Minimal Açık**), MP3 gerektirmeyen **Web Audio API** bildirim sesi, arka plan sekmesi masaüstü bildirimi (`Notification API`), yazı boyutu, RAG eşiği ve tek tıkla **VRAM Temizle**.
+| Profil | Hedef Donanım | LLM & Quantization | Görsel Üretme (`dtype` & Çözünürlük) | VRAM Politikası |
+| :--- | :--- | :--- | :--- | :--- |
+| **`H100_ULTRA`** | NVIDIA H100 (80 GB) | 14B 4-bit NF4 (`device_map={"": 0}`, `16K` ctx) | `bfloat16` · `1024×1024` (25 adım) | Kontrollü eşzamanlı (`4.0 GB` pay) |
+| **`A100_ULTRA`** | NVIDIA A100 (40/80 GB) | 14B 4-bit NF4 (`device_map={"": 0}`, `12K` ctx) | `bfloat16` · `1024×1024` (25 adım) | Kontrollü eşzamanlı (`3.0 GB` pay) |
+| **`L4_PRO`** *(Ana Hedef)* | NVIDIA L4 (24 GB) | 14B 4-bit NF4 (`device_map={"": 0}`, `8K` ctx) | `bfloat16` · `768×768` (4 adım) + VAE slicing | Görsel üretim öncesi LLM/VLM tam temizlik |
+| **`T4_FALLBACK`** | NVIDIA T4 (16 GB) | 8B 4-bit NF4 (`device_map={"": 0}`, `4K` ctx) | `float16` (`variant="fp16"`) · `512×512` (2 adım) | Agresif `del` + GC + `ipc_collect()` swap |
+| **`CPU_FALLBACK`** | GPU yok / `< 10 GB` | Zorla yüklenmez | Yüklenmez | Router, Hibrit RAG, Ground Check, AST+SymPy çalışır |
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Hibrit RAG ve BİLGE-Ground Check
+## Görsel Çıktı & Analiz Örnekleri
 
-- **Belge İşleme (`bilgem_core/rag.py`):** PDF (`pymupdf` sayfa numaralı), DOCX, TXT, MD ve CSV formatları magic-byte MIME, boyut limiti (20 MB) ve path-traversal kontrolünden geçer; prompt injection içeren parçalar güvenilmeyen veri olarak etiketlenir.
-- **Hibrit Arama:** BİLGE semantik kosinüs benzerliği (`%65`) ile saf Python Okapi BM25 (`%35`) birleştirilir; chunk boyutu, örtüşme, eşik, Top-K ve reranking arayüzden değiştirilebilir.
-- **BİLGE-Ground Check (`bilgem_core/ground_check.py`):** Yanıttaki doğrulanabilir iddialar tek tek kaynak pasajlarla karşılaştırılır ve desteklenen / kısmen desteklenen / desteklenmeyen sayılarıyla raporlanır. Skor anlamsal + sözcüksel örtüşme ölçümüdür; istatistiksel doğruluk olasılığı olarak sunulmaz.
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
-
-## Ekran Görüntüleri & Örnek Çıktı
-
-| Arayüz | Arayüz |
+| Üretilen Görsel Örneği | İncelenen Görsel Örneği (OCR & Analiz) |
 | :---: | :---: |
-| ![Genel Sohbet](assets/screenshots/01_genel_sohbet.png)<br />**Genel Sohbet & Editöryal Akış** | ![Tema ve Ayarlar](assets/screenshots/02_tema_ayarlari.png)<br />**Görünüm & Ayarlar Paneli** |
-| ![Belge RAG Analizi](assets/screenshots/03_belge_rag_hafiza.png)<br />**Belge RAG & Kaynak İnceleme** | ![Kodlama ve Önizleme](assets/screenshots/04_kodlama_onizleme.png)<br />**Kodlama & Sözdizimi Doğrulama** |
-
-<div align="center">
-
-![Örnek Üretilen Görsel](assets/uretilen_gorsel.png)
-
-*Örnek görsel üretme çıktısı (`assets/uretilen_gorsel.png`)*
-
-</div>
+| ![Üretilen Görsel Örneği](assets/uretilen_gorsel.png)<br />**Üretilen Görsel Örneği** (`assets/uretilen_gorsel.png`) | ![İncelenen Görsel Örneği](assets/incelenen_gorsel.png)<br />**İncelenen Görsel Örneği** (`assets/incelenen_gorsel.png`) |
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Kurulum & Kullanım
+## Test Raporu & Doğrulama
 
-### Google Colab (Önerilen — Cloudflare Quick Tunnel)
-1. Üstteki **Open in Colab** butonuna tıklayarak [`bilgem_v1.ipynb`](bilgem_v1.ipynb) defterini açın.
-2. **Çalışma zamanı → L4 GPU** (veya A100 / ücretsiz T4 GPU) seçin.
-3. Colab **Secrets** menüsüne `HF_TOKEN` ekleyin (ekli değilse Hugging Face Giriş Hücresi etkileşimli `login()` kutusu açar).
-4. **Tümünü çalıştır** komutunu verin; FastAPI + Uvicorn başlar, `cloudflared` sessizce indirilir ve tıklanabilir `https://....trycloudflare.com` Pro Web Arayüzü açılır.
+Tüm 12 senaryonun gerçek girdi/çıktı sonuçları, 9 sınıflı yönlendirici metrikleri, örnek belge testi ([`tests/ornek_belge.txt`](tests/ornek_belge.txt)) ve görsel doğrulama çıktıları için:
 
-### Yerel Kurulum & Testler
+👉 **[tests/bilgem_test_raporu.md](tests/bilgem_test_raporu.md)**
+
+<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
+
+## Kurulum & Çalıştırma
+
+### 1. Google Colab (Tek Tıkla — Önerilen)
+1. Üstteki **Open in Colab** butonundan [`bilgem_v1.ipynb`](bilgem_v1.ipynb) defterini açın.
+2. **Çalışma zamanı → Çalışma zamanı türünü değiştir** menüsünden **L4 GPU** (önerilen), **A100 GPU** veya ücretsiz **T4 GPU** seçin.
+3. Colab **Secrets** bölümüne `HF_TOKEN` ekleyin (ekli değilse Hugging Face Giriş Hücresi etkileşimli `login()` kutusu açar).
+4. **Tümünü çalıştır** seçeneğine basın; FastAPI + Uvicorn başlar, `cloudflared` sessizce indirilir ve tıklanabilir `https://....trycloudflare.com` bağlantısı ekranda açılır.
+
+### 2. Yerel Kurulum & Testler
 
 ```bash
 git clone https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL.git
@@ -162,11 +129,13 @@ cd Yapay_zeka_uygulamalar-_BL237_FINAL
 python -m venv .venv
 # Windows: .\.venv\Scripts\Activate.ps1 | Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-# Yerel sunucu: uvicorn bilgem_core.server:app --host 127.0.0.1 --port 8000
-pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py tests/test_server.py
-```
 
-Ayrıntılı kurulum için **[docs/INSTALLATION.md](docs/INSTALLATION.md)**, donanım yönetimi için **[docs/HARDWARE.md](docs/HARDWARE.md)** ve sorun giderme için **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** dosyalarına bakın.
+# Yerel FastAPI Pro Web Arayüzünü başlat (http://127.0.0.1:8000)
+uvicorn bilgem_core.server:app --host 127.0.0.1 --port 8000
+
+# Tüm otomatik testleri çalıştır
+pytest -v tests/
+```
 
 <details>
 <summary><strong>Proje Klasör Yapısı</strong></summary>
@@ -176,70 +145,64 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 ├── bilgem_v1.ipynb                          # Ana Google Colab FastAPI + Cloudflare Tunnel defteri
 ├── README.md
 ├── requirements.txt
-├── .gitignore
+├── CHANGELOG.md
 ├── LICENSE
-├── bilgem_core/                             # Modüler çekirdek mimari paketi
-│   ├── schemas.py                           # Pydantic v2 veri modelleri
-│   ├── hardware.py                          # HardwareManager & thread-safe ModelManager
-│   ├── router.py                            # 9 sınıflı BİLGE Intent Router + metrik değerlendirici
-│   ├── rag.py                               # DocumentProcessor + BM25Index + HybridRAGPipeline
+├── .env.example
+├── .gitignore
+├── bilgem_core/                             # Modüler çekirdek mimari + Pro Web UI
+│   ├── __init__.py
+│   ├── schemas.py                           # Pydantic v2 doğrulamalı veri modelleri
+│   ├── hardware.py                          # HardwareManager & thread-safe ModelManager (L4/A100/T4/CPU)
+│   ├── router.py                            # 9 sınıflı BİLGE-1B semantik yönlendirici
+│   ├── rag.py                               # DocumentProcessor + Okapi BM25 + HybridRAGPipeline
 │   ├── ground_check.py                      # İddia bazlı BİLGE-Ground Check doğrulayıcı
-│   ├── tools.py                             # AST+SymPy MathEngine, Europe/Istanbul DateTime, WebResearch
-│   ├── modes.py                             # 7 çalışma modu, 4 düşünme seviyesi, <think> ayrıştırıcı, AST kontrolü
+│   ├── tools.py                             # AST+SymPy safe_math, Europe/Istanbul DateTime, WebResearch
+│   ├── modes.py                             # 7 çalışma modu, düşünme ağırlığı, <think> ayrıştırıcı, AST kontrolü
 │   ├── session.py                           # Oturum izolasyonu (LRU) & TelemetryTracker
-│   ├── engine.py                            # BilgemPlatform (gerçek streaming, iptal, hata eşleme)
-│   ├── server.py                            # FastAPI + Uvicorn + SSE + Cloudflare Tunnel başlatıcı
+│   ├── engine.py                            # BilgemPlatform (SSE streaming, SDXL OOM/dtype koruması, iptal)
+│   ├── server.py                            # FastAPI + Uvicorn + SSE + Cloudflare Quick Tunnel sunucusu
 │   └── web/                                 # Tek Sayfa Pro Web Arayüzü (index.html, styles.css, app.js)
 ├── assets/
+│   ├── uretilen_gorsel.png                  # Üretilen görsel örneği
+│   ├── incelenen_gorsel.png                 # İncelenen görsel (OCR/analiz) örneği
 │   ├── architecture.png                     # Sistem mimarisi diyagramı
-│   ├── uretilen_gorsel.png                  # Örnek görsel üretme çıktısı
-│   └── screenshots/                         # Arayüz ekran görüntüleri
+│   ├── bilgem-banner-dark.svg               # Koyu tema README banner
+│   ├── bilgem-banner-light.svg              # Açık tema README banner
+│   ├── bilgem-logo.svg                      # Geometrik BİLGEM AI monogramı
+│   ├── colab-launch-btn.svg                 # Colab başlatma butonu
+│   ├── divider.svg                          # Minimalist bölüm ayırıcı
+│   ├── social-preview.png                   # Sosyal medya paylaşım kapağı
+│   └── screenshots/                         # Arayüz önizleme görüntüleri
 ├── docs/
 │   ├── ARCHITECTURE.md
-│   ├── INSTALLATION.md
 │   ├── HARDWARE.md
+│   ├── INSTALLATION.md
 │   ├── SECURITY.md
 │   └── TROUBLESHOOTING.md
 ├── tests/
-│   ├── test_router.py                       # 9 sınıflı router, çoklu niyet, F1/Accuracy/Latency
-│   ├── test_rag.py                          # PDF/DOCX/TXT/MD/CSV, BM25+Semantik, dosya güvenliği
-│   ├── test_ground_check.py                 # İddia bazlı Ground Check & halüsinasyon tespiti
-│   ├── test_memory.py                       # Oturum izolasyonu, LRU temizlik & telemetri
-│   ├── test_hardware.py                     # H100/A100/L4/T4/CPU profilleri, swap & OOM simülasyonu
-│   ├── test_math.py                         # AST+SymPy, enjeksiyon reddi, TR zaman & web araçları
-│   ├── test_ui.py                           # 7 mod, streaming, iptal, notebook JSON/AST doğrulaması
-│   └── test_server.py                       # FastAPI SSE, /api/health, /api/upload, /api/stop, SPA kontrolleri
+│   ├── bilgem_test_raporu.md                # 12 senaryolu ayrıntılı test raporu
+│   ├── ornek_belge.txt                      # Örnek Türkçe RAG/Ground Check referans belgesi
+│   ├── test_router.py
+│   ├── test_rag.py
+│   ├── test_ground_check.py
+│   ├── test_memory.py
+│   ├── test_hardware.py
+│   ├── test_math.py
+│   ├── test_ui.py
+│   └── test_server.py
 └── .github/workflows/
-    ├── notebook-validation.yml              # Notebook JSON/AST + bilgem_core pytest + gizlilik CI
-    └── ci.yml                               # Depo genel bütünlük ve güvenlik kontrolleri
+    ├── notebook-validation.yml              # Notebook JSON/AST + pytest + güvenlik CI
+    └── ci.yml                               # Sözdizimi, varlık, bağlantı ve gizlilik CI
 ```
-
-*(Ek olarak 5 temalı FastAPI + Cloudflare Tunnel web uygulaması `backend/`, `frontend/` ve `notebooks/bilgem_colab_server.ipynb` altında korunmaktadır.)*
 
 </details>
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Güvenlik, Bilinen Kısıtlamalar ve SSS
+## Güvenlik & Lisans
 
-- **Güvenlik ([docs/SECURITY.md](docs/SECURITY.md)):** Sıfır `eval()`, magic-byte MIME & path-traversal doğrulaması, prompt-injection veri izolasyonu, yalnızca doğrulanmış `TRUSTED_MODEL_IDS` yükleme, oturum izolasyonu ve otomatik CI gizli anahtar taraması.
-- **Bilinen Kısıtlamalar:**
-  - Yerel GPU'suz (CPU / `< 10 GB VRAM`) ortamlarda 8B/14B dil modelleri ve VLM/SDXL ağırlıkları belleğe zorlanmaz; yalnızca canlı CUDA GPU (Colab L4/A100/T4) üzerinde çalışır.
-  - Taranmış (metin katmanı olmayan) görüntü PDF'leri için yerleşik Tesseract OCR yerine **Görsel İnceleme (`Qwen2-VL-7B`)** kullanılmalıdır.
-  - `BİLGE-Ground Check` skoru anlamsal + sözcüksel örtüşmeye dayanır; istatistiksel doğruluk olasılığı olarak yorumlanmamalıdır.
-  - `1–3 sn` hızlı sohbet gecikmesi yalnızca model önceden GPU'ya yüklü olduğunda hedeflenir; soğuk model yükleme süresi donanıma ve ağ hızına bağlıdır.
-- **Sık Sorulan Sorular:** OOM kurtarma, `HF_TOKEN` ekleme, bozuk PDF ve web erişimi konuları için **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** sayfasına bakın.
-
-## Katkı Rehberi & Lisans
-
-Katkıda bulunmadan önce:
-1. Yeni özellikleri `bilgem_core/` içinde tek sorumluluklu modüller olarak geliştirin.
-2. İlgili birim testlerini `tests/` altında ekleyip `pytest` ile çalıştırın.
-3. Notebook değişikliği yaptıysanız çıktıları temizleyin (`outputs: []`, `execution_count: null`) ve gizli anahtar sızıntısı olmadığını doğrulayın.
-
-Bu projenin kaynak kodu **[Apache License 2.0](LICENSE)** ile lisanslanmıştır (üçüncü parti model ağırlıkları kendi lisans koşullarına tabidir).
-
-<p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
+- **Güvenlik ([docs/SECURITY.md](docs/SECURITY.md)):** Sıfır `eval()`, magic-byte MIME & path-traversal doğrulaması, prompt-injection veri izolasyonu, doğrulanmış model beyaz listesi, oturum izolasyonu ve CI gizli anahtar taraması (**0 sızıntı**).
+- **Lisans:** Kaynak kod **[Apache License 2.0](LICENSE)** ile lisanslanmıştır; üçüncü parti açık ağırlıklı modeller kendi lisans koşullarına tabidir.
 
 <div align="center">
 <img src="assets/bilgem-logo.svg" alt="BİLGEM AI Monogram" width="42" /><br />

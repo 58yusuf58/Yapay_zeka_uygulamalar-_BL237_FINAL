@@ -234,20 +234,51 @@ class BilgemPlatform:
         self.telemetry.record("load_vlm", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return proc, model
 
+    @staticmethod
+    def _image_pipeline_dtype(profile: HardwareProfile, info: Any) -> Tuple[torch.dtype, Optional[str]]:
+        """
+        SDXL Half/Float dtype çakışmasını kesin önleyen donanım bazlı veri tipi seçimi:
+          - L4 / A100 / H100 (BF16 destekli): torch.bfloat16 (variant=None)
+          - T4 (FP16): torch.float16 (variant='fp16')
+          - CPU: torch.float32
+        """
+        if not getattr(info, "cuda_available", False):
+            return torch.float32, None
+        if profile.compute_dtype == "bfloat16" or getattr(info, "bf16_supported", False):
+            return torch.bfloat16, None
+        return torch.float16, "fp16"
+
     def _load_image_pipeline(self, model_id: str, profile: HardwareProfile) -> Any:
         from diffusers import StableDiffusionXLPipeline
 
         t0 = time.perf_counter()
         token = self._resolve_hf_token()
-        if model_id.endswith("base-1.0"):
-            pipe = StableDiffusionXLPipeline.from_pretrained(
-                model_id, torch_dtype=self._torch_dtype(profile), use_safetensors=True, token=token
-            )
+        img_dtype, variant = self._image_pipeline_dtype(profile, self.models.info)
+
+        load_kwargs: Dict[str, Any] = {
+            "torch_dtype": img_dtype,
+            "use_safetensors": True,
+            "token": token,
+        }
+        if variant is not None:
+            load_kwargs["variant"] = variant
+
+        try:
+            pipe = StableDiffusionXLPipeline.from_pretrained(model_id, **load_kwargs)
+        except Exception:
+            # Bazı repolarda variant='fp16' bulunmazsa variant olmadan güvenle yükle
+            load_kwargs.pop("variant", None)
+            pipe = StableDiffusionXLPipeline.from_pretrained(model_id, **load_kwargs)
+
+        # UNet, Text Encoder ve VAE'nin tamamını tek seferde aynı cihaz ve dtype'a eşitle
+        if torch.cuda.is_available():
+            pipe = pipe.to("cuda", dtype=img_dtype)
         else:
-            pipe = StableDiffusionXLPipeline.from_pretrained(
-                model_id, torch_dtype=torch.float16, variant="fp16", token=token
-            )
-        pipe = pipe.to("cuda" if torch.cuda.is_available() else "cpu")
+            pipe = pipe.to("cpu", dtype=torch.float32)
+
+        if hasattr(pipe, "enable_vae_slicing"):
+            pipe.enable_vae_slicing()
+
         self.telemetry.record("load_image_gen", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return pipe
 
@@ -287,9 +318,9 @@ class BilgemPlatform:
 
         if not self.models.info.cuda_available:
             fallback_msg = (
-                "Bu ortamda CUDA GPU bulunmadığı için yerel 8B/14B dil modeli belleğe yüklenmedi "
+                "Bu ortamda CUDA GPU bulunmadığı için BİLGEM AI yerel üretim motoru belleğe yüklenmedi "
                 "(donanım sınırını aşan zorla yükleme kapalıdır). "
-                "Gerçek Qwen3 üretimi için defteri Google Colab L4, A100 veya T4 GPU üzerinde çalıştırın."
+                "Tam GPU üretimi için defteri Google Colab L4, A100 veya T4 GPU üzerinde çalıştırın."
             )
             ttft_ms = (time.perf_counter() - t_start) * 1000.0
             yield fallback_msg
@@ -426,7 +457,7 @@ class BilgemPlatform:
         if self._vlm_override is not None:
             return self._vlm_override(image_path, question)
         if not self.models.info.cuda_available:
-            return "Görsel inceleme (Qwen2-VL-7B) için CUDA GPU gereklidir; CPU ortamında model yüklenmedi."
+            return "BİLGEM Görsel İnceleme motoru için CUDA GPU gereklidir; CPU ortamında model yüklenmedi."
 
         proc, model = self.models.switch_model(
             target_slot="vlm",
@@ -456,10 +487,57 @@ class BilgemPlatform:
         finally:
             self.models.unmark_in_use("vlm")
 
+    def _prepare_image_prompt(self, prompt_tr: str) -> str:
+        """
+        Türkçe görsel istemini zenginleştirir; LLM hâlihazırda bellekteyse (silinmeden önce!)
+        kısa ve net İngilizce görsel isteme çevirmeyi dener, değilse deterministik zenginleştiriciyi kullanır.
+        """
+        loaded_llm = self.models.get_loaded_artifact("llm")
+        if loaded_llm is not None and self.models.info.cuda_available:
+            try:
+                tok, model = loaded_llm
+                msgs = [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Translate the user's Turkish image request into one concise, vivid English "
+                            "text-to-image prompt (max 35 words). Return ONLY the English prompt."
+                        ),
+                    },
+                    {"role": "user", "content": prompt_tr},
+                ]
+                try:
+                    p_txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+                except TypeError:
+                    p_txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+                dev = getattr(model, "device", "cuda")
+                inp = tok(p_txt, return_tensors="pt", truncation=True, max_length=512).to(dev)
+                with torch.inference_mode():
+                    out = model.generate(**inp, max_new_tokens=64, do_sample=False, use_cache=True)
+                translated = tok.decode(out[0][inp.input_ids.shape[1] :], skip_special_tokens=True)
+                translated = strip_internal_reasoning(translated).strip(" \"'\n")
+                if len(translated) >= 8:
+                    return f"{translated}, high detail, crisp lighting, balanced composition, 4k"
+            except Exception as exc:
+                logger.debug("LLM görsel istem çevirisi atlandı, deterministik zenginleştirici kullanılacak: %s", exc)
+        return enrich_image_prompt(prompt_tr)
+
+    def _release_heavy_models_for_image_gen(self) -> None:
+        """
+        CUDA OOM Koruması: A100/H100 (35 GB+) dışındaki GPU'larda (L4, T4),
+        SDXL yüklenmeden hemen önce aktif LLM ve VLM modellerini bellekten tamamen kaldırır.
+        """
+        if self.models.profile.allow_concurrent_models and self.models.info.total_vram_gb >= 35.0:
+            return
+        self.models.unload_model("llm")
+        self.models.unload_model("vlm")
+        self.models.clear_vram(keep=("embedding",), force=True)
+
     def generate_image(self, prompt_tr: str, session: SessionContext) -> Dict[str, Any]:
-        """Türkçe istemi zenginleştirip oturumun çıktı dizinine PNG olarak kaydeder."""
+        """Türkçe istemi zenginleştirip SDXL OOM/dtype korumalı biçimde oturum klasörüne PNG kaydeder."""
         t0 = time.perf_counter()
-        enriched = enrich_image_prompt(prompt_tr)
+        # 1) Türkçe istemi (LLM henüz bellekteyse silmeden önce!) görsel prompta çevir/zenginleştir
+        enriched = self._prepare_image_prompt(prompt_tr)
         res_w, res_h = self.models.profile.image_gen_resolution
         steps = int(self.models.profile.image_gen_steps)
         guidance = float(self.models.profile.image_gen_guidance)
@@ -472,7 +550,7 @@ class BilgemPlatform:
             return {
                 "path": out_file,
                 "enriched_prompt": enriched,
-                "model": self.models.profile.image_gen_model_id,
+                "model": "BİLGEM Görsel Üretim Motoru",
                 "resolution": f"{res_w}x{res_h}",
                 "steps": steps,
                 "guidance": guidance,
@@ -480,7 +558,10 @@ class BilgemPlatform:
             }
 
         if not self.models.info.cuda_available:
-            raise RuntimeError("Görsel üretme (SDXL) için CUDA GPU gereklidir.")
+            raise RuntimeError("BİLGEM Görsel Üretim motoru için CUDA GPU gereklidir.")
+
+        # 2) L4 / T4 üzerinde SDXL yüklenmeden HEMEN ÖNCE aktif LLM ve VLM'i tamamen boşalt
+        self._release_heavy_models_for_image_gen()
 
         pipe = self.models.switch_model(
             target_slot="image_gen",
@@ -494,13 +575,15 @@ class BilgemPlatform:
             if self.hw.get_gpu_memory()["free_gb"] < 2.0 and res_w > 512:
                 res_w = res_h = 512
                 steps = min(steps, 4)
-            img = pipe(
-                prompt=enriched,
-                height=res_h,
-                width=res_w,
-                num_inference_steps=steps,
-                guidance_scale=guidance,
-            ).images[0]
+            # Gereksiz autocast olmadan doğrudan inference_mode içinde tek tip dtype ile üret
+            with torch.inference_mode():
+                img = pipe(
+                    prompt=enriched,
+                    height=res_h,
+                    width=res_w,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance,
+                ).images[0]
             out_path = session.artifact_dir / f"bilgem_gen_{int(time.time() * 1000)}.png"
             img.save(out_path)
             session.generated_images.append(str(out_path))
@@ -509,7 +592,7 @@ class BilgemPlatform:
             return {
                 "path": str(out_path),
                 "enriched_prompt": enriched,
-                "model": self.models.profile.image_gen_model_id,
+                "model": "BİLGEM Görsel Üretim Motoru",
                 "resolution": f"{res_w}x{res_h}",
                 "steps": steps,
                 "guidance": guidance,
@@ -517,6 +600,7 @@ class BilgemPlatform:
             }
         finally:
             self.models.unmark_in_use("image_gen")
+            self.models._release_cuda_memory()
 
     # ------------------------------------------------------------------
     # ANA SOHBET VE STREAMING ORKESTRASYONU
@@ -650,8 +734,8 @@ class BilgemPlatform:
                     return
                 session.uploaded_images.append(image_path)
                 yield {
-                    "text": "*Görsel inceleniyor (Qwen2-VL-7B)...*",
-                    "answer": "*Görsel inceleniyor (Qwen2-VL-7B)...*",
+                    "text": "*Görsel inceleniyor (BİLGEM Görsel Analiz)...*",
+                    "answer": "*Görsel inceleniyor (BİLGEM Görsel Analiz)...*",
                     "thinking": "",
                     "thinking_open": False,
                     "thinking_duration_sec": 0.0,
@@ -702,8 +786,8 @@ class BilgemPlatform:
                 summary = build_analysis_summary(decision)
                 clean_body = (
                     f"Görsel üretildi ve oturum klasörüne kaydedildi.\n\n"
-                    f"- **Model:** `{meta['model']}`\n"
-                    f"- **Çözünürlük / Adım:** `{meta['resolution']}` · `{meta['steps']} adım` (CFG `{meta['guidance']}`)\n"
+                    f"- **Motor:** `{meta['model']}`\n"
+                    f"- **Çözünürlük / Adım:** `{meta['resolution']}` · `{meta['steps']} adım`\n"
                     f"- **Zenginleştirilen İstem:** `{meta['enriched_prompt']}`\n"
                     f"- **Süre:** `{meta['duration_ms']} ms`"
                 )
@@ -800,7 +884,7 @@ class BilgemPlatform:
             sys_prompt = build_system_prompt(
                 intent=decision.intent,
                 mode_name=manual_mode,
-                model_label=self.models.profile.llm_model_id,
+                model_label="BİLGEM Çekirdek",
                 reasoning_level=decision.reasoning_level,
             )
             if all_sources:

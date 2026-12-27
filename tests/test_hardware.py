@@ -125,3 +125,42 @@ def test_17_cuda_oom_recovery_and_fallback():
     )
     assert art2 == "gpu_only_loaded:unsloth/Qwen3-8B-bnb-4bit"
     assert mm.get_runtime_status()["oom_events"] == 2
+
+
+def test_sdxl_oom_pre_unload_and_unified_dtype_selection():
+    """L4/T4'te SDXL öncesi LLM+VLM temizlenmeli; L4/A100 -> bfloat16, T4 -> float16+fp16 seçilmeli."""
+    import torch
+    from bilgem_core.engine import BilgemPlatform
+
+    # 1) Unified dtype kontrolü (Half/Float çakışma koruması)
+    l4_info = _sim_hw("NVIDIA L4", 22.5, 21.0, cuda=True, bf16=True)
+    l4_prof = HardwareManager(l4_info).get_hardware_profile()
+    assert BilgemPlatform._image_pipeline_dtype(l4_prof, l4_info) == (torch.bfloat16, None)
+
+    t4_info = _sim_hw("Tesla T4", 14.7, 13.8, cuda=True, bf16=False)
+    t4_prof = HardwareManager(t4_info).get_hardware_profile()
+    assert BilgemPlatform._image_pipeline_dtype(t4_prof, t4_info) == (torch.float16, "fp16")
+
+    cpu_info = _sim_hw("CPU", 0.0, 0.0, cuda=False, bf16=False)
+    cpu_prof = HardwareManager(cpu_info).get_hardware_profile()
+    assert BilgemPlatform._image_pipeline_dtype(cpu_prof, cpu_info) == (torch.float32, None)
+
+    # 2) L4 üzerinde SDXL öncesi aktif LLM ve VLM bellekten tamamen kaldırılmalı (embedding kalmalı)
+    l4_plat = BilgemPlatform(hardware_manager=HardwareManager(l4_info))
+    l4_plat.models._sim_total_vram_gb = 22.5
+    l4_plat.models.load_model("embedding", "BILGEM-AI/Bilge-embedding-1B", lambda m, p: "emb")
+    l4_plat.models.load_model("llm", "unsloth/Qwen3-14B-bnb-4bit", lambda m, p: ("tok", "mdl"))
+    assert "llm" in l4_plat.models.get_runtime_status()["loaded_models"]
+
+    l4_plat._release_heavy_models_for_image_gen()
+    loaded_after = l4_plat.models.get_runtime_status()["loaded_models"]
+    assert "embedding" in loaded_after and "llm" not in loaded_after and "vlm" not in loaded_after
+
+    # 3) A100 (40 GB >= 35 GB) üzerinde eşzamanlı modeller korunmalı
+    a100_info = _sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 38.0, cuda=True, bf16=True)
+    a100_plat = BilgemPlatform(hardware_manager=HardwareManager(a100_info))
+    a100_plat.models._sim_total_vram_gb = 39.6
+    a100_plat.models.load_model("embedding", "BILGEM-AI/Bilge-embedding-1B", lambda m, p: "emb")
+    a100_plat.models.load_model("llm", "unsloth/Qwen3-14B-bnb-4bit", lambda m, p: ("tok", "mdl"))
+    a100_plat._release_heavy_models_for_image_gen()
+    assert "llm" in a100_plat.models.get_runtime_status()["loaded_models"]

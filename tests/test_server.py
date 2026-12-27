@@ -72,7 +72,7 @@ def test_fastapi_root_health_and_static_assets(tmp_path: Path):
 
     r_root = client.get("/")
     assert r_root.status_code == 200
-    assert "BİLGEM AI Pro" in r_root.text
+    assert "BİLGEM AI" in r_root.text
     assert 'data-theme="copper"' in r_root.text
     assert "marked" in r_root.text and "highlight.min.js" in r_root.text
 
@@ -90,6 +90,13 @@ def test_fastapi_root_health_and_static_assets(tmp_path: Path):
     assert r_health.status_code == 200
     h = r_health.json()
     assert h["status"] == "ok" and len(h["modes"]) == 7 and h["reasoning_levels"] == ["Oto", "Low", "Medium", "High"]
+    assert h["active_engine"] == "BİLGEM Çekirdek" and h["brand"] == "BİLGEM AI · Pro"
+
+    # Arayüz markalaşması testi: HTML, JS, CSS ve /api/health içinde harici model adı sızmamalı
+    forbidden_ui_brands = ("qwen", "unsloth", "sdxl")
+    combined_ui = "\n".join([r_root.text, r_js.text, r_css.text, json.dumps(h, ensure_ascii=False)]).lower()
+    for bad in forbidden_ui_brands:
+        assert bad not in combined_ui, f"Kullanıcı arayüzünde harici model adı sızıntısı: '{bad}'"
 
 
 def test_fastapi_chat_sse_thinking_and_stop_and_vram(tmp_path: Path):

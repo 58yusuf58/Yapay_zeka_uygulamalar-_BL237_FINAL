@@ -22,9 +22,9 @@ jobs:
 
       - name: Compile Python modules (syntax check)
         run: |
-          python -m py_compile backend/*.py tests/*.py
+          python -m py_compile bilgem_core/*.py tests/*.py
 
-      - name: Validate Colab notebook JSON, SVG assets and README links
+      - name: Validate Colab notebook JSON, SVG/PNG assets and README links
         run: |
           python - <<'PY'
           import ast
@@ -33,20 +33,11 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          nb_path = pathlib.Path("notebooks/bilgem_colab_server.ipynb")
-          nb = json.loads(nb_path.read_text(encoding="utf-8"))
-          assert isinstance(nb.get("cells"), list) and len(nb["cells"]) >= 4
-          nb_text = json.dumps(nb)
-          assert "unsloth/Qwen3-8B-bnb-4bit" in nb_text
-          assert "HF_HUB_ENABLE_HF_TRANSFER" in nb_text
-          assert "torch.cuda.is_available()" in nb_text
-          assert "cuda_8b" in nb_text
-
           v1_path = pathlib.Path("bilgem_v1.ipynb")
           v1 = json.loads(v1_path.read_text(encoding="utf-8"))
           assert isinstance(v1.get("cells"), list) and len(v1["cells"]) >= 8
           v1_text = json.dumps(v1)
-          for req in ("bilgem_core", "BilgemPlatform", "HardwareManager", "build_gradio_app"):
+          for req in ("bilgem_core", "BilgemPlatform", "HardwareManager", "start_colab_web_server", "expandable_segments:True"):
               assert req in v1_text, f"Missing {req} in bilgem_v1.ipynb"
           for idx, cell in enumerate(v1["cells"]):
               if cell["cell_type"] == "code":
@@ -60,11 +51,16 @@ jobs:
               "assets/bilgem-banner-light.svg",
               "assets/bilgem-logo.svg",
               "assets/colab-launch-btn.svg",
-              "assets/theme-swatches.svg",
               "assets/divider.svg",
           ):
               ET.fromstring(pathlib.Path(svg).read_text(encoding="utf-8"))
-          assert pathlib.Path("assets/social-preview.png").is_file()
+          for png in (
+              "assets/uretilen_gorsel.png",
+              "assets/incelenen_gorsel.png",
+              "assets/architecture.png",
+              "assets/social-preview.png",
+          ):
+              assert pathlib.Path(png).is_file(), f"Missing asset: {png}"
 
           readme = pathlib.Path("README.md").read_text(encoding="utf-8")
           for link in re.findall(r'(?:src|srcset|href)="([^"]+)"|\]\(([^)]+)\)', readme):
@@ -73,7 +69,7 @@ jobs:
                   continue
               clean = target.split("#")[0]
               assert pathlib.Path(clean).exists(), f"Broken README link: {target}"
-          print("Notebook JSON, SVG, Social Preview & README links verified.")
+          print("Notebook JSON, SVG/PNG assets & README links verified.")
           PY
 
       - name: Scan repository for accidental secrets, tokens or local Windows paths

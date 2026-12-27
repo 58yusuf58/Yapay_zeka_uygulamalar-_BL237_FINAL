@@ -1,0 +1,23 @@
+BİLGEM AI — ÖRNEK KURUMSAL VE TEKNİK REFERANS BELGESİ
+
+BÖLÜM 1: ÇALIŞAN YILLIK ÜCRETLİ İZİN VE ÇALIŞMA STANDARTLARI
+4857 sayılı İş Kanunu ve kurum içi uygulama yönergesi uyarınca çalışanların yıllık ücretli izin süreleri hizmet kıdemine göre belirlenir:
+- 1 yıldan 5 yıla kadar (5 yıl dahil) hizmet süresi bulunan çalışanlara yılda en az 14 iş günü ücretli izin verilir.
+- 5 yıldan fazla ve 15 yıldan az hizmet süresi bulunan çalışanlara yılda en az 20 iş günü ücretli izin verilir.
+- 15 yıl (dahil) ve daha fazla hizmet süresi bulunan çalışanlara yılda en az 26 iş günü ücretli izin verilir.
+- Haftalık standart çalışma süresi 45 saat olup, uzaktan çalışma günleri birim yöneticisi onayıyla haftada en fazla 2 gün olarak planlanır.
+
+BÖLÜM 2: BİLGEM AI MİMARİ VE GÜVENLİK ÖZETİ
+BİLGEM AI platformu, TÜBİTAK BİLGEM merkez embedding ve yönlendirme altyapısını temel alarak hibrit belge arama (Semantik + Okapi BM25) ve BİLGE-Ground Check kaynak tutarlılık doğrulaması sunar.
+- Maksimum tekil belge yükleme boyutu 20 MB ile sınırlandırılmıştır.
+- Desteklenen belge biçimleri PDF, DOCX, TXT, MD ve CSV; desteklenen görsel biçimleri PNG, JPG ve WEBP formatlarıdır.
+- Belge İnceleme modunda yalnızca yüklenen kaynak pasajlarına dayanılır; kaynaklarda yer almayan detaylar kesinlikle üretilmez.
+- Tüm oturumlar bellek ve dosya dizini bazında birbirinden izole edilir; matematik hesaplamaları eval() yerine güvenli AST + SymPy motoruyla yapılır.
+
+BÖLÜM 3: PROJE BÜTÇE VE PERFORMANS ÖZETİ
+2026 yılı laboratuvar altyapı bütçe dağılımı şu kalemlerden oluşmaktadır:
+- GPU Bulut Hesaplama Altyapısı (NVIDIA L4 / A100): 42.500 TL
+- Vektör İndeksleme ve Depolama Sunucusu: 18.200 TL
+- Güvenlik Denetimi ve Otomatik CI Testleri: 9.800 TL
+Toplam planlanan dönem bütçesi 70.500 TL olup en yüksek maliyet kalemi GPU Bulut Hesaplama Altyapısıdır.
+Yüksek riskli kritik nokta: Tek GPU'lu sistemlerde ağır eklenti geçişlerinde VRAM temizliği yapılmazsa CUDA Out-of-Memory (OOM) riski oluşur; bu nedenle her geçişte akıllı VRAM yönetimi zorunludur.

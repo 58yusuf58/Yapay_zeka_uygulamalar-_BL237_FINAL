@@ -329,13 +329,13 @@ class BilgeIntentRouter:
         else:
             max_tokens = {"low": 256, "medium": 1024, "high": 2048}[reasoning_level]
 
-        selected_model = "qwen3"
+        selected_model = "bilgem-cekirdek"
         if intent == "image_understanding":
-            selected_model = "qwen2-vl-7b"
+            selected_model = "bilgem-gorsel-analiz"
         elif intent == "image_generation":
-            selected_model = "sdxl-turbo"
+            selected_model = "bilgem-gorsel-uretim"
         elif intent in ("mathematical_reasoning", "datetime_utility"):
-            selected_model = "deterministic-tool"
+            selected_model = "bilgem-deterministik"
 
         requires_rag = intent in ("document_analysis", "research_analysis") or ("document_analysis" in secondary)
         requires_web = bool(use_web) and (

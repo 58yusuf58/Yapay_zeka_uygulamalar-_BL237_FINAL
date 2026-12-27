@@ -44,13 +44,13 @@ ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 COMPACT_MODES: List[Dict[str, str]] = [
-    {"id": "Otomatik", "label": "Otomatik", "desc": "BİLGE-1B niyet yönlendirici"},
-    {"id": "Hızlı Sohbet", "label": "Hızlı Sohbet", "desc": "1–3 sn Fast-Path (256 token)"},
-    {"id": "Araştırma", "label": "Araştırma", "desc": "Hibrit RAG + Web + Ground Check"},
-    {"id": "Kodlama", "label": "Kodlama", "desc": "Kod üretimi + AST doğrulama"},
-    {"id": "Belge", "label": "Belge", "desc": "Yalnızca yüklenen belgelere dayalı"},
-    {"id": "Görsel Üret", "label": "Görsel Üret", "desc": "SDXL-Turbo / SDXL 1.0"},
-    {"id": "Görsel İncele", "label": "Görsel İncele", "desc": "Qwen2-VL-7B görsel/OCR analizi"},
+    {"id": "Otomatik", "label": "Otomatik", "desc": "BİLGEM AI akıllı yönlendirici"},
+    {"id": "Hızlı Sohbet", "label": "Hızlı Sohbet", "desc": "Hızlı ve doğal Türkçe sohbet"},
+    {"id": "Araştırma", "label": "Araştırma", "desc": "Hibrit RAG + Web + BİLGE-Ground Check"},
+    {"id": "Kodlama", "label": "Kodlama", "desc": "Temiz kod üretimi + sözdizimi doğrulama"},
+    {"id": "Belge", "label": "Belge", "desc": "Yalnızca yüklenen belgelere dayalı yanıt"},
+    {"id": "Görsel Üret", "label": "Görsel Üret", "desc": "BİLGEM Görsel Üretim Motoru"},
+    {"id": "Görsel İncele", "label": "Görsel İncele", "desc": "BİLGEM Görsel & OCR Analiz Motoru"},
 ]
 COMPACT_REASONING: List[str] = ["Oto", "Low", "Medium", "High"]
 
@@ -98,9 +98,9 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="BİLGEM AI Pro",
-        version="5.2.0",
-        description="TÜBİTAK Bilge-1B Merkez Router + Hibrit RAG + BİLGE-Ground Check + Qwen3 + FastAPI SSE",
+        title="BİLGEM AI · Pro",
+        version="5.3.0",
+        description="BİLGEM AI Pro — Akıllı Yönlendirici, Hibrit RAG, BİLGE-Ground Check ve Canlı SSE Akışı",
         lifespan=lifespan,
     )
 
@@ -134,11 +134,15 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         rt = plat.models.get_runtime_status()
         hw = plat.models.info
         tel = plat.telemetry.summary()
-        active_llm = rt["loaded_models"].get("llm") or plat.models.profile.llm_model_id
-        short_llm = active_llm.split("/")[-1]
+        active_slot = rt.get("active_slot")
+        engine_label = {
+            "image_gen": "BİLGEM Görsel Üretim",
+            "vlm": "BİLGEM Görsel Analiz",
+        }.get(active_slot or "", "BİLGEM Çekirdek")
         return {
             "status": "ok",
-            "version": "5.2.0",
+            "version": "5.3.0",
+            "brand": "BİLGEM AI · Pro",
             "gpu_name": rt["gpu_name"],
             "cuda_available": rt["cuda_available"],
             "tier": rt["tier"],
@@ -150,8 +154,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             "process_ram_gb": tel["process_ram_gb"],
             "tf32_enabled": hw.tf32_enabled,
             "compute_dtype": rt["compute_dtype"],
-            "active_model": short_llm,
-            "loaded_models": rt["loaded_models"],
+            "active_model": engine_label,
+            "active_engine": engine_label,
             "active_sessions": plat.sessions.active_count(),
             "oom_events": rt["oom_events"],
             "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""),
@@ -544,7 +548,7 @@ def start_colab_web_server(
                     '<div style="padding:18px 22px;border-radius:14px;background:#0B0A0A;'
                     'border:1.5px solid #C87D55;color:#ECE8E3;font-family:Inter,system-ui,sans-serif;margin:10px 0;">'
                     '<div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#C87D55;font-weight:700;">'
-                    f'BİLGEM AI Pro · {rt["display_name"]}</div>'
+                    f'BİLGEM AI · Pro · {rt["gpu_name"]}</div>'
                     '<div style="margin-top:8px;font-size:15px;">Canlı Web Arayüzü Hazır: '
                     f'<a href="{public_url}" target="_blank" style="color:#DF9A73;font-weight:700;text-decoration:underline;">'
                     f'{public_url}</a></div>'
