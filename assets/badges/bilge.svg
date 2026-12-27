@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="26" viewBox="0 0 210 26" role="img" aria-label="BİLGE: Bilge-embedding-1B">
+  <defs>
+    <clipPath id="r"><rect width="210" height="26" rx="5" fill="#fff"/></clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect width="56" height="26" fill="#161B22"/>
+    <rect x="56" width="154" height="26" fill="#246B78"/>
+  </g>
+  <rect x="0.5" y="0.5" width="209" height="25" rx="4.5" fill="none" stroke="#30363D" stroke-width="1"/>
+  <g font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="11.5" text-anchor="middle">
+    <text x="28.0" y="16.9" fill="#C9D1D9" font-weight="600">BİLGE</text>
+    <text x="133.0" y="16.9" fill="#F0F6FC" font-weight="700">Bilge-embedding-1B</text>
+  </g>
+</svg>

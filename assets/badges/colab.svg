@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="310" height="40" viewBox="0 0 310 40" role="img" aria-label="Google Colab'da Aç: bilgem_v1.ipynb">
+  <defs>
+    <linearGradient id="cbg" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E6B6B"/>
+      <stop offset="100%" stop-color="#255D82"/>
+    </linearGradient>
+    <clipPath id="rcb"><rect width="310" height="40" rx="8" fill="#fff"/></clipPath>
+  </defs>
+  <g clip-path="url(#rcb)">
+    <rect width="152" height="40" fill="#161B22"/>
+    <rect x="152" width="158" height="40" fill="url(#cbg)"/>
+  </g>
+  <rect x="0.5" y="0.5" width="309" height="39" rx="7.5" fill="none" stroke="#30363D" stroke-width="1"/>
+  <circle cx="24" cy="20" r="6" fill="none" stroke="#2DD4BF" stroke-width="2.4"/>
+  <circle cx="33" cy="20" r="6" fill="none" stroke="#38BDF8" stroke-width="2.4"/>
+  <text x="95" y="24.5" fill="#E6EDF3" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle">Colab'da Aç</text>
+  <text x="231" y="24.5" fill="#F0F6FC" font-family="'Consolas', monospace" font-size="12.5" font-weight="700" text-anchor="middle">bilgem_v1.ipynb</text>
+</svg>
