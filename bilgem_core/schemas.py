@@ -19,7 +19,7 @@ IntentLabel = Literal[
 ]
 
 ReasoningLevel = Literal["low", "medium", "high"]
-HardwareTier = Literal["H100_ULTRA", "A100_ULTRA", "L4_PRO", "T4_FALLBACK", "CPU_FALLBACK"]
+HardwareTier = Literal["A100_80GB_ULTRA", "A100_40GB", "L4_PRO", "T4_ECO", "CPU_FALLBACK"]
 
 
 class HardwareInfo(BaseModel):
@@ -49,6 +49,8 @@ class HardwareProfile(BaseModel):
     embedding_device: str = "cuda"
     llm_model_id: str
     llm_load_in_4bit: bool = True
+    tr_specialist_model_id: Optional[str] = None
+    tr_specialist_load_in_4bit: bool = False
     vlm_model_id: str = "Qwen/Qwen2-VL-7B-Instruct"
     image_gen_model_id: str = "stabilityai/sdxl-turbo"
     compute_dtype: str = "float16"
@@ -59,9 +61,10 @@ class HardwareProfile(BaseModel):
     vlm_max_resolution: Tuple[int, int] = (512, 512)
     vlm_max_new_tokens: int = 256
     image_gen_resolution: Tuple[int, int] = (512, 512)
-    image_gen_steps: int = 2
+    image_gen_steps: int = 4
     image_gen_guidance: float = 0.0
     allow_concurrent_models: bool = False
+    warm_preload_experts: bool = False
     safety_margin_gb: float = 2.0
 
 

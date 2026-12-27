@@ -70,13 +70,17 @@ def test_router_low_confidence_fallback_multi_intent_and_manual_override():
 
 
 def test_personal_and_trick_questions_never_trigger_web_search():
-    """'Ben kimim?', 'adım ne?', bilmece ve tuzak sorularda web araması asla tetiklenmemeli."""
+    """'ben kimim', 'adım ne', 'sen kimsin', 'nasılsın', 'selam' gibi ifadeler Araştırma modunda bile web/düşünme çalıştırmamalı."""
     from bilgem_core.router import has_live_web_trigger, is_personal_or_trick_query
 
     router = BilgeIntentRouter()
     for q in (
+        "ben kimim",
         "Ben kimim?",
-        "Benim adım ne?",
+        "adım ne",
+        "sen kimsin",
+        "nasılsın",
+        "selam",
         "Beni tanıyor musun?",
         "Bana zor bir bilmece sor",
         "1 kg demir mi daha ağır yoksa 1 kg pamuk mu?",
@@ -84,6 +88,8 @@ def test_personal_and_trick_questions_never_trigger_web_search():
     ):
         assert is_personal_or_trick_query(q) is True, f"Kişisel/tuzak algılanmadı: {q}"
         assert has_live_web_trigger(q) is False
-        dec = router.route(q, manual_mode="Otomatik", use_web=True)
-        assert dec.requires_web is False, f"Web araması tetiklenmemeliydi: {q}"
-        assert dec.intent == "casual_conversation"
+        for mode in ("Otomatik", "Araştırma", "Araştırma & Analiz"):
+            dec = router.route(q, manual_mode=mode, use_web=True)
+            assert dec.requires_web is False, f"[{mode}] Web araması tetiklenmemeliydi: {q}"
+            assert dec.reasoning_level == "low", f"[{mode}] Uzun düşünme açılmamalıydı: {q}"
+            assert dec.intent == "casual_conversation"

@@ -104,7 +104,7 @@ def test_fastapi_root_health_and_static_assets(tmp_path: Path):
     assert h["active_engine"] == "BİLGEM Çekirdek" and h["brand"] == "BİLGEM AI · Pro"
 
     # Arayüz markalaşması testi: HTML, JS, CSS ve /api/health içinde harici model adı sızmamalı
-    forbidden_ui_brands = ("qwen", "unsloth", "sdxl")
+    forbidden_ui_brands = ("qwen", "unsloth", "sdxl", "trendyol")
     combined_ui = "\n".join([r_root.text, r_js.text, r_css.text, json.dumps(h, ensure_ascii=False)]).lower()
     for bad in forbidden_ui_brands:
         assert bad not in combined_ui, f"Kullanıcı arayüzünde harici model adı sızıntısı: '{bad}'"
@@ -270,9 +270,11 @@ def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path)
     }
 
     captured_sys = []
+    captured_user = []
     def _fake_llm(messages, gen_cfg):
         captured_sys.append(messages[0]["content"])
-        yield "2026 yılında yerel yapay zekâ modelleri hızlandı."
+        captured_user.append(messages[-1]["content"])
+        yield "İnceleme Sonucu: 2026 yılında 创作 yerel yapay zekâ modelleri hızlandı."
 
     plat = BilgemPlatform(llm_stream_override=_fake_llm, output_root=tmp_path)
     client = TestClient(create_app(plat))
@@ -294,9 +296,13 @@ def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path)
     assert r_web.status_code == 200
     done_ev = _parse_sse(r_web.text)[-1][1]
     assert captured_sys and captured_sys[0].startswith("[Canlı Türkiye Tarih ve Saat (")
-    assert "Verilen kaynakta yer alan" in captured_sys[0]
+    assert "Çince (CJK)" in captured_sys[0]
     assert "Tuzak soruları" in captured_sys[0]
     assert "Türkçe teknik terimler kullan." in captured_sys[0]
+    # Promptta GÜVENİLMEYEN VERİ etiketi olmamalı; çıktıda CJK ('创作') ve 'İnceleme Sonucu:' sızmamalı
+    assert "GÜVENİLMEYEN VERİ" not in captured_user[0]
+    assert "创作" not in done_ev["answer"]
+    assert "İnceleme Sonucu:" not in done_ev["answer"]
     # Alakasız kedi maması sonucu (< 0.45) kesin elenmeli, yalnızca alakalı haber kalmalı
     assert len(done_ev["sources"]) == 1
     assert done_ev["sources"][0]["url"] == "https://example.org/haber-1"

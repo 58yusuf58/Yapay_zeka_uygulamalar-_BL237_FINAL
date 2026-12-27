@@ -85,16 +85,16 @@ Ayrıntılı teknik mimari için **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)*
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
-## Donanım (A100 / L4 / T4) Otomatik Uyumluluk Tablosu
+## Donanım (A100-80GB Multi-Expert / A100-40GB / L4 / T4) Uyumluluk Tablosu
 
-`HardwareManager` çalışma anında gerçek GPU belleğini (`torch.cuda.mem_get_info`), `BF16`/`TF32` desteğini ve sistem RAM'ini ölçerek en uygun profili otomatik seçer ([docs/HARDWARE.md](docs/HARDWARE.md)):
+`HardwareManager` çalışma anında gerçek GPU belleğini (`torch.cuda.mem_get_info`), `BF16`/`TF32` desteğini ve sistem RAM'ini ölçerek **Çok-Uzmanlı (Multi-Expert)** donanım profilini otomatik seçer ([docs/HARDWARE.md](docs/HARDWARE.md)):
 
-| Profil | Hedef Donanım | LLM & Quantization | Görsel Üretme (`dtype` & Çözünürlük) | VRAM Politikası |
+| Profil | Hedef Donanım | Merkez & Akıl Yürütme Uzmanları | Türkçe Uzman & Çoklu-Ortam | VRAM Politikası |
 | :--- | :--- | :--- | :--- | :--- |
-| **`H100_ULTRA`** | NVIDIA H100 (80 GB) | 14B 4-bit NF4 (`device_map={"": 0}`, `16K` ctx) | `bfloat16` · `1024×1024` (25 adım) | Kontrollü eşzamanlı (`4.0 GB` pay) |
-| **`A100_ULTRA`** | NVIDIA A100 (40/80 GB) | 14B 4-bit NF4 (`device_map={"": 0}`, `12K` ctx) | `bfloat16` · `1024×1024` (25 adım) | Kontrollü eşzamanlı (`3.0 GB` pay) |
-| **`L4_PRO`** *(Ana Hedef)* | NVIDIA L4 (24 GB) | 14B 4-bit NF4 (`device_map={"": 0}`, `8K` ctx) | `bfloat16` · `768×768` (4 adım) + VAE slicing | Görsel üretim öncesi LLM/VLM tam temizlik |
-| **`T4_FALLBACK`** | NVIDIA T4 (16 GB) | 8B 4-bit NF4 (`device_map={"": 0}`, `4K` ctx) | `float16` (`variant="fp16"`) · `512×512` (2 adım) | Agresif `del` + GC + `ipc_collect()` swap |
+| **`A100_80GB_ULTRA`** *(Hedef Multi-Expert)* | NVIDIA A100 80GB / H100 (`>= 60 GB`) | `Bilge-embedding-1B` (BF16, ~2.4 GB) + `Qwen3-32B` (4-bit NF4, ~20.5 GB, `16K` ctx) | **`Trendyol-LLM-8B-T1`** (Native BF16, ~16.0 GB) + `Qwen2-VL-7B` (4-bit, `768px`, ~6.5 GB) + `SDXL-Turbo` (BF16, 4 adım, ~7.0 GB) | **5 uzman sıcak VRAM'de (~52.4 / 80 GB, sıfır swap)** |
+| **`A100_40GB`** | NVIDIA A100 40GB (`35–60 GB`) | `Bilge-embedding-1B` + `Qwen3-32B` (4-bit NF4, `12K` ctx) | Talep üzerine `Qwen2-VL-7B` (`768px`) & `SDXL-Turbo` (`768px`, 4 adım) | Kontrollü eşzamanlı (`3.0 GB` güvenlik payı) |
+| **`L4_PRO`** | NVIDIA L4 24GB (`20–35 GB`) | `Bilge-embedding-1B` + `Qwen3-14B` (4-bit NF4, `8K` ctx) | Talep üzerine `Qwen2-VL-7B` (`768px`) & `SDXL-Turbo` (`768px`, 4 adım) | Görsel üretim öncesi LLM/VLM tam temizlik |
+| **`T4_ECO`** | NVIDIA T4 16GB (`10–20 GB`) | `Bilge-embedding-1B` + `Trendyol-LLM-8B-T1` (4-bit) / `Qwen3-8B` fallback (`4K` ctx) | `Qwen2-VL-7B` (`512px`) + `SDXL-Turbo` (`float16`, `512px`, 4 adım) | Agresif `del` + GC + `ipc_collect()` swap |
 | **`CPU_FALLBACK`** | GPU yok / `< 10 GB` | Zorla yüklenmez | Yüklenmez | Router, Hibrit RAG, Ground Check, AST+SymPy çalışır |
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>

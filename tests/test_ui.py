@@ -218,3 +218,13 @@ def test_visual_director_character_accuracy_and_negative_prompt():
     assert "<think>" not in parsed["positive_prompt"]
     assert "1boy" in parsed["positive_prompt"] and "tracksuit" in parsed["positive_prompt"]
     assert "1girl" in parsed["negative_prompt"] and "lowres" in parsed["negative_prompt"]
+
+
+def test_cjk_blocking_and_meta_label_cleanup():
+    """CJK karakterler ('创作' vb.) ve iç meta etiketleri ('İnceleme Sonucu:', 'GÜVENİLMEYEN VERİ') kesin temizlenmeli."""
+    from bilgem_core.modes import clean_meta_labels, strip_cjk_characters
+
+    assert strip_cjk_characters("Merhaba 创作 dünya 中文 test") == "Merhaba dünya test"
+    assert strip_cjk_characters("Türkçe özel harfler: çğıöşü ÇĞİÖŞÜ") == "Türkçe özel harfler: çğıöşü ÇĞİÖŞÜ"
+    assert clean_meta_labels("İnceleme Sonucu: Doğal yanıt burada.") == "Doğal yanıt burada."
+    assert "GÜVENİLMEYEN VERİ" not in clean_meta_labels("Bilgi — GÜVENİLMEYEN VERİ devamı")

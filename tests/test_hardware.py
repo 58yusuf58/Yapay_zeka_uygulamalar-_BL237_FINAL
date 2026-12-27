@@ -32,25 +32,78 @@ def _sim_hw(gpu_name: str, total_gb: float, free_gb: float, cuda: bool = True, b
 
 
 def test_15_hardware_profiles_l4_a100_h100_t4_and_cpu_fallback():
-    """Tüm 5 donanım profili (H100/A100-80GB BF16, A100-40GB BF16, L4 4-bit, T4 4-bit, CPU) doğru seçilmeli."""
+    """Tüm 5 donanım profili (A100_80GB_ULTRA Multi-Expert, A100_40GB, L4_PRO, T4_ECO, CPU) doğru seçilmeli."""
     p_h100 = HardwareManager(_sim_hw("NVIDIA H100 80GB", 79.2, 78.0)).get_hardware_profile()
     p_a100_80 = HardwareManager(_sim_hw("NVIDIA A100-SXM4-80GB", 79.2, 78.0)).get_hardware_profile()
-    p_a100 = HardwareManager(_sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 38.5)).get_hardware_profile()
+    p_a100_40 = HardwareManager(_sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 38.5)).get_hardware_profile()
     p_l4 = HardwareManager(_sim_hw("NVIDIA L4", 22.5, 21.8)).get_hardware_profile()
     p_t4 = HardwareManager(_sim_hw("Tesla T4", 14.7, 14.0, bf16=False)).get_hardware_profile()
     p_cpu = HardwareManager(_sim_hw("CPU", 0.0, 0.0, cuda=False, bf16=False)).get_hardware_profile()
 
-    assert p_h100.tier == "H100_ULTRA" and p_h100.allow_concurrent_models is True
-    assert p_h100.llm_model_id == "Qwen/Qwen3-14B" and p_h100.llm_load_in_4bit is False and p_h100.compute_dtype == "bfloat16"
-    assert p_h100.image_gen_steps == 20
-    assert p_a100_80.tier == "H100_ULTRA" and p_a100_80.llm_model_id == "Qwen/Qwen3-14B" and p_a100_80.llm_load_in_4bit is False
-    assert p_a100.tier == "A100_ULTRA" and p_a100.allow_concurrent_models is True
-    assert p_a100.llm_model_id == "Qwen/Qwen3-14B" and p_a100.llm_load_in_4bit is False and p_a100.image_gen_steps == 20
+    # A100-80GB / H100: Multi-Expert Ultra (5 uzman sıcak VRAM'de)
+    for prof in (p_h100, p_a100_80):
+        assert prof.tier == "A100_80GB_ULTRA"
+        assert prof.allow_concurrent_models is True and prof.warm_preload_experts is True
+        assert prof.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit" and prof.llm_load_in_4bit is True
+        assert prof.tr_specialist_model_id == "Trendyol/Trendyol-LLM-8B-T1" and prof.tr_specialist_load_in_4bit is False
+        assert prof.vlm_model_id == "Qwen/Qwen2-VL-7B-Instruct" and prof.vlm_max_resolution == (768, 768)
+        assert prof.image_gen_model_id == "stabilityai/sdxl-turbo" and prof.image_gen_steps == 4 and prof.image_gen_guidance == 0.0
+
+    # A100-40GB: Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM/SDXL
+    assert p_a100_40.tier == "A100_40GB" and p_a100_40.allow_concurrent_models is True and p_a100_40.warm_preload_experts is False
+    assert p_a100_40.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit" and p_a100_40.tr_specialist_model_id is None
+
+    # L4 Pro (20-35 GB): Qwen3-14B 4-bit + SDXL-Turbo
     assert p_l4.tier == "L4_PRO" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.llm_load_in_4bit is True
     assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 0.0
-    assert p_t4.tier == "T4_FALLBACK" and p_t4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit" and p_t4.llm_load_in_4bit is True
+
+    # T4 Eco (< 20 GB): Trendyol-LLM-8B-T1 4-bit + 512px VLM & SDXL-Turbo
+    assert p_t4.tier == "T4_ECO" and p_t4.llm_model_id == "Trendyol/Trendyol-LLM-8B-T1" and p_t4.llm_load_in_4bit is True
     assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512) and p_t4.image_gen_steps == 4
+
     assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu"
+
+
+def test_a100_80gb_multi_expert_routing_and_warm_budget():
+    """A100-80GB üzerinde Qwen3-32B (Kodlama/Araştırma) ve Trendyol-LLM-8B-T1 (Sohbet/Kişisel) doğru seçilmeli."""
+    from bilgem_core.engine import BilgemPlatform
+
+    a100_80 = _sim_hw("NVIDIA A100-SXM4-80GB", 79.2, 78.0, cuda=True, bf16=True)
+    plat = BilgemPlatform(hardware_manager=HardwareManager(a100_80))
+
+    # 1) Kişisel soru Araştırma modunda bile Türkçe Uzman'a (Trendyol-LLM-8B-T1) gitmeli
+    dec_personal = plat.router.route("ben kimim", manual_mode="Araştırma", use_web=True)
+    assert dec_personal.requires_web is False and dec_personal.reasoning_level == "low"
+    slot_p, mdl_p = plat.select_llm_expert(dec_personal, "Araştırma", "ben kimim")
+    assert slot_p == "tr_llm" and mdl_p == "Trendyol/Trendyol-LLM-8B-T1"
+
+    # 2) Hızlı Sohbet -> Trendyol-LLM-8B-T1
+    dec_fast = plat.router.route("selam nasılsın", manual_mode="Hızlı Sohbet", use_web=True)
+    slot_f, mdl_f = plat.select_llm_expert(dec_fast, "Hızlı Sohbet", "selam nasılsın")
+    assert slot_f == "tr_llm" and mdl_f == "Trendyol/Trendyol-LLM-8B-T1"
+
+    # 3) Kodlama & Araştırma -> Qwen3-32B
+    dec_code = plat.router.route("Python ile kırmızı-siyah ağaç yaz", manual_mode="Kodlama", use_web=False)
+    slot_c, mdl_c = plat.select_llm_expert(dec_code, "Kodlama", "Python ile kırmızı-siyah ağaç yaz")
+    assert slot_c == "llm" and mdl_c == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+
+    dec_res = plat.router.route("Kuantum bilgisayarlarda hata düzeltme kodlarını analiz et", manual_mode="Araştırma", use_web=False)
+    slot_r, mdl_r = plat.select_llm_expert(dec_res, "Araştırma", "Kuantum bilgisayarlarda hata düzeltme kodlarını analiz et")
+    assert slot_r == "llm" and mdl_r == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+
+    # 4) Toplam 5 uzman VRAM tahmini 80 GB altında kalmalı (~52.4 GB)
+    mm = plat.models
+    total_warm = sum(
+        mm.estimate_model_memory(m)
+        for m in (
+            mm.profile.embedding_model_id,
+            mm.profile.llm_model_id,
+            mm.profile.tr_specialist_model_id,
+            mm.profile.vlm_model_id,
+            mm.profile.image_gen_model_id,
+        )
+    )
+    assert 48.0 <= total_warm <= 58.0, f"Beklenmeyen sıcak VRAM toplamı: {total_warm} GB"
 
 
 def test_16_model_switching_in_use_protection_and_untrusted_rejection():

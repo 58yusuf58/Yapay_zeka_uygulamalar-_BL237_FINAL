@@ -232,13 +232,26 @@ _PERSONAL_OR_TRICK_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+_SHORT_SMALLTALK_RE = re.compile(
+    r"^(merhaba|selam|slm|naber|nbr|nasilsin|nasilsiniz|hey|hi|hello|gunaydin|iyi\s*aksamlar|"
+    r"iyi\s*gunler|tesekkurler|tesekkur\s*ederim|sagol|kendini\s*tanit)([!.,?\s]+(nasilsin|naber|dostum|hocam|bilgem|ai|kanka|canim))*[!.,?\s]*$",
+    flags=re.IGNORECASE,
+)
+
 
 def is_personal_or_trick_query(text: str) -> bool:
-    """Kişisel soru ('ben kimim', 'adım ne'), sohbet, bilmece veya tuzak soru olup olmadığını saptar."""
+    """
+    Kişisel soru ('ben kimim', 'adım ne', 'sen kimsin'), kısa günlük sohbet ('selam', 'nasılsın'),
+    bilmece veya tuzak soru olup olmadığını (noktalama işareti olmasa bile) saptar.
+    """
     fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
     if not fold or _EXPLICIT_WEB_RE.search(fold):
         return False
-    return bool(_PERSONAL_OR_TRICK_RE.search(fold))
+    if _PERSONAL_OR_TRICK_RE.search(fold):
+        return True
+    if _SHORT_SMALLTALK_RE.match(fold):
+        return True
+    return False
 
 
 def has_live_web_trigger(text: str) -> bool:
@@ -438,6 +451,29 @@ class BilgeIntentRouter:
 
         personal_or_trick = is_personal_or_trick_query(msg)
         live_trigger = has_live_web_trigger(msg)
+
+        # 0) Kişisel / Tuzak / Kısa Sohbet İstisnası (Araştırma modunda bile web araması ve 25 sn düşünme çalıştırma!)
+        if personal_or_trick and (
+            not manual_mode
+            or manual_mode in ("Otomatik", "Hızlı Sohbet", "Sohbet", "Araştırma", "Araştırma & Analiz", "Araştırma ve Analiz")
+        ):
+            return RouteDecision(
+                intent="casual_conversation",
+                secondary_intents=[],
+                confidence=0.98,
+                reasoning_level="low",
+                requires_rag=False,
+                requires_web=False,
+                requires_vision=False,
+                requires_image_generation=False,
+                requires_math=False,
+                requires_datetime=False,
+                selected_model="bilgem-tr-uzman",
+                max_new_tokens=256,
+                overridden_by_mode=None,
+                routing_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                rationale="Kişisel/tuzak/sohbet istisnası: web ve uzun düşünme atlandı, Türkçe Uzman seçildi.",
+            )
 
         # 1) Kullanıcının manuel mod seçimi her zaman otomatik yönlendirmenin önündedir
         if manual_mode and manual_mode in MANUAL_MODE_TO_INTENT:

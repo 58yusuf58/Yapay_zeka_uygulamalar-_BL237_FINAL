@@ -148,10 +148,17 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         hw = plat.models.info
         tel = plat.telemetry.summary()
         active_slot = rt.get("active_slot")
+        tier = rt.get("tier", "")
+        default_engine = (
+            "BİLGEM Çekirdek Ultra · 32B + TR Uzman"
+            if tier == "A100_80GB_ULTRA"
+            else ("BİLGEM Çekirdek Pro · 32B" if tier == "A100_40GB" else "BİLGEM Çekirdek")
+        )
         engine_label = {
             "image_gen": "BİLGEM Görsel Üretim",
             "vlm": "BİLGEM Görsel Analiz",
-        }.get(active_slot or "", "BİLGEM Çekirdek")
+            "tr_llm": "BİLGEM Çekirdek Ultra · 32B + TR Uzman" if tier == "A100_80GB_ULTRA" else "BİLGEM TR Uzman",
+        }.get(active_slot or "", default_engine)
         return {
             "status": "ok",
             "version": "5.3.0",

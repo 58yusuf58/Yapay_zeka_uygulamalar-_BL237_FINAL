@@ -1,11 +1,14 @@
 """
-Donanım Tespiti ve Thread-Safe Akıllı VRAM / Model Yöneticisi (`HardwareManager`, `ModelManager`).
+Donanım Tespiti ve Thread-Safe Akıllı Çok-Uzmanlı (Multi-Expert) VRAM / Model Yöneticisi (`HardwareManager`, `ModelManager`).
 
 Desteklenen donanım profilleri:
-  - H100 (80 GB) & A100 (40/80 GB) : Geniş model havuzu, gerçek VRAM payı uygunsa eşzamanlı modeller
-  - NVIDIA L4 (24 GB)              : Ana hedef — Bilge-1B + Qwen3-14B (4-bit), VLM/SDXL kontrollü geçiş
-  - NVIDIA T4 (16 GB)              : Ücretsiz Colab ekonomik mod — Qwen3-8B (4-bit), 512px VLM, SDXL-Turbo
-  - CPU Fallback                   : GPU yoksa sınırlı metin/RAG/araç işlemleri
+  - A100_80GB_ULTRA (VRAM >= 60 GB) : Tüm 5 uzman sıcak VRAM'de (~52.4 GB / 80 GB, sıfır swap beklemesi):
+                                      Bilge-1B (BF16) + Qwen3-32B (4-bit) + Trendyol-LLM-8B-T1 (BF16) +
+                                      Qwen2-VL-7B (4-bit) + SDXL-Turbo (BF16)
+  - A100_40GB (35 <= VRAM < 60 GB)  : Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM / SDXL-Turbo
+  - L4_PRO    (20 <= VRAM < 35 GB)  : Bilge-1B + Qwen3-14B (4-bit) + talep üzerine VLM / SDXL-Turbo
+  - T4_ECO    (10 <= VRAM < 20 GB)  : Bilge-1B + Trendyol-LLM-8B-T1 (4-bit) veya Qwen3-8B (4-bit)
+  - CPU_FALLBACK                    : GPU yoksa sınırlı metin/RAG/araç işlemleri
 """
 
 from __future__ import annotations
@@ -33,6 +36,8 @@ logger = logging.getLogger("bilgem.hardware")
 # Doğrulanmış güvenilir Hugging Face model kimlikleri beyaz listesi
 TRUSTED_MODEL_IDS = {
     "BILGEM-AI/Bilge-embedding-1B",
+    "unsloth/Qwen3-32B-unsloth-bnb-4bit",
+    "Trendyol/Trendyol-LLM-8B-T1",
     "Qwen/Qwen3-14B",
     "unsloth/Qwen3-14B-bnb-4bit",
     "unsloth/Qwen3-8B-bnb-4bit",
@@ -47,14 +52,16 @@ TRUSTED_MODEL_IDS = {
 # Model bazlı tahmini VRAM gereksinimleri (GB — KV cache / çalışma payı öncesi taban tahmin)
 MODEL_MEMORY_ESTIMATES_GB: Dict[str, float] = {
     "BILGEM-AI/Bilge-embedding-1B": 2.4,
+    "unsloth/Qwen3-32B-unsloth-bnb-4bit": 20.5,
+    "Trendyol/Trendyol-LLM-8B-T1": 16.0,
     "Qwen/Qwen3-14B": 28.0,
     "unsloth/Qwen3-14B-bnb-4bit": 9.8,
     "unsloth/Qwen3-8B-bnb-4bit": 5.8,
     "Qwen/Qwen2.5-14B-Instruct": 9.8,
     "Qwen/Qwen2.5-7B-Instruct": 5.5,
     "ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1": 5.8,
-    "Qwen/Qwen2-VL-7B-Instruct": 6.2,
-    "stabilityai/sdxl-turbo": 6.0,
+    "Qwen/Qwen2-VL-7B-Instruct": 6.5,
+    "stabilityai/sdxl-turbo": 7.0,
     "stabilityai/stable-diffusion-xl-base-1.0": 7.2,
 }
 
@@ -146,11 +153,11 @@ class HardwareManager:
 
     def get_hardware_profile(self, info: Optional[HardwareInfo] = None) -> HardwareProfile:
         """
-        Gerçek ölçülmüş VRAM kapasitesine göre çalışma profilini seçer:
-          - >= 70 GB (H100 / A100 80GB)  -> H100_ULTRA (eşzamanlı modeller, 1024px)
-          - >= 35 GB (A100 40GB)         -> A100_ULTRA (eşzamanlı modeller, 1024px)
-          - >= 19.5 GB (NVIDIA L4 24GB)  -> L4_PRO (Ana hedef: Bilge-1B + Qwen3-14B, kontrollü swap, 768px SDXL-Turbo)
-          - >= 10.0 GB (NVIDIA T4 16GB)  -> T4_FALLBACK (Ekonomik mod: Qwen3-8B, 512px VLM & SDXL-Turbo)
+        Gerçek ölçülmüş VRAM kapasitesine göre Çok-Uzmanlı (Multi-Expert) çalışma profilini seçer:
+          - >= 60 GB (A100 80GB / H100)  -> A100_80GB_ULTRA (5 uzman sıcak VRAM'de: Bilge-1B + Qwen3-32B + Trendyol-8B BF16 + VLM + SDXL-Turbo)
+          - >= 35 GB (A100 40GB)         -> A100_40GB (Bilge-1B + Qwen3-32B 4-bit + talep üzerine VLM/SDXL)
+          - >= 19.5 GB (NVIDIA L4 24GB)  -> L4_PRO (Bilge-1B + Qwen3-14B 4-bit + talep üzerine VLM/SDXL)
+          - >= 10.0 GB (NVIDIA T4 16GB)  -> T4_ECO (Bilge-1B + Trendyol-LLM-8B-T1 4-bit / Qwen3-8B fallback)
           - < 10.0 GB veya CPU           -> CPU_FALLBACK
         """
         hw = info or self.detect_hardware()
@@ -162,6 +169,8 @@ class HardwareManager:
                 display_name=f"CPU Fallback ({hw.gpu_name} · {hw.system_ram_gb:.1f} GB RAM)",
                 embedding_device="cpu",
                 llm_model_id="unsloth/Qwen3-8B-bnb-4bit",
+                llm_load_in_4bit=True,
+                tr_specialist_model_id=None,
                 compute_dtype="float32",
                 use_sdpa=False,
                 max_context_tokens=2048,
@@ -170,58 +179,67 @@ class HardwareManager:
                 vlm_max_resolution=(512, 512),
                 vlm_max_new_tokens=192,
                 image_gen_resolution=(512, 512),
-                image_gen_steps=2,
+                image_gen_steps=4,
                 image_gen_guidance=0.0,
                 allow_concurrent_models=False,
+                warm_preload_experts=False,
                 safety_margin_gb=1.0,
             )
 
-        if hw.total_vram_gb >= 70.0 or ("H100" in hw.gpu_name.upper() and hw.total_vram_gb >= 60.0):
+        # Hedef Profil: NVIDIA A100-80GB / H100 (VRAM >= 60 GB) — Tüm 5 uzman sıcak VRAM'de (~52.4 GB / 80 GB)
+        if hw.total_vram_gb >= 60.0:
             return HardwareProfile(
-                tier="H100_ULTRA",
-                display_name=f"H100/A100-80GB Ultra ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
+                tier="A100_80GB_ULTRA",
+                display_name=f"A100-80GB Multi-Expert Ultra ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
                 embedding_device="cuda",
-                llm_model_id="Qwen/Qwen3-14B",
-                llm_load_in_4bit=False,
-                image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
+                llm_model_id="unsloth/Qwen3-32B-unsloth-bnb-4bit",
+                llm_load_in_4bit=True,
+                tr_specialist_model_id="Trendyol/Trendyol-LLM-8B-T1",
+                tr_specialist_load_in_4bit=False,
+                vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                image_gen_model_id="stabilityai/sdxl-turbo",
                 compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
                 use_sdpa=True,
                 max_context_tokens=16384,
                 max_new_tokens_cap=2048,
                 embed_batch_size=128,
-                vlm_max_resolution=(1024, 1024),
-                vlm_max_new_tokens=512,
-                image_gen_resolution=(1024, 1024),
-                image_gen_steps=20,
-                image_gen_guidance=7.0,
+                vlm_max_resolution=(768, 768),
+                vlm_max_new_tokens=384,
+                image_gen_resolution=(768, 768),
+                image_gen_steps=4,
+                image_gen_guidance=0.0,
                 allow_concurrent_models=True,
+                warm_preload_experts=True,
                 safety_margin_gb=4.0,
             )
 
+        # A100-40GB (35 <= VRAM < 60 GB): Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM / SDXL-Turbo
         if hw.total_vram_gb >= 35.0:
-            use_native_bf16 = hw.total_vram_gb >= 39.5 and hw.bf16_supported
             return HardwareProfile(
-                tier="A100_ULTRA",
-                display_name=f"A100 Ultra ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
+                tier="A100_40GB",
+                display_name=f"A100-40GB Pro ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
                 embedding_device="cuda",
-                llm_model_id="Qwen/Qwen3-14B" if use_native_bf16 else "unsloth/Qwen3-14B-bnb-4bit",
-                llm_load_in_4bit=not use_native_bf16,
-                image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
+                llm_model_id="unsloth/Qwen3-32B-unsloth-bnb-4bit",
+                llm_load_in_4bit=True,
+                tr_specialist_model_id=None,
+                vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                image_gen_model_id="stabilityai/sdxl-turbo",
                 compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
                 use_sdpa=True,
                 max_context_tokens=12288,
                 max_new_tokens_cap=2048,
                 embed_batch_size=64,
-                vlm_max_resolution=(1024, 1024),
-                vlm_max_new_tokens=384,
-                image_gen_resolution=(1024, 1024),
-                image_gen_steps=20,
-                image_gen_guidance=7.0,
+                vlm_max_resolution=(768, 768),
+                vlm_max_new_tokens=320,
+                image_gen_resolution=(768, 768),
+                image_gen_steps=4,
+                image_gen_guidance=0.0,
                 allow_concurrent_models=True,
+                warm_preload_experts=False,
                 safety_margin_gb=3.0,
             )
 
-        # Ana hedef: NVIDIA L4 (fiziksel 24 GB; kullanılabilir ~22-23 GB)
+        # NVIDIA L4 (fiziksel 24 GB; kullanılabilir ~20-23 GB): Bilge-1B + Qwen3-14B (4-bit) + talep üzerine VLM/SDXL
         if hw.total_vram_gb >= 19.5:
             return HardwareProfile(
                 tier="L4_PRO",
@@ -229,6 +247,7 @@ class HardwareManager:
                 embedding_device="cuda",
                 llm_model_id="unsloth/Qwen3-14B-bnb-4bit",
                 llm_load_in_4bit=True,
+                tr_specialist_model_id=None,
                 image_gen_model_id="stabilityai/sdxl-turbo",
                 compute_dtype=dtype_str,
                 use_sdpa=True,
@@ -241,16 +260,18 @@ class HardwareManager:
                 image_gen_steps=4,
                 image_gen_guidance=0.0,
                 allow_concurrent_models=False,
+                warm_preload_experts=False,
                 safety_margin_gb=2.2,
             )
 
-        # Ücretsiz Colab T4 (fiziksel 16 GB; kullanılabilir ~14.7-15 GB)
+        # Ücretsiz Colab T4 (fiziksel 16 GB; kullanılabilir ~14.7-15 GB): Trendyol-LLM-8B-T1 (4-bit) / Qwen3-8B fallback
         return HardwareProfile(
-            tier="T4_FALLBACK",
+            tier="T4_ECO",
             display_name=f"T4 Ekonomik Mod ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
             embedding_device="cuda",
-            llm_model_id="unsloth/Qwen3-8B-bnb-4bit",
+            llm_model_id="Trendyol/Trendyol-LLM-8B-T1",
             llm_load_in_4bit=True,
+            tr_specialist_model_id=None,
             image_gen_model_id="stabilityai/sdxl-turbo",
             compute_dtype="float16",
             use_sdpa=True,
@@ -263,6 +284,7 @@ class HardwareManager:
             image_gen_steps=4,
             image_gen_guidance=0.0,
             allow_concurrent_models=False,
+            warm_preload_experts=False,
             safety_margin_gb=1.8,
         )
 
@@ -308,7 +330,14 @@ class ModelManager:
         return clean
 
     def estimate_model_memory(self, model_id: str) -> float:
-        """Modelin tahmini VRAM ihtiyacını (GB) döndürür."""
+        """Modelin aktif donanım profiline göre tahmini VRAM ihtiyacını (GB) döndürür."""
+        if model_id == "Trendyol/Trendyol-LLM-8B-T1":
+            # T4_ECO'da 4-bit (~5.8 GB), A100_80GB_ULTRA'da native BF16 (~16.0 GB)
+            if self.profile.tier == "T4_ECO" or (
+                self.profile.llm_model_id == model_id and self.profile.llm_load_in_4bit
+            ):
+                return 5.8
+            return 16.0
         return float(MODEL_MEMORY_ESTIMATES_GB.get(model_id, 6.0))
 
     def _current_free_vram_gb(self) -> float:
