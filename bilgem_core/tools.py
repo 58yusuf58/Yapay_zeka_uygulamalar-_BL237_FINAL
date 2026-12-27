@@ -237,6 +237,16 @@ class DateTimeTool:
     def now(self) -> datetime:
         return datetime.now(self.tz)
 
+    def get_live_prompt_header(self) -> str:
+        """Her LLM çağrısının sistem promptu başına enjekte edilen canlı Türkiye tarih/saat satırı."""
+        cur = self.now()
+        day_name = _TR_DAYS[cur.weekday()]
+        month_name = _TR_MONTHS[cur.month]
+        return (
+            f"[Canlı Türkiye Tarih ve Saat ({self.tz_name}): "
+            f"{cur.day} {month_name} {cur.year}, {day_name} · Saat {cur.strftime('%H:%M')}]"
+        )
+
     def answer_query(self, text: str) -> Dict[str, Any]:
         """Saat, bugünün tarihi veya 'N gün sonra/önce hangi tarih?' sorularını kesin hesaplar."""
         cur = self.now()
@@ -335,18 +345,46 @@ class WebResearchTool:
         plain = re.sub(r"<[^>]+>", " ", plain)
         return re.sub(r"\s+", " ", plain).strip()[:max_chars]
 
-    def search(self, query: str, max_results: int = 4) -> Dict[str, Any]:
+    def search(self, query: str, max_results: int = 5) -> Dict[str, Any]:
         """
-        Türkçe Wikipedia + DDGS araması yapar; erişim yoksa bunu dürüstçe `online=False` ile raporlar.
+        Ücretsiz, API anahtarsız DuckDuckGo (`ddgs` / `duckduckgo-search`) + Türkçe Wikipedia
+        canlı web araması yapar; en alakalı 4–5 sonucu başlık ve URL ile döndürür.
+        Erişim yoksa bunu dürüstçe `online=False` ile raporlar.
         """
         q = (query or "").strip()
         if not q:
             return {"online": False, "results": [], "error": "Boş arama sorgusu."}
 
         results: List[Dict[str, Any]] = []
+        seen_urls: set[str] = set()
         errors: List[str] = []
+        target_n = max(4, min(6, int(max_results)))
 
-        # 1) Türkçe Wikipedia API
+        # 1) DuckDuckGo (`ddgs` veya `duckduckgo_search`) — güncel haberler, kur, hava durumu için öncelikli
+        try:
+            try:
+                from ddgs import DDGS
+            except ImportError:
+                from duckduckgo_search import DDGS  # type: ignore
+            with DDGS() as ddgs:
+                for item in ddgs.text(q, region="tr-tr", max_results=target_n) or []:
+                    body = re.sub(r"\s+", " ", (item.get("body") or "")).strip()
+                    title = (item.get("title") or "Web Kaynağı").strip()
+                    href = (item.get("href") or item.get("url") or "").strip()
+                    if len(body) >= 25 and (not href or href not in seen_urls):
+                        if href:
+                            seen_urls.add(href)
+                        results.append({
+                            "source": title,
+                            "url": href,
+                            "text": body[:1200],
+                            "reliability": score_domain_reliability(href),
+                            "origin_type": "live_web",
+                        })
+        except Exception as exc:
+            errors.append(f"DDGS erişim hatası: {type(exc).__name__}")
+
+        # 2) Türkçe Wikipedia API (ansiklopedik doğrulama ve yedek)
         try:
             resp = httpx.get(
                 "https://tr.wikipedia.org/w/api.php",
@@ -354,16 +392,16 @@ class WebResearchTool:
                     "action": "query",
                     "generator": "search",
                     "gsrsearch": q,
-                    "gsrlimit": max(2, max_results),
+                    "gsrlimit": max(2, min(4, target_n)),
                     "prop": "extracts|info",
                     "inprop": "url",
                     "exintro": 1,
                     "explaintext": 1,
-                    "exchars": 1500,
+                    "exchars": 1200,
                     "format": "json",
                     "utf8": 1,
                 },
-                headers={"User-Agent": "BilgemAI/5.0"},
+                headers={"User-Agent": "BilgemAI/5.4"},
                 timeout=self.timeout_sec,
                 follow_redirects=True,
             )
@@ -372,41 +410,21 @@ class WebResearchTool:
                 for p in sorted(pages.values(), key=lambda x: x.get("index", 999)):
                     ext = re.sub(r"\s+", " ", (p.get("extract") or "")).strip()
                     url = (p.get("fullurl") or "").strip()
-                    if len(ext) >= 35:
+                    if len(ext) >= 35 and (not url or url not in seen_urls):
+                        if url:
+                            seen_urls.add(url)
                         results.append({
                             "source": f"Wikipedia: {p.get('title', 'Wikipedia')}",
                             "url": url,
-                            "text": ext[:1500],
+                            "text": ext[:1200],
                             "reliability": score_domain_reliability(url),
                             "origin_type": "encyclopedia",
                         })
         except Exception as exc:
             errors.append(f"Wikipedia erişim hatası: {type(exc).__name__}")
 
-        # 2) DuckDuckGo (`ddgs`)
-        try:
-            try:
-                from ddgs import DDGS
-            except ImportError:
-                from duckduckgo_search import DDGS  # type: ignore
-            with DDGS() as ddgs:
-                for item in ddgs.text(q, region="tr-tr", max_results=max(3, max_results)) or []:
-                    body = re.sub(r"\s+", " ", (item.get("body") or "")).strip()
-                    title = (item.get("title") or "Web").strip()
-                    href = (item.get("href") or item.get("url") or "").strip()
-                    if len(body) >= 30:
-                        results.append({
-                            "source": f"Web: {title}",
-                            "url": href,
-                            "text": body[:1500],
-                            "reliability": score_domain_reliability(href),
-                            "origin_type": "live_web",
-                        })
-        except Exception as exc:
-            errors.append(f"DDGS erişim hatası: {type(exc).__name__}")
-
         return {
             "online": len(results) > 0,
-            "results": results[: max_results * 2],
+            "results": results[:target_n],
             "errors": errors,
         }

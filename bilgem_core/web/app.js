@@ -593,8 +593,29 @@
             liveThinkTimer = null;
           }
 
-          // Kaynaklar çekmecesi
+          // Tıklanabilir Web Kaynak Bağlantıları & Kaynaklar Çekmecesi
           if (Array.isArray(data.sources) && data.sources.length) {
+            slot.sourcesEl.innerHTML = "";
+
+            const webLinks = data.sources.filter(
+              (s) => s.url && /^https?:\/\//i.test(String(s.url))
+            );
+            if (webLinks.length) {
+              const linkBar = document.createElement("div");
+              linkBar.className = "web-links-bar";
+              webLinks.forEach((s, i) => {
+                const a = document.createElement("a");
+                a.className = "web-link-chip";
+                a.href = s.url;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.title = s.url;
+                a.textContent = `🌐 [${i + 1}] ${String(s.source || "Kaynak").slice(0, 42)} ↗`;
+                linkBar.appendChild(a);
+              });
+              slot.sourcesEl.appendChild(linkBar);
+            }
+
             const det = document.createElement("details");
             det.className = "sources-box";
             const sum = document.createElement("summary");
@@ -606,14 +627,17 @@
               item.className = "source-item";
               const pct = Math.round((Number(s.score) || 0) * 100);
               const snip = String(s.text || "").slice(0, 180);
+              const hasSafeUrl = s.url && /^https?:\/\//i.test(String(s.url));
+              const titleHtml = hasSafeUrl
+                ? `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">[${i + 1}] ${escapeHtml(s.source)} ↗</a>`
+                : `<strong>[${i + 1}] ${escapeHtml(s.source)} (s.${escapeHtml(s.page)})</strong>`;
               item.innerHTML =
-                `<strong>[${i + 1}] ${escapeHtml(s.source)} (s.${escapeHtml(s.page)})</strong> — %${pct}<br/>` +
+                `${titleHtml} — %${pct}<br/>` +
                 `<span>${escapeHtml(snip)}${String(s.text || "").length > 180 ? "…" : ""}</span>`;
               list.appendChild(item);
             });
             det.appendChild(sum);
             det.appendChild(list);
-            slot.sourcesEl.innerHTML = "";
             slot.sourcesEl.appendChild(det);
           }
 

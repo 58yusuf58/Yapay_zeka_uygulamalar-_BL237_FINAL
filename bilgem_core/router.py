@@ -207,6 +207,30 @@ MANUAL_MODE_TO_INTENT: Dict[str, IntentLabel] = {
 }
 
 
+_LIVE_WEB_TRIGGER_RE = re.compile(
+    r"(web'?de\s*ara|internette\s*ara|search\s+the\s+web|dolar\s*kuru|euro\s*kuru|altin\s*fiyat|"
+    r"kac\s*tl|hava\s*durumu|son\s*dakika|guncel|haber(ler|i)?|\b2026\b|\bbugun\b|\bsu\s*an\b|"
+    r"valorant|sova|yetenekleri|marvel\s*filmi|en\s*son\s*cikan|latest\s+.*news)",
+    flags=re.IGNORECASE,
+)
+
+_PURE_DATETIME_RE = re.compile(
+    r"(saat\s*kac|turkiye\s*saati|what\s+time|bugunun\s*tarihi|hangi\s*tarih|ayin\s*kaci|gunlerden\s*ne|\d+\s*gun\s*(sonra|once))",
+    flags=re.IGNORECASE,
+)
+
+
+def has_live_web_trigger(text: str) -> bool:
+    """Mesajda canlı web bilgisi gerektiren güncel tetikleyici olup olmadığını saptar."""
+    fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
+    if _PURE_DATETIME_RE.search(fold) and not re.search(
+        r"(hava\s*durumu|kac\s*tl|dolar|euro|altin|haber|son\s*dakika|guncel|2026|web'?de|internette)",
+        fold,
+    ):
+        return False
+    return bool(_LIVE_WEB_TRIGGER_RE.search(fold))
+
+
 class BilgeIntentRouter:
     """
     Semantik BİLGE embedding + çok dilli kural/araç sinyali + güven eşiği tabanlı 9 sınıflı yönlendirici.
@@ -250,10 +274,7 @@ class BilgeIntentRouter:
         if self.math_engine.solve(msg) is not None or re.search(r"\b(denklem|karekok|sqrt|hesapla|calculate)\b", fold):
             if self.math_engine.solve(msg) is not None:
                 boosts["mathematical_reasoning"] += 0.85
-        if re.search(
-            r"(saat\s*kac|turkiye\s*saati|what\s+time|bugunun\s*tarihi|hangi\s*tarih|ayin\s*kaci|gunlerden\s*ne|\d+\s*gun\s*(sonra|once))",
-            fold,
-        ):
+        if _PURE_DATETIME_RE.search(fold):
             boosts["datetime_utility"] += 0.90
         if re.search(
             r"(resim\s*ciz|resmini\s*ciz|gorsel\s*(olustur|uret)|gorselini\s*uret|logo\s*tasarla|illustrasyon|generate\s+an?\s+image|draw\s+a)",
@@ -275,11 +296,8 @@ class BilgeIntentRouter:
             fold,
         ):
             boosts["document_analysis"] += 0.78
-        if re.search(
-            r"(web'?de\s*ara|internette\s*ara|search\s+the\s+web|dolar\s*kuru|euro\s*kuru|guncel\s*haber|son\s*dakika|teknoloji\s*haber|valorant|sova|yetenekleri|marvel\s*filmi|en\s*son\s*cikan|latest\s+.*news)",
-            fold,
-        ):
-            boosts["web_research"] += 0.75
+        if has_live_web_trigger(msg):
+            boosts["web_research"] += 0.78
         if re.search(
             r"(karsilastir|derin(lemesine)?\s*analiz|kapsamli\s*arastir|avantaj\s*ve\s*dezavantaj|pros\s+and\s+cons|compare\s+.*architect|raporla|teknik\s*analiz)",
             fold,
@@ -306,6 +324,7 @@ class BilgeIntentRouter:
         overridden_by_mode: Optional[str],
         routing_ms: float,
         rationale: str,
+        live_web_trigger: bool = False,
     ) -> RouteDecision:
         r_low = normalize_turkish_text(reasoning_choice or "otomatik")
         if "high" in r_low or "derin" in r_low:
@@ -338,10 +357,16 @@ class BilgeIntentRouter:
             selected_model = "bilgem-deterministik"
 
         requires_rag = intent in ("document_analysis", "research_analysis") or ("document_analysis" in secondary)
-        requires_web = bool(use_web) and (
-            intent == "web_research"
+        requires_web = bool(use_web) and intent not in (
+            "document_analysis",
+            "image_generation",
+            "image_understanding",
+            "mathematical_reasoning",
+            "datetime_utility",
+        ) and (
+            intent in ("web_research", "research_analysis")
             or "web_research" in secondary
-            or (intent == "research_analysis" and reasoning_level == "high")
+            or live_web_trigger
         )
 
         return RouteDecision(
@@ -375,6 +400,8 @@ class BilgeIntentRouter:
         t0 = time.perf_counter()
         msg = (message or "").strip()
 
+        live_trigger = has_live_web_trigger(msg)
+
         # 1) Kullanıcının manuel mod seçimi her zaman otomatik yönlendirmenin önündedir
         if manual_mode and manual_mode in MANUAL_MODE_TO_INTENT:
             forced_intent = MANUAL_MODE_TO_INTENT[manual_mode]
@@ -387,6 +414,7 @@ class BilgeIntentRouter:
                 overridden_by_mode=manual_mode,
                 routing_ms=(time.perf_counter() - t0) * 1000.0,
                 rationale=f"Manuel mod seçimi uygulandı: {manual_mode}",
+                live_web_trigger=live_trigger,
             )
 
         if has_image:
@@ -461,6 +489,7 @@ class BilgeIntentRouter:
             overridden_by_mode=None,
             routing_ms=(time.perf_counter() - t0) * 1000.0,
             rationale=f"Semantik skor={top_sem:.2f}, birleşik güven={top_score:.2f}",
+            live_web_trigger=live_trigger,
         )
 
     def evaluate_dataset(self, samples: Sequence[Tuple[str, IntentLabel, bool]]) -> Dict[str, Any]:

@@ -194,3 +194,62 @@ def test_spa_html_and_js_structural_integrity():
     # app.js içinde kullanılan tüm DOM ID'lerinin index.html'de mevcut olduğunu doğrula
     for dom_id in re.findall(r'\$\("([a-z0-9\-]+)"\)', js):
         assert f'id="{dom_id}"' in html, f"app.js içinde referans verilen id='{dom_id}' index.html'de eksik!"
+    # Tıklanabilir web kaynak bağlantıları arayüzde mevcut olmalı
+    assert "web-link-chip" in js and 'rel = "noopener noreferrer"' in js
+
+
+def test_live_web_triggers_clickable_urls_and_session_memory_api(tmp_path: Path):
+    """Canlı web tetikleyicileri, tıklanabilir kaynak URL'leri, canlı TR tarih ve FastAPI oturum hafıza akışı."""
+    from unittest import mock
+    from bilgem_core.router import BilgeIntentRouter, has_live_web_trigger
+
+    # Güncel bilgi tetikleyicileri kontrolü
+    for q in (
+        "Bugün İstanbul'da hava durumu nasıl?",
+        "Şu an dolar kaç TL?",
+        "2026 son dakika teknoloji haberleri neler?",
+        "Güncel yapay zekâ gelişmeleri",
+    ):
+        assert has_live_web_trigger(q) is True
+        dec = BilgeIntentRouter().route(q, manual_mode="Otomatik", use_web=True)
+        assert dec.requires_web is True, f"Beklenen requires_web=True: {q}"
+
+    # Web kapalıyken asla tetiklenmemeli
+    dec_off = BilgeIntentRouter().route("Bugün hava durumu nasıl?", manual_mode="Otomatik", use_web=False)
+    assert dec_off.requires_web is False
+
+    # FastAPI SSE üzerinden mock canlı web sonucu -> tıklanabilir url dönmeli + /api/session/{sid}/memory & clear
+    fake_web = {
+        "online": True,
+        "results": [
+            {"source": "Güncel Teknoloji Haberi", "url": "https://example.org/haber-1", "text": "2026 yapay zekâ raporuna göre yerel modeller hızlandı.", "reliability": 0.85, "origin_type": "live_web"},
+            {"source": "Ekonomi Özeti", "url": "https://example.org/ekonomi", "text": "Güncel kur ve piyasa verileri açıklandı.", "reliability": 0.80, "origin_type": "live_web"},
+        ],
+        "errors": [],
+    }
+
+    captured_sys = []
+    def _fake_llm(messages, gen_cfg):
+        captured_sys.append(messages[0]["content"])
+        yield "Güncel kaynaklara göre 2026 yılında yerel modeller hızlanmıştır."
+
+    plat = BilgemPlatform(llm_stream_override=_fake_llm, output_root=tmp_path)
+    client = TestClient(create_app(plat))
+    sid = client.post("/api/session").json()["session_id"]
+
+    with mock.patch.object(plat.web_tool, "search", return_value=fake_web):
+        r_web = client.post(
+            "/api/chat",
+            json={"session_id": sid, "message": "2026 güncel teknoloji haberleri neler?", "mode": "Otomatik", "reasoning": "Low", "use_web": True},
+        )
+    assert r_web.status_code == 200
+    done_ev = _parse_sse(r_web.text)[-1][1]
+    assert captured_sys and captured_sys[0].startswith("[Canlı Türkiye Tarih ve Saat (")
+    assert len(done_ev["sources"]) == 2
+    assert done_ev["sources"][0]["url"] == "https://example.org/haber-1"
+
+    mem = client.get(f"/api/session/{sid}/memory").json()
+    assert mem["total_messages"] == 2 and mem["short_term_messages"] == 2
+
+    clr = client.post(f"/api/session/{sid}/clear").json()
+    assert clr["status"] == "ok" and clr["short_term_messages"] == 0 and clr["archived_turns"] == 0

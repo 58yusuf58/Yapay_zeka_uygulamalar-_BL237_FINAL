@@ -1,12 +1,14 @@
 """
-Oturum İzolasyonu (`SessionManager`) ve Performans Telemetri Takibi (`TelemetryTracker`).
+Oturum İzolasyonu (`SessionManager`), Çift Katmanlı Sohbet Hafızası (`DualLayerMemory`)
+ve Performans Telemetri Takibi (`TelemetryTracker`).
 
-Her kullanıcı oturumu:
-  - Kendi sohbet geçmişine,
-  - Kendi izole `HybridRAGPipeline` belge deposuna,
-  - Kendi yüklenen görsel/çıktı dosya listesine,
-  - Kendi `RAGSettings` ve iptal bayrağına (`threading.Event`) sahiptir.
-Kullanıcılar birbirlerinin oturum verilerine kesinlikle erişemez.
+Çift Katmanlı Sohbet Hafızası:
+  1. Kısa Süreli Pencere (Short-Term Window): Son 10 mesaj (`user`/`assistant` çiftleri)
+     doğrudan sohbet şablonuna (`apply_chat_template`) aktarılır.
+  2. Uzun Süreli BİLGE-1B Anlamsal Bellek: 10 mesajdan daha eski konuşma turları atılmaz;
+     `Bilge-embedding-1B` ile vektörleştirilip hafif CPU belleğinde saklanır. Yeni soru
+     geldiğinde kosinüs benzerliği >= 0.45 olan en alakalı 2–3 eski konuşma parçası
+     `[Önceki Sohbetten Hatırlananlar]` olarak sistem bağlamına eklenir.
 """
 
 from __future__ import annotations
@@ -19,7 +21,9 @@ import threading
 import uuid
 from collections import OrderedDict, deque
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional, Tuple
+
+import torch
 
 from bilgem_core.rag import HybridRAGPipeline
 from bilgem_core.schemas import RAGSettings, TelemetryEvent
@@ -30,6 +34,158 @@ except Exception:  # pragma: no cover
     psutil = None
 
 logger = logging.getLogger("bilgem.session")
+
+
+class DualLayerMemory:
+    """
+    Oturum içi Çift Katmanlı Sohbet Hafızası:
+      - Kısa süreli pencere: son `short_term_messages` (varsayılan 10) mesaj.
+      - Uzun süreli anlamsal bellek: pencere dışına çıkan eski turlar BİLGE-1B ile
+        vektörleştirilerek saklanır ve `>= min_similarity` (0.45) eşiğiyle geri çağrılır.
+    """
+
+    def __init__(
+        self,
+        embedder: Any,
+        short_term_messages: int = 10,
+        max_archive_entries: int = 200,
+    ) -> None:
+        self.embedder = embedder
+        self.short_term_messages = max(2, int(short_term_messages))
+        self.max_archive_entries = max(10, int(max_archive_entries))
+        self._lock = threading.RLock()
+        self._archive_texts: List[str] = []
+        self._archive_vectors: Optional[torch.Tensor] = None  # CPU float32 [N, D] — sıfır ek VRAM
+        self._archived_msg_count: int = 0
+
+    def _encode_doc_cpu(self, texts: List[str]) -> torch.Tensor:
+        with torch.inference_mode():
+            emb = self.embedder.encode_document(
+                texts, convert_to_tensor=True, normalize_embeddings=True
+            )
+        if not isinstance(emb, torch.Tensor):
+            emb = torch.tensor(emb, dtype=torch.float32)
+        emb = emb.detach().to("cpu", dtype=torch.float32)
+        if emb.ndim == 1:
+            emb = emb.unsqueeze(0)
+        norms = emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+        return emb / norms
+
+    def _encode_query_cpu(self, query: str) -> torch.Tensor:
+        with torch.inference_mode():
+            emb = self.embedder.encode_query(
+                [query], convert_to_tensor=True, normalize_embeddings=True
+            )
+        if not isinstance(emb, torch.Tensor):
+            emb = torch.tensor(emb, dtype=torch.float32)
+        emb = emb.detach().to("cpu", dtype=torch.float32)
+        if emb.ndim == 1:
+            emb = emb.unsqueeze(0)
+        norms = emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+        return emb / norms
+
+    def sync_overflow(self, full_history: List[Dict[str, str]]) -> int:
+        """
+        Son `short_term_messages` (10) mesaj dışına taşan eski mesaj çiftlerini
+        BİLGE-1B vektör arşivine aktarır. Yeni arşivlenen parça sayısını döndürür.
+        """
+        with self._lock:
+            overflow_end = len(full_history) - self.short_term_messages
+            if overflow_end <= self._archived_msg_count:
+                return 0
+
+            new_entries: List[str] = []
+            idx = self._archived_msg_count
+            while idx < overflow_end:
+                cur = full_history[idx]
+                if (
+                    idx + 1 < overflow_end
+                    and cur.get("role") == "user"
+                    and full_history[idx + 1].get("role") == "assistant"
+                ):
+                    u_txt = str(cur.get("content", "")).strip()[:420]
+                    a_txt = str(full_history[idx + 1].get("content", "")).strip()[:420]
+                    if u_txt or a_txt:
+                        new_entries.append(f"Kullanıcı: {u_txt} | Asistan: {a_txt}")
+                    idx += 2
+                else:
+                    role_lbl = "Kullanıcı" if cur.get("role") == "user" else "Asistan"
+                    txt = str(cur.get("content", "")).strip()[:500]
+                    if txt:
+                        new_entries.append(f"{role_lbl}: {txt}")
+                    idx += 1
+
+            self._archived_msg_count = idx
+            if not new_entries:
+                return 0
+
+            try:
+                vecs = self._encode_doc_cpu(new_entries)
+            except Exception as exc:
+                logger.warning("Anlamsal bellek vektörleştirme hatası: %s", exc)
+                return 0
+
+            self._archive_texts.extend(new_entries)
+            if self._archive_vectors is None:
+                self._archive_vectors = vecs
+            else:
+                self._archive_vectors = torch.cat([self._archive_vectors, vecs], dim=0)
+
+            # Maksimum arşiv sınırını koru
+            if len(self._archive_texts) > self.max_archive_entries:
+                excess = len(self._archive_texts) - self.max_archive_entries
+                self._archive_texts = self._archive_texts[excess:]
+                self._archive_vectors = self._archive_vectors[excess:]
+
+            return len(new_entries)
+
+    def get_short_term_window(self, full_history: List[Dict[str, str]]) -> List[Dict[str, str]]:
+        """Model bağlamına verilecek son 10 mesajlık kısa süreli pencereyi döndürür."""
+        return list(full_history[-self.short_term_messages :])
+
+    def recall(
+        self,
+        query: str,
+        top_k: int = 3,
+        min_similarity: float = 0.45,
+    ) -> List[Tuple[str, float]]:
+        """
+        Mevcut soruyla kosinüs benzerliği >= `min_similarity` (0.45) olan
+        en alakalı 2–3 eski konuşma parçasını geri çağırır.
+        """
+        q = (query or "").strip()
+        if not q:
+            return []
+        with self._lock:
+            if not self._archive_texts or self._archive_vectors is None:
+                return []
+            try:
+                q_vec = self._encode_query_cpu(q)
+                sims = (q_vec @ self._archive_vectors.T).squeeze(0)
+                if sims.ndim == 0:
+                    scores = [float(sims.item())]
+                else:
+                    scores = [float(x) for x in sims.tolist()]
+            except Exception as exc:
+                logger.warning("Anlamsal bellek geri çağırma hatası: %s", exc)
+                return []
+
+            ranked = sorted(
+                ((self._archive_texts[i], sc) for i, sc in enumerate(scores) if sc >= min_similarity),
+                key=lambda item: item[1],
+                reverse=True,
+            )
+            return ranked[: max(1, min(3, int(top_k)))]
+
+    def archive_count(self) -> int:
+        with self._lock:
+            return len(self._archive_texts)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._archive_texts.clear()
+            self._archive_vectors = None
+            self._archived_msg_count = 0
 
 
 class SessionContext:
@@ -44,6 +200,7 @@ class SessionContext:
     ) -> None:
         self.session_id = session_id
         self.history: List[Dict[str, str]] = []
+        self.memory: DualLayerMemory = DualLayerMemory(embedder=embedder, short_term_messages=10)
         self.settings: RAGSettings = RAGSettings()
         self.rag: HybridRAGPipeline = HybridRAGPipeline(
             embedder=embedder,
@@ -69,14 +226,23 @@ class SessionContext:
         self._temp_dir.mkdir(parents=True, exist_ok=True)
         return self._temp_dir
 
+    def record_turn(self, user_message: str, assistant_message: str) -> None:
+        """Yeni konuşma turunu kaydeder ve 10 mesajı aşan eski turları BİLGE-1B arşivine aktarır."""
+        self.history.append({"role": "user", "content": str(user_message or "")})
+        self.history.append({"role": "assistant", "content": str(assistant_message or "")})
+        self.memory.sync_overflow(self.history)
+
     def reset_chat(self) -> None:
+        """Yeni Sohbet: hem kısa süreli pencereyi hem uzun süreli BİLGE-1B anlamsal belleğini sıfırlar."""
         self.cancel_event.set()
         self.history.clear()
+        self.memory.clear()
 
     def cleanup(self) -> None:
         """Oturum sona erdiğinde geçici dosyaları ve bellek referanslarını temizler."""
         self.cancel_event.set()
         self.history.clear()
+        self.memory.clear()
         self.rag.clear()
         self.uploaded_images.clear()
         self.generated_images.clear()

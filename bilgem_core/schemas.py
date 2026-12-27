@@ -96,7 +96,7 @@ class ChunkRecord(BaseModel):
 
 
 class SearchResult(BaseModel):
-    """Hibrit arama (Semantik + BM25) sonucu."""
+    """Hibrit arama (Semantik + BM25) veya canlı web sonucu."""
 
     chunk_id: str
     source: str
@@ -106,6 +106,7 @@ class SearchResult(BaseModel):
     semantic_score: float = Field(ge=0.0, le=1.0)
     keyword_score: float = Field(ge=0.0, le=1.0)
     relation_note: str = ""
+    url: Optional[str] = None
 
 
 class ClaimVerification(BaseModel):

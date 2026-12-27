@@ -53,3 +53,63 @@ def test_telemetry_tracker_records_metrics():
     assert summary["operations"]["llm_stream"]["avg_ttft_ms"] == 180.2
     assert summary["operations"]["llm_stream"]["avg_tokens_per_sec"] == 42.8
     assert summary["operations"]["rag_search"]["avg_ms"] == 14.6
+
+
+def test_dual_layer_memory_10msg_window_semantic_recall_and_4096_cap(tmp_path: Path):
+    """Son 10 mesaj penceresi, >10 eski turların BİLGE-1B anlamsal geri çağırması (>=0.45) ve 4096 token VRAM sınırı."""
+    from bilgem_core.engine import BilgemPlatform, MAX_SAFE_INPUT_TOKENS, _estimate_tokens, _trim_messages_to_token_budget
+
+    captured_messages = []
+
+    def _capture_llm(messages, gen_cfg):
+        captured_messages.append([dict(m) for m in messages])
+        yield "Tamam, not aldım."
+
+    plat = BilgemPlatform(llm_stream_override=_capture_llm, output_root=tmp_path)
+    sid = plat.sessions.create_session_id()
+    session = plat.sessions.get_or_create(sid)
+
+    # Tur 1 (eski tur — 10 mesaj penceresinin dışına itilecek)
+    session.record_turn(
+        "Benim özel laboratuvar projem Kutup Yıldızı ve hedef bütçem 85000 TL.",
+        "Kutup Yıldızı projesi ve 85000 TL bütçe bilgisini kaydettim.",
+    )
+    # 6 alakasız ara tur ekleyerek (toplam 14 mesaj) Tur 1'i 10 mesaj penceresinin dışına çıkar
+    for i in range(6):
+        session.record_turn(f"Gündelik sohbet konusu numara {i}", f"Anlaşıldı, konu {i} yanıtlandı.")
+
+    assert len(session.history) == 14
+    assert len(session.memory.get_short_term_window(session.history)) == 10
+    assert session.memory.archive_count() >= 2
+
+    # Şimdi Tur 1 ile ilgili soru sor -> sistem promptunda [Önceki Sohbetten Hatırlananlar] + canlı TR tarih olmalı!
+    ev = list(
+        plat.stream_turn(
+            sid,
+            "Özel laboratuvar projem Kutup Yıldızı bütçem ne kadardı?",
+            manual_mode="Hızlı Sohbet",
+            use_web=False,
+        )
+    )[-1]
+    assert ev["done"] is True
+    sent = captured_messages[-1]
+    sys_txt = sent[0]["content"]
+    assert sys_txt.startswith("[Canlı Türkiye Tarih ve Saat (")
+    assert "[Önceki Sohbetten Hatırlananlar]" in sys_txt
+    assert "Kutup Yıldızı" in sys_txt
+    # Kısa süreli pencere en fazla 10 mesaj + 1 system + 1 current user = 12 mesaj
+    assert len(sent) <= 12
+
+    # Yeni Sohbet (reset_chat) her iki katmanı da tamamen sıfırlamalı
+    session.reset_chat()
+    assert len(session.history) == 0 and session.memory.archive_count() == 0
+
+    # 4096 token VRAM güvenlik sınırı testi
+    huge_msgs = [{"role": "system", "content": "Sistem talimatı."}]
+    for i in range(20):
+        huge_msgs.append({"role": "user" if i % 2 == 0 else "assistant", "content": ("uzun bağlam kelimesi " * 250)})
+    huge_msgs.append({"role": "user", "content": "Son soru nedir?"})
+    trimmed = _trim_messages_to_token_budget(huge_msgs, max_tokens=MAX_SAFE_INPUT_TOKENS)
+    total_est = sum(_estimate_tokens(m["content"]) for m in trimmed)
+    assert total_est <= MAX_SAFE_INPUT_TOKENS
+    assert trimmed[0]["role"] == "system" and trimmed[-1]["content"] == "Son soru nedir?"

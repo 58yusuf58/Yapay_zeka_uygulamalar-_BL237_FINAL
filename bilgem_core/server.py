@@ -175,9 +175,25 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
-        session.cancel_event.set()
         session.reset_chat()
-        return {"status": "ok", "session_id": sid}
+        return {
+            "status": "ok",
+            "session_id": sid,
+            "short_term_messages": len(session.history),
+            "archived_turns": session.memory.archive_count(),
+        }
+
+    @app.get("/api/session/{session_id}/memory")
+    async def api_session_memory(session_id: str) -> Dict[str, Any]:
+        plat = get_platform()
+        sid = _safe_session_id(session_id)
+        session = plat.sessions.get_or_create(sid)
+        return {
+            "session_id": sid,
+            "total_messages": len(session.history),
+            "short_term_messages": len(session.memory.get_short_term_window(session.history)),
+            "archived_turns": session.memory.archive_count(),
+        }
 
     @app.post("/api/stop")
     async def api_stop_generation(req: StopRequest) -> Dict[str, Any]:
