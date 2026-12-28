@@ -55,15 +55,16 @@ def test_15_hardware_profiles_l4_a100_h100_t4_and_cpu_fallback():
     assert p_a100_40.llm_model_id == "unsloth/Qwen3-32B-bnb-4bit" and p_a100_40.tr_specialist_model_id is None
     assert p_a100_40.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p_a100_40.image_gen_guidance == 6.5
 
-    # L4 Pro (20-35 GB): Qwen3-14B 4-bit + Embedding CPU'da + SDXL-Turbo (guidance=1.5)
+    # L4 Pro (19.5-35 GB): Qwen3-14B 4-bit + Embedding CPU'da + SDXL-Turbo (guidance=1.5)
     assert p_l4.tier == "L4_PRO" and p_l4.embedding_device == "cpu" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.llm_load_in_4bit is True
+    assert p_l4.image_gen_supported is True and p_l4.image_gen_model_id == "stabilityai/sdxl-turbo"
     assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 1.5
 
-    # T4 Eco (< 20 GB): Qwen3-8B 4-bit + Embedding CPU'da + 512px VLM & SDXL-Turbo (guidance=1.5)
+    # T4 Eco (< 19.5 GB): Qwen3-8B 4-bit + Embedding CPU'da + Görsel Üret devre dışı (L4+ gerekir)
     assert p_t4.tier == "T4_ECO" and p_t4.embedding_device == "cpu" and p_t4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit" and p_t4.llm_load_in_4bit is True
-    assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512) and p_t4.image_gen_steps == 4 and p_t4.image_gen_guidance == 1.5
+    assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_supported is False and p_t4.image_gen_model_id is None
 
-    assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu"
+    assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu" and p_cpu.image_gen_supported is False and p_cpu.image_gen_model_id is None
 
 
 def test_a100_80gb_multi_expert_routing_and_warm_budget():
@@ -298,3 +299,13 @@ def test_t4_eco_startup_loads_only_bilge_and_defers_heavy_models():
     pos, neg = t4_plat._prepare_image_prompts("Gün batımında deniz feneri çiz")
     assert pos and neg
     assert list(t4_plat.models.get_runtime_status()["loaded_models"].keys()) == ["embedding"]
+
+    # T4_ECO profilinde Görsel Üret çalışma zamanında engellenmeli ve temiz uyarı dönmeli
+    sid = t4_plat.sessions.create_session_id()
+    sess = t4_plat.sessions.get_or_create(sid)
+    with pytest.raises(RuntimeError, match="L4"):
+        t4_plat.generate_image("Gün batımında deniz feneri çiz", sess)
+    evs = list(t4_plat.stream_turn(sid, "Gün batımında deniz feneri çiz", manual_mode="Görsel Üret", use_web=False))
+    assert evs and evs[-1]["done"] is True and evs[-1]["image_path"] is None
+    assert "NVIDIA L4" in evs[-1]["answer"] and "T4_ECO" in evs[-1]["answer"]
+    assert "image_gen" not in t4_plat.models.get_runtime_status()["loaded_models"]

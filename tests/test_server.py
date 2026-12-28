@@ -100,6 +100,7 @@ def test_fastapi_root_health_and_static_assets(tmp_path: Path):
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
     h = r_health.json()
+    assert h["version"] == "5.5.0" and client.app.version == "5.5.0"
     assert h["status"] == "ready" and h["ok"] is True and len(h["modes"]) == 7 and h["reasoning_levels"] == ["Oto", "Low", "Medium", "High"]
     assert h["active_engine"] == "BİLGEM Çekirdek" and h["brand"] == "BİLGEM AI · Pro"
     assert "active_profile" in h and "vram_free_gb" in h and "last_error" in h and len(h["available_profiles"]) == 5

@@ -177,16 +177,16 @@ def criterion_3_hardware_and_multi_expert() -> str:
     pt4 = HardwareManager(_hw("Tesla T4", 14.7, bf16=False)).get_hardware_profile()
 
     assert p80.tier == "A100_80GB_ULTRA" and p80.warm_preload_experts is True
-    assert p80.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+    assert p80.llm_model_id == "unsloth/Qwen3-32B-bnb-4bit"
     assert p80.tr_specialist_model_id == "Trendyol/Trendyol-LLM-8B-T1" and p80.tr_specialist_load_in_4bit is False
     assert p80.vlm_model_id == "Qwen/Qwen2-VL-7B-Instruct"
-    assert p40.tier == "A100_40GB" and p40.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+    assert p40.tier == "A100_40GB" and p40.llm_model_id == "unsloth/Qwen3-32B-bnb-4bit"
     assert pl4.tier == "L4_PRO" and pl4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit"
-    assert pt4.tier == "T4_ECO" and pt4.llm_model_id == "Trendyol/Trendyol-LLM-8B-T1"
+    assert pt4.tier == "T4_ECO" and pt4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit"
 
     plat80 = BilgemPlatform(hardware_manager=HardwareManager(_hw("NVIDIA A100-SXM4-80GB", 79.2)))
     dec_code = plat80.router.route("Python binary search yaz", manual_mode="Kodlama")
-    assert plat80.select_llm_expert(dec_code, "Kodlama", "Python binary search yaz") == ("llm", "unsloth/Qwen3-32B-unsloth-bnb-4bit")
+    assert plat80.select_llm_expert(dec_code, "Kodlama", "Python binary search yaz") == ("llm", "unsloth/Qwen3-32B-bnb-4bit")
     dec_chat = plat80.router.route("selam", manual_mode="Hızlı Sohbet")
     assert plat80.select_llm_expert(dec_chat, "Hızlı Sohbet", "selam") == ("tr_llm", "Trendyol/Trendyol-LLM-8B-T1")
 
@@ -213,10 +213,10 @@ def criterion_4_image_gen_and_negative_prompt() -> str:
     pl4 = HardwareManager(_hw("NVIDIA L4", 22.5)).get_hardware_profile()
     pt4 = HardwareManager(_hw("Tesla T4", 14.7, bf16=False)).get_hardware_profile()
 
-    assert p80.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p80.image_gen_guidance == 6.5
-    assert p40.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p40.image_gen_guidance == 6.5
-    assert pl4.image_gen_model_id == "stabilityai/sdxl-turbo" and pl4.image_gen_guidance == 1.5
-    assert pt4.image_gen_model_id == "stabilityai/sdxl-turbo" and pt4.image_gen_guidance == 1.5
+    assert p80.image_gen_supported is True and p80.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p80.image_gen_guidance == 6.5
+    assert p40.image_gen_supported is True and p40.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p40.image_gen_guidance == 6.5
+    assert pl4.image_gen_supported is True and pl4.image_gen_model_id == "stabilityai/sdxl-turbo" and pl4.image_gen_guidance == 1.5
+    assert pt4.image_gen_supported is False and pt4.image_gen_model_id is None
 
     engine_src = (ROOT / "bilgem_core" / "engine.py").read_text(encoding="utf-8")
     assert "DPMSolverMultistepScheduler" in engine_src

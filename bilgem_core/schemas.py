@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, Field
 
+BILGEM_CORE_VERSION = "5.5.0"
+
 
 IntentLabel = Literal[
     "casual_conversation",
@@ -54,7 +56,8 @@ class HardwareProfile(BaseModel):
     tr_specialist_model_id: Optional[str] = None
     tr_specialist_load_in_4bit: bool = False
     vlm_model_id: str = "Qwen/Qwen2-VL-7B-Instruct"
-    image_gen_model_id: str = "stabilityai/sdxl-turbo"
+    image_gen_model_id: Optional[str] = "stabilityai/sdxl-turbo"
+    image_gen_supported: bool = True
     compute_dtype: str = "float16"
     use_sdpa: bool = True
     max_context_tokens: int = 4096

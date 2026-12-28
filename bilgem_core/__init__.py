@@ -10,7 +10,9 @@ import os
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
-__version__ = "5.4.0"
+from bilgem_core.schemas import BILGEM_CORE_VERSION
+
+__version__ = BILGEM_CORE_VERSION
 
 from bilgem_core.hardware import HardwareManager, ModelManager
 from bilgem_core.router import BilgeIntentRouter, LocalBilgeEmbedder, has_live_web_trigger

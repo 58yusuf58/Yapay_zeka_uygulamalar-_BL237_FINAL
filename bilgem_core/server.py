@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field
 from bilgem_core.engine import BilgemPlatform, map_user_friendly_error
 from bilgem_core.hardware import get_public_profile_catalog
 from bilgem_core.rag import ALLOWED_DOC_EXTENSIONS, MAX_FILE_SIZE_BYTES, sanitize_filename
+from bilgem_core.schemas import BILGEM_CORE_VERSION
 
 logger = logging.getLogger("bilgem.server")
 
@@ -132,7 +133,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
     app = FastAPI(
         title="BİLGEM AI · Pro",
-        version="5.4.0",
+        version=BILGEM_CORE_VERSION,
         description="BİLGEM AI Pro — Akıllı Yönlendirici, Hibrit RAG, BİLGE-Ground Check ve Canlı SSE Akışı",
         lifespan=lifespan,
     )
@@ -172,7 +173,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             "status": rt["status"],  # "loading" | "ready" | "switching" | "error"
             "ok": rt["status"] != "error",
             "state_detail": rt["state_detail"],
-            "version": "5.5.0",
+            "version": BILGEM_CORE_VERSION,
             "brand": "BİLGEM AI · Pro",
             "gpu_name": rt["gpu_name"],
             "cuda_available": rt["cuda_available"],

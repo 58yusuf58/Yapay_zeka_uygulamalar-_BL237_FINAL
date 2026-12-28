@@ -16,7 +16,7 @@ A100 (40 GB / 80 GB) opsiyonel yüksek performans seçeneğidir. NVIDIA T4 (15 G
 | **Ultra Hafif / Acil** | `3.5 – 10 GB` veya düşük boş VRAM | `Qwen/Qwen2.5-3B-Instruct` (~2.4 GB) → `1.5B` (~1.3 GB) | `2048` bağlam · `0.7 GB` pay | Boş VRAM kritik seviyedeyken otomatik düşüş katmanı. |
 | **`CPU_FALLBACK`** | `< 3.5 GB` veya GPU yok | Ağır LLM yüklenmez | `2048` bağlam · `0.5 GB` pay | Web arayüzü, Router, RAG, Ground Check ve testler CPU'da çalışır. |
 
-> **Kod-Doküman Notu (`T4_ECO`):** `bilgem_core/hardware.py` içindeki `T4_ECO` veri sınıfı geriye dönük test uyumluluğu için varsayılan `image_gen_model_id` ve `vlm_model_id` alanlarını taşımaya devam eder; ancak pratikte T4 (15 GB) üzerinde **Görsel Üret / SDXL desteklenmez** ve ağır çok-modlu işlemler için en az **NVIDIA L4 (24 GB)** gereklidir.
+> **Çalışma Zamanı Koruması (`T4_ECO`):** `bilgem_core/hardware.py` içinde `T4_ECO` (ve `CPU_FALLBACK`) profilleri `image_gen_supported=False` / `image_gen_model_id=None` ile tanımlıdır; T4 üzerinde **Görsel Üret** çağrıldığında SDXL yüklenmeden kullanıcıya açık Türkçe uyarı döndürülür ve **NVIDIA L4 (24 GB — Önerilen)** veya **A100** önerilir.
 
 ## 2. T4 (15 GB / ~14.6 GB VRAM) Sınırları
 

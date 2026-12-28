@@ -620,16 +620,19 @@ class BilgemPlatform:
         except Exception as exc:
             status["vlm"] = f"error: {exc}"
 
-        # 4) Görsel Üretim Uzmanı (SDXL-Turbo BF16, 4 adım)
-        try:
-            self.models.load_model(
-                slot="image_gen",
-                model_id=prof.image_gen_model_id,
-                loader_fn=self._load_image_pipeline,
-            )
-            status["image_gen"] = "warm"
-        except Exception as exc:
-            status["image_gen"] = f"error: {exc}"
+        # 4) Görsel Üretim Uzmanı (SDXL, yalnızca desteklenen profillerde)
+        if prof.image_gen_supported and prof.image_gen_model_id:
+            try:
+                self.models.load_model(
+                    slot="image_gen",
+                    model_id=prof.image_gen_model_id,
+                    loader_fn=self._load_image_pipeline,
+                )
+                status["image_gen"] = "warm"
+            except Exception as exc:
+                status["image_gen"] = f"error: {exc}"
+        else:
+            status["image_gen"] = "disabled_for_tier"
 
         return status
 
@@ -1193,14 +1196,13 @@ class BilgemPlatform:
         """İstemi arka planda LLM Görsel Yönetmen ile positive+negative prompta çevirip hızlı/stabil SDXL PNG üretir."""
         t0 = time.perf_counter()
         clean_tr = (prompt_tr or "").strip()
-        # 1) LLM henüz bellekteyse silmeden önce sessizce İngilizce positive + negative SDXL promptu üret
-        positive_prompt_en, negative_prompt_en = self._prepare_image_prompts(clean_tr)
         res_w, res_h = self.models.profile.image_gen_resolution
         is_turbo = "turbo" in (self.models.profile.image_gen_model_id or "").lower()
         steps = 4 if is_turbo else min(20, int(self.models.profile.image_gen_steps))
         guidance = max(1.5, float(self.models.profile.image_gen_guidance)) if is_turbo else max(1.0, float(self.models.profile.image_gen_guidance))
 
         if self._image_gen_override is not None:
+            positive_prompt_en, _ = self._prepare_image_prompts(clean_tr)
             out_file = self._image_gen_override(positive_prompt_en, session.artifact_dir)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             session.generated_images.append(out_file)
@@ -1215,9 +1217,18 @@ class BilgemPlatform:
             }
 
         if not self.models.info.cuda_available:
-            raise RuntimeError("BİLGEM Görsel Üretim motoru için CUDA GPU gereklidir.")
+            raise RuntimeError("BİLGEM Görsel Üretim motoru için en az NVIDIA L4 (24 GB) CUDA GPU gereklidir.")
 
-        # 2) L4 / T4 üzerinde SDXL yüklenmeden HEMEN ÖNCE aktif LLM ve VLM'i tamamen boşalt
+        if not self.models.profile.image_gen_supported or not self.models.profile.image_gen_model_id:
+            raise RuntimeError(
+                "Görsel Üret özelliği mevcut düşük bellek profilinde (T4 / < 19.5 GB VRAM) desteklenmez. "
+                "Görsel üretmek için en az NVIDIA L4 (24 GB — Önerilen) veya NVIDIA A100 GPU kullanın."
+            )
+
+        # 1) LLM henüz bellekteyse silmeden önce sessizce İngilizce positive + negative SDXL promptu üret
+        positive_prompt_en, negative_prompt_en = self._prepare_image_prompts(clean_tr)
+
+        # 2) L4 / A100-40GB üzerinde SDXL yüklenmeden HEMEN ÖNCE aktif LLM ve VLM'i tamamen boşalt
         self._release_heavy_models_for_image_gen()
 
         pipe = self.models.switch_model(
@@ -1489,6 +1500,41 @@ class BilgemPlatform:
 
             # 4) Görsel Üretme (Sessiz arka plan çevirisi + %100 Türkçe yanıt kartı)
             if decision.requires_image_generation:
+                if self._image_gen_override is None and (
+                    not self.models.info.cuda_available
+                    or not self.models.profile.image_gen_supported
+                    or not self.models.profile.image_gen_model_id
+                ):
+                    summary = build_analysis_summary(decision)
+                    if not self.models.info.cuda_available:
+                        clean_body = (
+                            "**Görsel Üret** özelliği için en az **NVIDIA L4 (24 GB)** CUDA GPU gereklidir; "
+                            "CPU ortamında görsel üretim motoru yüklenmedi."
+                        )
+                    else:
+                        clean_body = (
+                            f"**Görsel Üret** özelliği mevcut donanım profilinde (`{self.models.profile.tier}` · "
+                            f"{self.models.info.total_vram_gb:.1f} GB VRAM) desteklenmez; bellek taşmasını önlemek için "
+                            "devre dışı bırakılmıştır. Görsel üretmek için çalışma zamanını **NVIDIA L4 (24 GB — Önerilen)** "
+                            "veya **NVIDIA A100** olarak değiştirin."
+                        )
+                    final_txt = f"{summary}\n\n{clean_body}"
+                    dur_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
+                    session.record_turn(msg, final_txt)
+                    yield {
+                        "text": final_txt,
+                        "answer": clean_body,
+                        "thinking": "",
+                        "thinking_open": False,
+                        "thinking_duration_sec": 0.0,
+                        "sources": [],
+                        "ground_check": None,
+                        "image_path": None,
+                        "decision": dec_dict,
+                        "done": True,
+                        "metrics": {"duration_ms": dur_ms, "total_turn_ms": dur_ms},
+                    }
+                    return
                 yield {
                     "text": "*Görsel üretiliyor...*",
                     "answer": "*Görsel üretiliyor...*",
