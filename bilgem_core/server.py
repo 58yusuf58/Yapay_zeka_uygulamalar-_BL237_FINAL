@@ -15,11 +15,11 @@ import asyncio
 from collections import OrderedDict, deque
 import hashlib
 import hmac
+import html
 import io
 import json
 import logging
 import os
-import queue as std_queue
 import re
 import shutil
 import socket
@@ -53,6 +53,12 @@ from bilgem_core.hardware import get_public_profile_catalog
 from bilgem_core.rag import ALLOWED_DOC_EXTENSIONS, MAX_FILE_SIZE_BYTES, sanitize_filename
 from bilgem_core.reminders import ReminderManager
 from bilgem_core.schemas import BILGEM_CORE_VERSION
+from bilgem_core.tunnel import (
+    resolve_colab_proxy_url,
+    start_verified_cloudflare_tunnel,
+    terminate_process_safely,
+    wait_for_local_health_ready,
+)
 
 logger = logging.getLogger("bilgem.server")
 
@@ -859,15 +865,9 @@ def stop_web_server(port: int = 8000) -> None:
     """Önceki Uvicorn sunucusunu, Cloudflare tünelini ve varsa harici port çakışmasını temizler."""
     tunnel = _RUNTIME_HANDLES.get("tunnel")
     if tunnel is not None:
-        try:
-            tunnel.terminate()
-            tunnel.wait(timeout=3)
-        except Exception:
-            try:
-                tunnel.kill()
-            except Exception:
-                pass
+        terminate_process_safely(tunnel, timeout_sec=3.0)
         _RUNTIME_HANDLES["tunnel"] = None
+    _RUNTIME_HANDLES["tunnel_log"] = None
 
     srv = _RUNTIME_HANDLES.get("server")
     th = _RUNTIME_HANDLES.get("thread")
@@ -900,10 +900,10 @@ def stop_web_server(port: int = 8000) -> None:
 def _ensure_cloudflared() -> str:
     """`cloudflared` kurulu değilse sabit sürümü indirir ve SHA-256 doğrulaması yaparak atomik kurar."""
     existing = shutil.which("cloudflared")
-    if existing:
+    if existing and os.access(existing, os.X_OK):
         return existing
     target = Path("/usr/local/bin/cloudflared")
-    if target.is_file():
+    if target.is_file() and os.access(target, os.X_OK):
         return str(target)
     url = f"https://github.com/cloudflare/cloudflared/releases/download/{CLOUDFLARED_VERSION}/cloudflared-linux-amd64"
     tmp_target = target.with_suffix(".tmp")
@@ -937,9 +937,10 @@ def start_colab_web_server(
     warmup_on_start: bool = False,
 ) -> Dict[str, Any]:
     """
-    FastAPI + Uvicorn sunucusunu mevcut `BilgemPlatform` örneğiyle başlatır (çift VRAM kullanmaz)
-    ve Cloudflare Quick Tunnel (`https://....trycloudflare.com`) bağlantısını ekranda gösterir.
-    `warmup_on_start=True` ise ana sohbet modeli arka planda belleğe alınır (`/health` bu sırada `"loading"` döner).
+    FastAPI + Uvicorn sunucusunu mevcut `BilgemPlatform` örneğiyle başlatır (çift VRAM kullanmaz),
+    `/health` gerçekten `"ready"` olana kadar canlı ilerlemeyle bekler, ardından file-backed
+    `cloudflared` (`--protocol http2`) tünelini DoH + art arda 2x HTTPS 200 `/health` ile doğrulayıp
+    (ve Colab ortamında sıfır-DNS proxy yedeğiyle birlikte) tek seferde ekranda gösterir.
     """
     import uvicorn
 
@@ -957,120 +958,135 @@ def start_colab_web_server(
     server = uvicorn.Server(config)
     server.install_signal_handlers = lambda: None  # type: ignore[assignment]
 
-    th = threading.Thread(target=server.run, daemon=True, name="bilgem-uvicorn")
+    server_error_box: List[str] = []
+
+    def _run_uvicorn() -> None:
+        try:
+            server.run()
+        except BaseException as exc:
+            server_error_box.append(f"{type(exc).__name__}: {exc}")
+
+    th = threading.Thread(target=_run_uvicorn, daemon=True, name="bilgem-uvicorn")
     th.start()
     _RUNTIME_HANDLES["server"] = server
     _RUNTIME_HANDLES["thread"] = th
 
-    # Sağlık kontrolü bekle
-    ready = False
-    deadline = time.time() + 25.0
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
-                if resp.status == 200:
-                    ready = True
-                    break
-        except Exception:
-            time.sleep(0.3)
+    # 1) Önce yerel FastAPI /health HTTP 200 doğrulaması
+    try:
+        boot_payload = wait_for_local_health_ready(
+            port=port,
+            wait_for_ready=False,
+            boot_timeout_sec=25.0,
+            server_thread=th,
+        )
+    except RuntimeError as exc:
+        if server_error_box:
+            raise RuntimeError(f"{exc} (Uvicorn hatası: {server_error_box[0]})") from exc
+        raise
 
-    if not ready:
-        raise RuntimeError(f"FastAPI sunucusu 127.0.0.1:{port} üzerinde başlatılamadı.")
-
-    if (
+    # 2) WARMUP_ON_START=True iken model yüklenip ısınana kadar (/health == "ready") bekle; erken link basma
+    warmup_th: Optional[threading.Thread] = None
+    warmup_error_box: List[str] = []
+    should_warmup = bool(
         warmup_on_start
         and platform.models.info.cuda_available
         and not platform.models.profile.warm_preload_experts
         and platform.models.get_loaded_artifact("llm") is None
-    ):
+    )
+    if should_warmup:
+        platform.models._set_runtime_state(
+            "loading",
+            detail="Birincil sohbet modeli GPU belleğine yükleniyor...",
+        )
+
         def _bg_warmup() -> None:
             try:
                 platform.warmup_primary_llm(run_cuda_probe=True)
+                if platform.models.get_runtime_status().get("status") == "loading":
+                    platform.models._set_runtime_state("ready", detail="Hazır")
             except Exception as exc:
-                logger.warning("Başlangıç model ısınması tamamlanamadı (ilk mesajda yeniden denenir): %s", exc)
+                err_type = type(exc).__name__
+                warmup_error_box.append(f"{err_type}: {exc}")
+                platform.models._set_runtime_state(
+                    "error",
+                    detail=f"Başlangıç model yükleme hatası ({err_type})",
+                    error=f"{err_type}: {exc}",
+                    error_type=err_type,
+                )
+                logger.error("Başlangıç model ısınması başarısız oldu [%s]: %s", err_type, exc)
 
-        threading.Thread(target=_bg_warmup, daemon=True, name="bilgem-startup-warmup").start()
+        warmup_th = threading.Thread(target=_bg_warmup, daemon=True, name="bilgem-startup-warmup")
+        warmup_th.start()
 
+    if should_warmup or str(boot_payload.get("status") or "").lower() in ("loading", "switching"):
+        wait_for_local_health_ready(
+            port=port,
+            wait_for_ready=True,
+            boot_timeout_sec=25.0,
+            ready_timeout_sec=420.0,
+            poll_interval_sec=1.0,
+            progress_interval_sec=7.0,
+            server_thread=th,
+            warmup_thread=warmup_th,
+            warmup_error_box=warmup_error_box,
+        )
+
+    # 3) Colab ortamındaysak sıfır-DNS yerleşik proxy yedeğini al (lokal/CI'da None döner)
+    colab_proxy_url = resolve_colab_proxy_url(port)
+
+    # 4) File-backed cloudflared tüneli (--protocol http2 + DoH + art arda 2x HTTPS 200 + max 3 deneme)
     public_url: Optional[str] = None
+    tunnel_log: Optional[Path] = None
     if open_tunnel:
         cf_bin = _ensure_cloudflared()
-        tunnel_proc = subprocess.Popen(
-            [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+        tunnel_proc, public_url, tunnel_log = start_verified_cloudflare_tunnel(
+            cf_bin=cf_bin,
+            port=port,
+            max_attempts=3,
         )
         _RUNTIME_HANDLES["tunnel"] = tunnel_proc
+        _RUNTIME_HANDLES["tunnel_log"] = str(tunnel_log)
 
-        url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
-        line_q: "std_queue.Queue[Optional[str]]" = std_queue.Queue()
-
-        def _reader(proc: subprocess.Popen) -> None:
-            if proc.stdout is None:
-                line_q.put(None)
-                return
-            try:
-                for raw_ln in proc.stdout:
-                    line_q.put(raw_ln)
-            finally:
-                line_q.put(None)
-
-        threading.Thread(target=_reader, args=(tunnel_proc,), daemon=True, name="bilgem-cf-reader").start()
-
-        t_end = time.time() + 35.0
-        while time.time() < t_end:
-            rem = max(0.1, min(0.5, t_end - time.time()))
-            try:
-                line = line_q.get(timeout=rem)
-            except std_queue.Empty:
-                if tunnel_proc.poll() is not None:
-                    break
-                continue
-            if line is None:
-                break
-            m = url_re.search(line)
-            if m:
-                public_url = m.group(0)
-                break
-
-        if not public_url:
-            try:
-                tunnel_proc.terminate()
-                tunnel_proc.wait(timeout=3)
-            except Exception:
-                try:
-                    tunnel_proc.kill()
-                except Exception:
-                    pass
-            _RUNTIME_HANDLES["tunnel"] = None
-            raise RuntimeError("Cloudflare Quick Tunnel (trycloudflare.com) bağlantısı alınamadı.")
-
-        # Tünel çıktısını arka planda tüketerek kuyruk/pipe dolmasını önle
-        def _drain_q() -> None:
-            while True:
-                item = line_q.get()
-                if item is None:
-                    break
-
-        threading.Thread(target=_drain_q, daemon=True, name="bilgem-cf-drain").start()
-
-        print(f"\nBİLGEM AI Pro Canlı Web Arayüzü: {public_url}\n", flush=True)
+    # 5) Tüm doğrulamalar bittikten sonra yalnızca TEK SEFER temiz ve tıklanabilir bağlantıları bas
+    if public_url or colab_proxy_url:
+        if public_url:
+            print(f"\nBİLGEM AI Hazır: {public_url}", flush=True)
+        if colab_proxy_url:
+            print(f"Yedek (DNS Gerekmez — Colab Proxy): {colab_proxy_url}", flush=True)
+        print("", flush=True)
         try:
             from IPython.display import HTML, display
 
             rt = platform.models.get_runtime_status()
+            gpu_esc = html.escape(str(rt.get("gpu_name") or "CPU"))
+            primary_html = ""
+            if public_url:
+                u_esc = html.escape(public_url, quote=True)
+                primary_html = (
+                    '<div style="margin-top:8px;font-size:15px;"><b>BİLGEM AI Hazır:</b> '
+                    f'<a href="{u_esc}" target="_blank" rel="noopener noreferrer" '
+                    'style="color:#DF9A73;font-weight:700;text-decoration:underline;">'
+                    f'{u_esc}</a></div>'
+                )
+            proxy_html = ""
+            if colab_proxy_url:
+                p_esc = html.escape(colab_proxy_url, quote=True)
+                proxy_html = (
+                    '<div style="margin-top:6px;font-size:13px;color:#CFC9C3;">'
+                    'Yedek (DNS Gerekmez — Colab Proxy): '
+                    f'<a href="{p_esc}" target="_blank" rel="noopener noreferrer" '
+                    'style="color:#DF9A73;text-decoration:underline;">'
+                    f'{p_esc}</a></div>'
+                )
             display(
                 HTML(
                     '<div style="padding:18px 22px;border-radius:14px;background:#0B0A0A;'
                     'border:1.5px solid #C87D55;color:#ECE8E3;font-family:Inter,system-ui,sans-serif;margin:10px 0;">'
                     '<div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#C87D55;font-weight:700;">'
-                    f'BİLGEM AI · Pro · {rt["gpu_name"]}</div>'
-                    '<div style="margin-top:8px;font-size:15px;">Canlı Web Arayüzü Hazır: '
-                    f'<a href="{public_url}" target="_blank" style="color:#DF9A73;font-weight:700;text-decoration:underline;">'
-                    f'{public_url}</a></div>'
+                    f'BİLGEM AI · Pro · {gpu_esc}</div>'
+                    f'{primary_html}{proxy_html}'
                     '<div style="margin-top:6px;font-size:12px;color:#A19A94;">'
-                    'Not: Yeni açılan trycloudflare.com adresi DNS yayılımı için 3–5 sn sonra yanıt vermezse sayfayı yenileyin.'
+                    'Sunucu modeli ısındı ve tünel HTTPS doğrulamasından geçti.'
                     '</div></div>'
                 )
             )
@@ -1080,7 +1096,9 @@ def start_colab_web_server(
     return {
         "local_url": f"http://127.0.0.1:{port}",
         "public_url": public_url,
-        "status": "running",
+        "colab_proxy_url": colab_proxy_url,
+        "tunnel_log": str(tunnel_log) if tunnel_log is not None else None,
+        "status": "ready",
     }
 
 
