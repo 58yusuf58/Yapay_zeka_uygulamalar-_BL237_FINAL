@@ -51,6 +51,7 @@ from pydantic import BaseModel, Field
 from bilgem_core.engine import BilgemPlatform, map_user_friendly_error
 from bilgem_core.hardware import get_public_profile_catalog
 from bilgem_core.rag import ALLOWED_DOC_EXTENSIONS, MAX_FILE_SIZE_BYTES, sanitize_filename
+from bilgem_core.reminders import ReminderManager
 from bilgem_core.schemas import BILGEM_CORE_VERSION
 
 logger = logging.getLogger("bilgem.server")
@@ -229,6 +230,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
     )
 
     rate_limiter = _InMemoryRateLimiter()
+    reminder_mgr = ReminderManager()
 
     def _guard_request(request: Request, bucket: str, max_requests: int, window_sec: float = 60.0) -> None:
         expected_tok = (os.getenv("BILGEM_ACCESS_TOKEN") or "").strip()
@@ -396,8 +398,52 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         _guard_request(request, "session_delete", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
+        reminder_mgr.clear_session(sid)
         deleted = plat.sessions.delete_session(sid)
         return {"status": "ok", "session_id": sid, "deleted": deleted}
+
+    @app.get("/api/reminders")
+    async def api_list_reminders(request: Request, session_id: str = "default") -> Dict[str, Any]:
+        _guard_request(request, "reminders", max_requests=120, window_sec=60.0)
+        sid = _safe_session_id(session_id)
+        items = reminder_mgr.list_reminders(sid)
+        return {
+            "status": "ok",
+            "session_id": sid,
+            "tz": reminder_mgr.get_timezone(sid),
+            "active_count": len(items),
+            "reminders": items,
+        }
+
+    @app.get("/api/reminders/due")
+    async def api_pop_due_reminders(request: Request, session_id: str = "default") -> Dict[str, Any]:
+        _guard_request(request, "reminders_due", max_requests=120, window_sec=60.0)
+        sid = _safe_session_id(session_id)
+        due_items, remaining = reminder_mgr.pop_due(sid)
+        return {
+            "status": "ok",
+            "session_id": sid,
+            "tz": reminder_mgr.get_timezone(sid),
+            "due": due_items,
+            "active_count": remaining,
+        }
+
+    @app.delete("/api/reminders")
+    async def api_delete_reminders(
+        request: Request,
+        session_id: str = "default",
+        reminder_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        _guard_request(request, "reminders_delete", max_requests=60, window_sec=60.0)
+        sid = _safe_session_id(session_id)
+        deleted, remaining = reminder_mgr.delete_reminders(sid, reminder_id=reminder_id)
+        return {
+            "status": "ok",
+            "session_id": sid,
+            "tz": reminder_mgr.get_timezone(sid),
+            "deleted": deleted,
+            "active_count": remaining,
+        }
 
     @app.post("/api/stop")
     async def api_stop_generation(req: StopRequest, request: Request) -> Dict[str, Any]:
@@ -550,6 +596,54 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
         if not (req.message or "").strip() and not image_path:
             raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
+
+        # Hafif saat dilimi & oturum içi hatırlatıcı kancası (GPU / Bilge-1B / LLM çağırmadan milisaniyede çözer)
+        if not image_path and req.mode in ("Otomatik", "Hızlı Sohbet", "Sohbet"):
+            t_rem = time.perf_counter()
+            rem_res = reminder_mgr.try_handle(req.message, sid)
+            if rem_res is not None:
+                rem_ms = round((time.perf_counter() - t_rem) * 1000.0, 2)
+                ans_txt = str(rem_res["answer"])
+                session.record_turn(req.message, ans_txt)
+
+                async def _reminder_sse():
+                    payload: Dict[str, Any] = {
+                        "text": ans_txt,
+                        "answer": ans_txt,
+                        "thinking": "",
+                        "thinking_open": False,
+                        "thinking_duration_sec": 0.0,
+                        "sources": [],
+                        "ground_check": None,
+                        "image_url": None,
+                        "decision": {
+                            "intent": "datetime_utility" if rem_res["action"] == "datetime_query" else "casual_conversation",
+                            "confidence": 1.0,
+                            "reasoning_level": "low",
+                            "selected_model": "bilgem-deterministik",
+                        },
+                        "done": True,
+                        "active_reminders": int(rem_res["active_count"]),
+                        "reminder_tz": rem_res["tz"],
+                        "reminder_action": rem_res["action"],
+                        "metrics": {
+                            "duration_ms": rem_ms,
+                            "total_turn_ms": rem_ms,
+                            "active_reminders": int(rem_res["active_count"]),
+                        },
+                        "cancelled": False,
+                    }
+                    yield _sse_frame("done", payload)
+
+                return StreamingResponse(
+                    _reminder_sse(),
+                    media_type="text/event-stream",
+                    headers={
+                        "Cache-Control": "no-cache",
+                        "Connection": "keep-alive",
+                        "X-Accel-Buffering": "no",
+                    },
+                )
 
         if req.memory_profile:
             req_prof = req.memory_profile.strip().lower()

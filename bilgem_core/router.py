@@ -215,7 +215,27 @@ _LIVE_WEB_TRIGGER_RE = re.compile(
 )
 
 _PURE_DATETIME_RE = re.compile(
-    r"(saat\s*kac|turkiye\s*saati|what\s+time|bugunun\s*tarihi|hangi\s*tarih|ayin\s*kaci|gunlerden\s*ne|\d+\s*gun\s*(sonra|once))",
+    r"(saat\s*kac|kac\s*saat\s*su\s*an|su\s*an\s*saat|turkiye\s*saati|yerel\s*saat|what\s+time|"
+    r"bugunun\s*tarihi|bugun\s*(?:tarih|ayin\s*kaci|gunlerden\s*ne|hangi\s*gun)|"
+    r"tarih\s*(?:kac|nedir|ne\b)|hangi\s*tarih|ayin\s*kaci|gunlerden\s*ne|haftanin\s*hangi\s*gunu|"
+    r"\d+\s*gun\s*(sonra|once))",
+    flags=re.IGNORECASE,
+)
+
+# Cihaz saati ayarı, zaman dilimi dönüşümü, alarm, hatırlatma veya bildirim talepleri
+# (içinde 'saat' geçse bile sabit Türkiye saati/tarihi kısayolunu ASLA tetiklememeli)
+_DATETIME_ACTION_EXCLUDE_RE = re.compile(
+    r"(\bayarla\w*\b|\bdegistir\w*\b|\bkur(?:a?bil\w*|ar\s*misin)?\b|\bbildirim\w*\b|\bbildiri\w*\b|"
+    r"\bhatirlat\w*\b|\balarm\w*\b|\bzamanlayici\w*\b|\bgeri\s*sayim\w*\b|\blondra\w*\b|\btokyo\w*\b|"
+    r"\bnew\s*york\b|\bparis\w*\b|\bberlin\w*\b|\bfark\w*\b|\bdonustur\w*\b|\bcevir\w*\b|"
+    r"\boldugunda\b|\bkurabilir\b|\batabilir\b)",
+    flags=re.IGNORECASE,
+)
+
+_DEVICE_TIME_ACTION_SIGNAL_RE = re.compile(
+    r"(\balarm\w*\b|\bbildirim\w*\b|\bbildiri\w*\b|\bhatirlat\w*\b|\bzamanlayici\w*\b|\bgeri\s*sayim\w*\b|"
+    r"\bsaat\w*\b.*\b(ayarla\w*|degistir\w*|kur\w*|londra\w*|tokyo\w*|fark\w*|donustur\w*|oldugunda)\b|"
+    r"\b(ayarla\w*|degistir\w*|londra\w*|tokyo\w*|donustur\w*)\b.*\bsaat\w*\b)",
     flags=re.IGNORECASE,
 )
 
@@ -254,6 +274,27 @@ def is_personal_or_trick_query(text: str) -> bool:
     if _SHORT_SMALLTALK_RE.match(fold):
         return True
     return False
+
+
+def is_direct_datetime_query(text: str) -> bool:
+    """
+    Sabit Türkiye saati/tarihi kısayolunu YALNIZCA açık güncel saat/tarih sorularında etkinleştirir.
+    Eylem, cihaz ayarı, zaman dilimi dönüşümü, alarm veya bildirim isteklerini kesinlikle reddeder.
+    """
+    fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
+    if not fold or _EXPLICIT_WEB_RE.search(fold):
+        return False
+    if _DATETIME_ACTION_EXCLUDE_RE.search(fold):
+        return False
+    return bool(_PURE_DATETIME_RE.search(fold))
+
+
+def is_device_or_time_action(text: str) -> bool:
+    """Alarm kurma, bildirim gönderme, hatırlatma veya cihaz saati/zaman dilimi ayarlama isteğini tanır."""
+    fold = normalize_turkish_text(text).translate(_TR_ASCII_FOLD)
+    if not fold or _EXPLICIT_WEB_RE.search(fold):
+        return False
+    return bool(_DEVICE_TIME_ACTION_SIGNAL_RE.search(fold))
 
 
 def has_live_web_trigger(text: str) -> bool:
@@ -506,6 +547,24 @@ class BilgeIntentRouter:
                 rationale="Kişisel/tuzak/sohbet koruması: gereksiz web araması ve uzun düşünme atlandı.",
             )
 
+        # 0.5) Cihaz saati / alarm / bildirim / zaman dilimi eylem istekleri:
+        #      Sabit tarih kısayoluna, web aramasına veya uzun <think> zincirine girmeden doğrudan hızlı LLM'e geçsin
+        if is_device_or_time_action(msg) and not has_image and (
+            not manual_mode or manual_mode in ("Otomatik", "Hızlı Sohbet", "Sohbet")
+        ):
+            return self._build_decision(
+                intent="casual_conversation",
+                confidence=0.95,
+                secondary=[],
+                reasoning_choice="low" if (not reasoning_choice or normalize_turkish_text(reasoning_choice) in ("oto", "otomatik")) else reasoning_choice,
+                use_web=False,
+                overridden_by_mode=manual_mode if manual_mode in MANUAL_MODE_TO_INTENT else None,
+                routing_ms=(time.perf_counter() - t0) * 1000.0,
+                rationale="Cihaz saati/alarm/bildirim eylem isteği: tarih kısayolu ve web atlandı, doğrudan LLM'e yönlendirildi.",
+                block_web=True,
+                has_documents=False,
+            )
+
         # 1) Yapısal Durum: Kullanıcının arayüzde elle seçtiği mod her zaman önceliklidir
         #    (Hızlı Sohbet'te kesin AST+SymPy aritmetik/cebir soruları LLM halüsinasyonuna bırakılmadan yakalanır)
         if manual_mode and manual_mode in MANUAL_MODE_TO_INTENT:
@@ -573,10 +632,27 @@ class BilgeIntentRouter:
                 rationale="Deterministik AST+SymPy matematik ifadesi doğrulandı.",
             )
 
+        # 3.5) Deterministik Durum: Açık güncel saat / tarih sorusu (alarm/ayar/bildirim hariç)
+        if is_direct_datetime_query(msg):
+            return self._build_decision(
+                intent="datetime_utility",
+                confidence=0.99,
+                secondary=[],
+                reasoning_choice=reasoning_choice,
+                use_web=False,
+                overridden_by_mode=None,
+                routing_ms=(time.perf_counter() - t0) * 1000.0,
+                rationale="Açık güncel saat/tarih sorusu doğrulandı.",
+            )
+
         # 4) Saf BİLGE Embedding Kosinüs Benzerliği (Sıfır Regex Boost)
         sem_map = self._compute_semantic_scores(msg)
         ranked = sorted(sem_map.items(), key=lambda x: x[1], reverse=True)
         top_intent, top_sem = ranked[0]
+
+        # Semantik skor `datetime_utility` seçse bile açık saat/tarih sorusu değilse sabit kısayolu çalıştırma
+        if top_intent == "datetime_utility" and not is_direct_datetime_query(msg):
+            top_intent = "casual_conversation"
 
         # Çoklu niyet tespiti (yalnızca saf kosinüs skor yakınlığına ve yapısal belge durumuna göre)
         secondary: List[IntentLabel] = [

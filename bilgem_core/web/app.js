@@ -368,6 +368,93 @@
   }
 
   /* ------------------------------------------------------------------------
+     Hafif Oturum İçi Hatırlatıcı Yoklaması (Boşta 0 istek, aktifken 20 sn)
+     ------------------------------------------------------------------------ */
+  let reminderPollTimer = null;
+  let reminderPollInFlight = false;
+
+  function stopReminderPolling() {
+    if (reminderPollTimer !== null) {
+      clearInterval(reminderPollTimer);
+      reminderPollTimer = null;
+    }
+  }
+
+  function appendPlainReminderMessage(bodyText) {
+    const chat = getActiveChat();
+    if (!chat) return;
+    el.welcomeView.hidden = true;
+    const slot = createAssistantMessageSlot(false);
+    const p = document.createElement("p");
+    p.textContent = String(bodyText || "");
+    slot.mdEl.textContent = "";
+    slot.mdEl.appendChild(p);
+    chat.messages.push({
+      role: "assistant",
+      text: String(bodyText || ""),
+      answer: String(bodyText || ""),
+      thinking: "",
+      thinkingDurationSec: 0,
+      sources: [],
+      groundCheck: null,
+      totalSec: "0.00",
+    });
+    chat.updatedAt = Date.now();
+    saveChats();
+    smartScrollBottom(false);
+  }
+
+  async function pollDueReminders() {
+    if (reminderPollInFlight || !state.sessionId) return;
+    reminderPollInFlight = true;
+    try {
+      const resp = await fetch(`/api/reminders/due?session_id=${encodeURIComponent(state.sessionId)}`, {
+        cache: "no-store",
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const dueList = Array.isArray(data.due) ? data.due : [];
+      for (const item of dueList) {
+        const tStr = item && item.time_local ? String(item.time_local) : "";
+        const lbl = item && item.label ? String(item.label) : "Hatırlatıcı";
+        const body = tStr ? `⏰ Hatırlatıcı (${tStr}): ${lbl}` : `⏰ Hatırlatıcı: ${lbl}`;
+        if ("Notification" in window && Notification.permission === "granted") {
+          try {
+            new Notification("BİLGEM AI", { body });
+          } catch (_) {}
+        }
+        showToast(body);
+        appendPlainReminderMessage(body);
+      }
+      if (Number(data.active_count || 0) <= 0) {
+        stopReminderPolling();
+      }
+    } catch (_) {
+    } finally {
+      reminderPollInFlight = false;
+    }
+  }
+
+  function syncReminderPolling(activeCount, fromUserAction) {
+    const count = Number(activeCount || 0);
+    if (count > 0) {
+      if (fromUserAction && "Notification" in window && Notification.permission === "default") {
+        try {
+          const p = Notification.requestPermission();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch (_) {}
+      }
+      if (reminderPollTimer === null) {
+        reminderPollTimer = setInterval(pollDueReminders, 20000);
+      }
+    } else {
+      stopReminderPolling();
+    }
+  }
+
+  window.addEventListener("beforeunload", stopReminderPolling);
+
+  /* ------------------------------------------------------------------------
      Yardımcılar (Toast, Scroll, Markdown + Highlight.js + Kopyala)
      ------------------------------------------------------------------------ */
   let toastTimer = null;
@@ -1590,6 +1677,10 @@
           });
 
           smartScrollBottom(false);
+
+          if (data.active_reminders !== undefined) {
+            syncReminderPolling(Number(data.active_reminders), true);
+          }
 
           if (!data.cancelled) {
             playChime();

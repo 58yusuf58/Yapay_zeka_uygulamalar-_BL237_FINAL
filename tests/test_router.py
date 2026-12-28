@@ -13,7 +13,13 @@ from pathlib import Path
 
 import torch
 
-from bilgem_core.router import BilgeIntentRouter, INTENT_PROTOTYPES, has_live_web_trigger, is_personal_or_trick_query
+from bilgem_core.router import (
+    BilgeIntentRouter,
+    INTENT_PROTOTYPES,
+    has_live_web_trigger,
+    is_direct_datetime_query,
+    is_personal_or_trick_query,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -155,3 +161,43 @@ def test_real_gpu_benchmark_enforces_zero_mock_and_unseen_datasets():
     with mock.patch("torch.cuda.is_available", return_value=False):
         with pytest.raises(RuntimeError, match="SIFIR MOCK KURALI"):
             bench.require_real_cuda_and_bilge()
+
+
+def test_datetime_shortcut_guards_actions_alarms_and_midword_trim():
+    """Sabit tarih/saat kısayolu yalnızca açık saat/tarih sorularında çalışmalı; alarm/ayar/bildirim isteklerini yakalamamalı."""
+    from bilgem_core.engine import _trim_midword_truncation
+
+    class _AlwaysDatetimeEmbedder(_ControlledOrthogonalEmbedder):
+        """Gerçek embedder bu mesajları `datetime_utility` seçse bile kural kapısı yakalamalı."""
+
+        def _vec(self, text: str) -> torch.Tensor:
+            if text in self._proto_map:
+                return super()._vec(text)
+            v = torch.zeros(self._dim, dtype=torch.float32)
+            v[self._labels.index("datetime_utility")] = 1.0
+            return v
+
+    for router in (BilgeIntentRouter(), BilgeIntentRouter(embedder=_AlwaysDatetimeEmbedder())):
+        # 1) Açık güncel saat sorusu -> kısayol ÇALIŞMALI
+        dec_ok = router.route("saat kaç?", manual_mode="Otomatik", use_web=True)
+        assert is_direct_datetime_query("saat kaç?") is True
+        assert dec_ok.intent == "datetime_utility" and dec_ok.requires_datetime is True
+
+        # 2-4) Eylem, cihaz ayarı, zaman dilimi dönüşümü, bildirim, alarm -> kısayol ÇALIŞMAMALI
+        for blocked_q in (
+            "saatimi londra saatine göre ayarla",
+            "saat 20 oldugunda bıldırı atabılır mısın?",
+            "alarm kurabilir misin?",
+        ):
+            assert is_direct_datetime_query(blocked_q) is False, f"Kısayol tetiklenmemeliydi: {blocked_q}"
+            dec = router.route(blocked_q, manual_mode="Otomatik", use_web=True)
+            assert dec.requires_datetime is False, f"requires_datetime False olmalıydı: {blocked_q}"
+            assert dec.intent != "datetime_utility", f"datetime_utility seçilmemeliydi: {blocked_q}"
+            assert dec.requires_web is False and dec.reasoning_level == "low"
+
+    # Kelime ortası kesilme düzeltmesi
+    cut = "Merhaba! Size yardımcı olmak isterim. Hangi konuda soru sormak istiyors"
+    trimmed = _trim_midword_truncation(cut)
+    assert trimmed == "Merhaba! Size yardımcı olmak isterim."
+    assert not trimmed.endswith("istiyors")
+    assert _trim_midword_truncation("Tek satır kesilen cümle örneği sormak istiyors") == "Tek satır kesilen cümle örneği sormak…"

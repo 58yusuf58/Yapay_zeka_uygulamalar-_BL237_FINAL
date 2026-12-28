@@ -49,7 +49,12 @@ from bilgem_core.modes import (
     strip_internal_reasoning,
     validate_python_code_blocks,
 )
-from bilgem_core.router import BilgeIntentRouter, LocalBilgeEmbedder, is_personal_or_trick_query
+from bilgem_core.router import (
+    BilgeIntentRouter,
+    LocalBilgeEmbedder,
+    is_direct_datetime_query,
+    is_personal_or_trick_query,
+)
 from bilgem_core.schemas import HardwareProfile, RouteDecision, SearchResult
 from bilgem_core.session import SessionContext, SessionManager, TelemetryTracker
 from bilgem_core.tools import DateTimeTool, MathEngine, WebResearchTool
@@ -241,6 +246,43 @@ class CachedBilgeEmbedder:
         if d.ndim == 1:
             d = d.unsqueeze(0)
         return q @ d.T
+
+
+def _trim_midword_truncation(text: str) -> str:
+    """
+    Üretim `max_new_tokens` sınırına takılıp kelime veya cümle ortasında kesildiyse
+    (kod bloğu açık değilse) son tam cümle sınırına veya temiz kelime sonuna yuvarlar.
+    """
+    s = (text or "").rstrip()
+    if not s or len(s) < 24:
+        return s
+    # Açık kod bloğu varsa veya zaten doğal bitiş noktalama işaretiyle bitiyorsa dokunma
+    if s.count("```") % 2 == 1 or s[-1] in ".!?…\"')]}»`":
+        return s
+    # Yeterli içerik kalıyorsa son tam cümle sınırına kırp
+    last_end = max(s.rfind(". "), s.rfind("! "), s.rfind("? "), s.rfind(".\n"), s.rfind("!\n"), s.rfind("?\n"))
+    if last_end >= int(len(s) * 0.45):
+        return s[: last_end + 1].rstrip()
+    # Aksi halde yarıda kesilen son kelime parçasını atıp temiz üç nokta ekle
+    last_sp = s.rfind(" ")
+    if last_sp >= int(len(s) * 0.5):
+        return s[:last_sp].rstrip(" ,;:-") + "…"
+    return s + "…"
+
+
+def _from_pretrained_with_dtype(model_cls: Any, model_id: str, dtype: torch.dtype, kwargs: Dict[str, Any]) -> Any:
+    """`transformers` yeni sürümlerinde `dtype=` kullanır; eski sürümlerde `torch_dtype=` yedeğine düşer."""
+    kw = dict(kwargs)
+    kw.pop("torch_dtype", None)
+    kw["dtype"] = dtype
+    try:
+        return model_cls.from_pretrained(model_id, **kw)
+    except TypeError as exc:
+        if "dtype" in str(exc).lower():
+            kw.pop("dtype", None)
+            kw["torch_dtype"] = dtype
+            return model_cls.from_pretrained(model_id, **kw)
+        raise
 
 
 def _estimate_tokens(text: str) -> int:
@@ -601,7 +643,6 @@ class BilgemPlatform:
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
             "low_cpu_mem_usage": True,
-            "torch_dtype": torch.bfloat16 if dtype == torch.bfloat16 else dtype,
             "token": token,
         }
         if profile.use_sdpa:
@@ -609,23 +650,23 @@ class BilgemPlatform:
         if use_4bit:
             kwargs["quantization_config"] = self._build_bnb_4bit_config(profile)
 
+        load_dtype = torch.bfloat16 if dtype == torch.bfloat16 else dtype
         try:
-            model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+            model = _from_pretrained_with_dtype(AutoModelForCausalLM, model_id, load_dtype, kwargs)
         except (ValueError, TypeError, NotImplementedError, ImportError) as exc:
             err_low = str(exc).lower()
             # Ön-nicemlenmiş bnb-4bit repolarında çift quantization_config çakışması veya SDPA uyumsuzluğu
             if "quantization_config" in err_low and "bnb-4bit" in model_id.lower():
                 self.models._release_cuda_memory()
                 kwargs.pop("quantization_config", None)
-                kwargs["torch_dtype"] = dtype
-                model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+                model = _from_pretrained_with_dtype(AutoModelForCausalLM, model_id, dtype, kwargs)
             elif kwargs.get("attn_implementation") == "sdpa" and (
                 "sdpa" in err_low or "attn_implementation" in err_low or isinstance(exc, NotImplementedError)
             ):
                 logger.warning("[LLM] %s için SDPA desteklenmedi (%s); eager moduna geçiliyor.", model_id, exc)
                 self.models._release_cuda_memory()
                 kwargs["attn_implementation"] = "eager"
-                model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+                model = _from_pretrained_with_dtype(AutoModelForCausalLM, model_id, load_dtype, kwargs)
             else:
                 raise
 
@@ -684,7 +725,6 @@ class BilgemPlatform:
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
             "low_cpu_mem_usage": True,
-            "torch_dtype": torch.bfloat16 if dtype == torch.bfloat16 else dtype,
             "token": token,
         }
         if profile.use_sdpa:
@@ -692,14 +732,15 @@ class BilgemPlatform:
         if use_4bit:
             kwargs["quantization_config"] = self._build_bnb_4bit_config(profile)
 
+        load_dtype = torch.bfloat16 if dtype == torch.bfloat16 else dtype
         try:
-            model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+            model = _from_pretrained_with_dtype(AutoModelForCausalLM, model_id, load_dtype, kwargs)
         except (ValueError, TypeError, NotImplementedError, ImportError) as exc:
             if kwargs.get("attn_implementation") == "sdpa":
                 logger.warning("[TR-LLM] %s için SDPA desteklenmedi (%s); eager moduna geçiliyor.", model_id, exc)
                 self.models._release_cuda_memory()
                 kwargs["attn_implementation"] = "eager"
-                model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+                model = _from_pretrained_with_dtype(AutoModelForCausalLM, model_id, load_dtype, kwargs)
             else:
                 raise
         if use_4bit:
@@ -1038,7 +1079,6 @@ class BilgemPlatform:
         vlm_kwargs: Dict[str, Any] = {
             "quantization_config": bnb_cfg,
             "device_map": self._gpu_device_map(),
-            "torch_dtype": dtype,
             "low_cpu_mem_usage": True,
             "token": token,
         }
@@ -1046,10 +1086,10 @@ class BilgemPlatform:
             vlm_kwargs["attn_implementation"] = "sdpa"
 
         try:
-            model = Qwen2VLForConditionalGeneration.from_pretrained(model_id, **vlm_kwargs)
+            model = _from_pretrained_with_dtype(Qwen2VLForConditionalGeneration, model_id, dtype, vlm_kwargs)
         except (ValueError, TypeError):
             vlm_kwargs.pop("attn_implementation", None)
-            model = Qwen2VLForConditionalGeneration.from_pretrained(model_id, **vlm_kwargs)
+            model = _from_pretrained_with_dtype(Qwen2VLForConditionalGeneration, model_id, dtype, vlm_kwargs)
 
         self._sync_bnb_compute_dtype(model, dtype)
         if hasattr(model, "config"):
@@ -1260,7 +1300,12 @@ class BilgemPlatform:
 
             # Timeout'lu TextIteratorStreamer: iptal (Durdur) veya işçi hatasında asla sonsuz kilitlenmez
             streamer = TextIteratorStreamer(tok, skip_prompt=True, skip_special_tokens=True, timeout=0.35)
-            max_new = min(int(gen_cfg.get("max_new_tokens", 256)), int(self.models.profile.max_new_tokens_cap))
+            req_max_new = int(gen_cfg.get("max_new_tokens", 256))
+            # Türkçe sondan eklemeli yapıda ~256 token cümle/kelime ortasında kesilebildiğinden,
+            # kullanıcı özellikle 'short' seçmediyse GPU üretiminde 384 token yumuşak tamamlanma payı ver
+            if req_max_new == 256 and str(gen_cfg.get("response_length") or "balanced") not in ("short", "kisa", "kısa"):
+                req_max_new = 384
+            max_new = min(req_max_new, int(self.models.profile.max_new_tokens_cap))
             pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
 
             eos_ids: List[int] = []
@@ -1280,9 +1325,9 @@ class BilgemPlatform:
                 if isinstance(tid, int) and tid >= 0 and tid != unk_id and tid not in eos_ids:
                     eos_ids.append(tid)
 
-            temp_val = max(0.0, min(1.2, float(gen_cfg.get("temperature", 0.5))))
+            temp_val = max(0.0, min(1.2, float(gen_cfg.get("temperature", 0.7))))
             do_sample = temp_val > 0.01
-            rep_pen = max(1.0, float(gen_cfg.get("repetition_penalty", 1.04)))
+            rep_pen = max(1.0, float(gen_cfg.get("repetition_penalty", 1.0)))
             gen_kwargs = {
                 **inputs,
                 "streamer": streamer,
@@ -1299,19 +1344,26 @@ class BilgemPlatform:
                 gen_kwargs["logits_processor"] = LogitsProcessorList([cjk_proc])
             if do_sample:
                 gen_kwargs["temperature"] = temp_val
-                gen_kwargs["top_p"] = max(0.1, min(1.0, float(gen_cfg.get("top_p", 0.9))))
+                gen_kwargs["top_p"] = max(0.1, min(1.0, float(gen_cfg.get("top_p", 0.8))))
+                gen_kwargs["top_k"] = max(1, int(gen_cfg.get("top_k", 20)))
             else:
                 # Repo generation_config.json içindeki varsayılan sampling bayraklarının uyarı/çakışma üretmesini önle
                 gen_kwargs["temperature"] = None
                 gen_kwargs["top_p"] = None
                 gen_kwargs["top_k"] = None
 
+            gen_state: Dict[str, Any] = {"hit_length_limit": False}
+            input_len = int(inputs["input_ids"].shape[1])
+
             def _worker() -> None:
                 with self._gpu_exec_lock:
                     try:
                         self._enable_tf32_if_supported()
                         with torch.inference_mode():
-                            model.generate(**gen_kwargs)
+                            out_ids = model.generate(**gen_kwargs)
+                        if out_ids is not None and hasattr(out_ids, "shape") and out_ids.ndim >= 2:
+                            gen_len = int(out_ids.shape[1]) - input_len
+                            gen_state["hit_length_limit"] = bool(gen_len >= max_new)
                     except Exception as exc:
                         err_cls = type(exc).__name__
                         err_msg = str(exc)
@@ -1345,7 +1397,23 @@ class BilgemPlatform:
                 try:
                     piece = next(streamer)
                 except queue.Empty:
-                    if cancel_event.is_set() or not th.is_alive():
+                    if cancel_event.is_set():
+                        break
+                    if not th.is_alive():
+                        # İşçi biterken streamer.end() tarafından kuyruğa bırakılan son parçaları boşalt
+                        while True:
+                            try:
+                                tail_piece = streamer.text_queue.get_nowait()
+                            except queue.Empty:
+                                break
+                            if tail_piece is None or tail_piece == streamer.stop_signal:
+                                break
+                            tail_clean = strip_cjk_characters(str(tail_piece))
+                            if tail_clean:
+                                if ttft_ms is None:
+                                    ttft_ms = (time.perf_counter() - t_start) * 1000.0
+                                token_count += max(1, len(tail_clean.split()))
+                                yield tail_clean
                         break
                     continue
                 except StopIteration:
@@ -1404,6 +1472,7 @@ class BilgemPlatform:
             "tokens_per_sec": round(token_count / elapsed, 2),
             "duration_ms": round(elapsed * 1000.0, 2),
             "cancelled": cancel_event.is_set(),
+            "hit_length_limit": bool(gen_state.get("hit_length_limit", False)),
         }
         self.telemetry.record(
             "llm_stream",
@@ -1836,8 +1905,8 @@ class BilgemPlatform:
                     }
                     return
 
-            # 2) Deterministik Türkiye Tarih & Saat
-            if decision.requires_datetime:
+            # 2) Deterministik Türkiye Tarih & Saat (yalnızca açık güncel saat/tarih sorularında)
+            if decision.requires_datetime and is_direct_datetime_query(msg):
                 dt_res = self.datetime_tool.answer_query(msg)
                 summary = build_analysis_summary(decision)
                 clean_body = dt_res["answer"]
@@ -2124,7 +2193,7 @@ class BilgemPlatform:
             raw_llm_messages.append({"role": "user", "content": user_content})
             llm_messages = _trim_messages_to_token_budget(raw_llm_messages, max_tokens=input_budget)
 
-            # Görev tipine göre doğruluk odaklı decoding parametreleri (kullanıcı seçimi her zaman önceliklidir)
+            # Görev tipine göre Qwen3 önerileriyle uyumlu decoding (kullanıcı seçimi her zaman önceliklidir)
             is_precise_task = decision.intent in ("coding_debugging", "document_analysis", "mathematical_reasoning") or bool(all_sources)
             if temperature is not None:
                 eff_temp = max(0.0, min(1.2, float(temperature)))
@@ -2137,14 +2206,18 @@ class BilgemPlatform:
             elif decision.intent == "research_analysis":
                 eff_temp = 0.3
             else:
+                # Qwen3 resmi non-thinking önerisi (temperature=0.7, top_p=0.8, top_k=20, repetition_penalty=1.0)
                 eff_temp = float(r_prof["temperature"])
 
-            rep_pen = 1.0 if is_precise_task else (1.02 if decision.intent == "research_analysis" else 1.04)
+            eff_top_p = 0.80 if (is_precise_task or not enable_thinking) else float(r_prof["top_p"])
+            rep_pen = 1.0 if (is_precise_task or not enable_thinking) else 1.02
             gen_cfg = {
                 "enable_thinking": enable_thinking,
                 "max_new_tokens": effective_max_tokens,
+                "response_length": len_norm,
                 "temperature": eff_temp,
-                "top_p": 0.90 if is_precise_task else float(r_prof["top_p"]),
+                "top_p": eff_top_p,
+                "top_k": 20,
                 "repetition_penalty": rep_pen,
                 "expert_slot": expert_slot,
                 "expert_model_id": expert_model_id,
@@ -2317,6 +2390,9 @@ class BilgemPlatform:
                     thinking_block = format_thinking_details(final_think_txt, in_progress=False)
             else:
                 clean_answer = clean_meta_labels(strip_cjk_characters(strip_internal_reasoning(raw_acc))).strip()
+
+            if clean_answer and stream_metrics.get("hit_length_limit") and not session.cancel_event.is_set():
+                clean_answer = _trim_midword_truncation(clean_answer)
 
             final_think_sec = (
                 round(max(0.1, (think_ended_at or time.perf_counter()) - think_started_at), 1)
