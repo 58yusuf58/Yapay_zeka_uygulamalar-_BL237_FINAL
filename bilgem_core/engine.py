@@ -32,6 +32,7 @@ from bilgem_core.hardware import (
     MEMORY_PROFILES,
     HardwareManager,
     ModelManager,
+    format_vram_snapshot,
     is_oom_or_offload_error,
     profile_key_for_model_id,
 )
@@ -326,9 +327,8 @@ class BilgemPlatform:
         if tok.pad_token_id is None and tok.eos_token_id is not None:
             tok.pad_token = tok.eos_token
 
-        # 32B/14B/8B/3B tüm GPU katmanlarında 4-bit NF4 zorunlu; KV cache için >= 5-6 GB tavan koruması
+        # 32B/14B/8B/3B tüm GPU katmanlarında gerçek 4-bit NF4 zorunlu; KV cache için >= 5-6 GB tavan koruması
         use_4bit = bool(getattr(profile, "llm_load_in_4bit", True)) or ("bnb-4bit" in model_id.lower())
-        is_prequantized = "bnb-4bit" in model_id.lower()
         max_mem = self.models.compute_vram_max_memory()
         self._offload_dir.mkdir(parents=True, exist_ok=True)
 
@@ -343,8 +343,7 @@ class BilgemPlatform:
             kwargs["max_memory"] = max_mem
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
-
-        if use_4bit and not (is_prequantized and dtype == torch.bfloat16):
+        if use_4bit:
             kwargs["quantization_config"] = self._build_bnb_4bit_config(profile)
 
         try:
@@ -354,7 +353,7 @@ class BilgemPlatform:
             # Ön-nicemlenmiş bnb-4bit repo config çakışması veya dict device_map + max_memory uyumsuzluğu
             if "quantization_config" in err_low or "max_memory" in err_low or "offload_folder" in err_low:
                 self.models._release_cuda_memory()
-                if "quantization_config" in err_low:
+                if "quantization_config" in err_low and "bnb-4bit" in model_id.lower():
                     kwargs.pop("quantization_config", None)
                 if "max_memory" in err_low:
                     kwargs.pop("max_memory", None)
@@ -367,22 +366,32 @@ class BilgemPlatform:
 
         if use_4bit:
             self._sync_bnb_compute_dtype(model, dtype)
+            is_q = bool(getattr(model, "is_loaded_in_4bit", False) or getattr(model, "is_quantized", False))
+            if not is_q and torch.cuda.is_available() and self.models.info.total_vram_gb < 60.0:
+                if any(sz in model_id.lower() for sz in ("32b", "14b")):
+                    self.models._dispose_artifact(model)
+                    del model
+                    self.models._release_cuda_memory()
+                    raise RuntimeError(
+                        f"CUDA out of memory: '{model_id}' 4-bit olarak yüklenemedi (16-bit taşma engellendi)."
+                    )
         if hasattr(model, "config"):
             model.config.use_cache = True
         model.eval()
         # GPU-native CJK yasaklı token tensörünü model yüklenirken TEK SEFERDE oluştur
         self._build_cjk_suppress_processor(tok, model=model)
+        # Yükleme sırasındaki geçici shard/dequantization tamponlarını hemen serbest bırak
+        if torch.cuda.is_available():
+            self.models._release_cuda_memory()
         mem_after = self.models.get_current_vram()
         logger.info(
-            "[LLM] %s yüklendi (4-bit=%s, dtype=%s, max_memory=%s) | VRAM: %.2f -> %.2f/%.2f GB (boş: %.2f GB)",
+            "[LLM] %s yüklendi (4-bit=%s, dtype=%s, max_memory=%s) | öncesi [%s] -> sonrası [%s]",
             model_id,
             getattr(model, "is_loaded_in_4bit", use_4bit),
             dtype,
             max_mem,
-            mem_before["used_gb"],
-            mem_after["used_gb"],
-            mem_after["total_gb"],
-            mem_after["free_gb"],
+            format_vram_snapshot(mem_before),
+            format_vram_snapshot(mem_after),
         )
         self.telemetry.record(
             "load_llm",
@@ -828,7 +837,8 @@ class BilgemPlatform:
         self.models.mark_in_use(expert_slot)
         inputs = None
         gen_kwargs: Dict[str, Any] = {}
-        gen_errors: List[Exception] = []
+        gen_errors: List[Tuple[str, str, bool]] = []
+        had_gen_error = False
         th: Optional[threading.Thread] = None
         try:
             enable_think = bool(gen_cfg.get("enable_thinking", False)) and (expert_slot != "tr_llm")
@@ -911,13 +921,22 @@ class BilgemPlatform:
                         with torch.inference_mode():
                             model.generate(**gen_kwargs)
                     except Exception as exc:
-                        gen_errors.append(exc)
+                        err_cls = type(exc).__name__
+                        err_msg = str(exc)
+                        is_oom = is_oom_or_offload_error(exc)
                         logger.error(
-                            "LLM generate hatası [%s]: %s\n%s",
-                            type(exc).__name__,
-                            exc,
+                            "LLM generate hatası [%s]: %s | VRAM=[%s]\n%s",
+                            err_cls,
+                            err_msg,
+                            format_vram_snapshot(self.models.get_current_vram()),
                             traceback.format_exc(),
                         )
+                        # Traceback çerçevelerini hemen temizle ki model/KV-cache GPU tensörleri serbest kalsın
+                        try:
+                            traceback.clear_frames(exc.__traceback__)
+                        except Exception:
+                            pass
+                        gen_errors.append((err_cls, err_msg, is_oom))
                     finally:
                         try:
                             streamer.end()
@@ -957,17 +976,25 @@ class BilgemPlatform:
 
             th.join(timeout=6.0)
             if gen_errors:
-                raise gen_errors[0]
+                had_gen_error = True
+                err_cls, err_msg, is_oom = gen_errors[0]
+                gen_errors.clear()
+                if is_oom and hasattr(torch.cuda, "OutOfMemoryError"):
+                    raise torch.cuda.OutOfMemoryError(f"[{err_cls}] {err_msg}")
+                raise RuntimeError(f"[{err_cls}] {err_msg}")
         finally:
             if th is not None and th.is_alive():
                 cancel_event.set()
                 th.join(timeout=6.0)
             self.models.unmark_in_use(expert_slot)
             gen_kwargs.clear()
-            del inputs
+            gen_errors.clear()
+            inputs = None
+            tok = None
+            model = None
             should_release = (
                 cancel_event.is_set()
-                or bool(gen_errors)
+                or had_gen_error
                 or (
                     torch.cuda.is_available()
                     and (

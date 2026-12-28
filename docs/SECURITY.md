@@ -1,31 +1,20 @@
 # Güvenlik Politikası (`SECURITY.md`)
 
-## 1. Gizli Anahtar ve Kişisel Veri Koruması
-
-- Kaynak kodda, Jupyter defterinde, test dosyalarında ve dokümantasyonda API anahtarı, Hugging Face token'ı, şifre veya kişisel bilgi saklanmaz.
-- `HF_TOKEN` yalnızca Colab Secrets üzerinden veya Git dışındaki yerel `.env` dosyasından okunur ve log çıktılarına yazılmaz.
-- GitHub Actions CI iş akışları (`.github/workflows/ci.yml` ve `notebook-validation.yml`), her gönderimde tüm depoyu gizli anahtar ve yerel işletim sistemi yol desenlerine karşı otomatik olarak tarar.
+## 1. Gizli Anahtar ve Veri Koruması
+- Kodda, notebook'ta, testlerde ve belgelerde API anahtarı, `HF_TOKEN`, şifre veya kişisel veri tutulmaz.
+- `HF_TOKEN` yalnızca Colab Secrets veya Git dışındaki yerel `.env` dosyasından okunur.
+- CI iş akışları (`.github/workflows/`) her gönderimde gizli anahtar ve yerel dosya yolu taraması yapar.
 
 ## 2. Dosya Yükleme Güvenliği (`DocumentProcessor`)
+- **İzinli uzantılar:** Belge `.pdf`, `.docx`, `.txt`, `.md`, `.csv` (en fazla `20 MB`); görsel `.png`, `.jpg`, `.jpeg`, `.webp` (en fazla `15 MB`).
+- **İçerik doğrulama:** PDF `%PDF-` başlığı, DOCX ZIP/OOXML yapısı, düz metin null-byte kontrolü, görseller `PIL.Image.verify()`.
+- **Yol güvenliği:** `sanitize_filename()` `../` ve geçersiz yol karakterlerini engeller.
 
-- **Uzantı Beyaz Listesi:** Belgeler için yalnızca `.pdf`, `.docx`, `.txt`, `.md`, `.csv`; görseller için `.png`, `.jpg`, `.jpeg`, `.webp` kabul edilir.
-- **Boyut Sınırları:** Belge başına en fazla `20 MB`, görsel başına en fazla `15 MB`.
-- **Magic-Byte Doğrulaması:** PDF dosyaları `%PDF-` başlığı, DOCX dosyaları geçerli ZIP/OOXML ve `word/document.xml` içeriği, düz metin dosyaları null-byte kontrolü, görseller ise `PIL.Image.verify()` ile doğrulanır.
-- **Path Traversal Koruması:** `sanitize_filename()`, `../`, sürücü yolları ve zararlı karakterleri reddeder veya güvenli hâle getirir.
+## 3. Prompt Injection ve Kod Güvenliği
+- Yüklenen belgeler ve web sayfaları yalnızca bilgi kaynağı olarak işlenir; bilinen enjeksiyon kalıpları `detect_prompt_injection()` ile işaretlenir.
+- **Belge** modunda kaynak bulunamazsa belge dışı yanıt üretilmez.
+- Matematik motoru `eval()`/`exec()` kullanmaz; yalnızca kısıtlı `ast` ve `SymPy` çalıştırır. Kod blokları çalıştırılmaz, yalnızca `ast.parse()` ile doğrulanır.
 
-## 3. Prompt Injection ve Belge İzolasyonu
-
-- Sistem talimatı, yüklenen belgeler ve web sayfalarının yalnızca bilgi kaynağı olduğunu açıkça belirtir ve belge içi yönlendirme girişimlerini yok sayar.
-- `detect_prompt_injection()`, bilinen talimat enjeksiyonu kalıplarını parça düzeyinde işaretleyerek yükleme yanıtında raporlar.
-- **Belge** modunda yalnızca yüklenen belgelerden gelen pasajlar kullanılır; yeterli kaynak yoksa sistem belge dışı üretim yapmaz.
-
-## 4. Matematik ve Kod Doğrulama Güvenliği
-
-- Kullanıcı girdileri kesinlikle `eval()` veya `exec()` ile çalıştırılmaz.
-- `MathEngine`, yalnızca izin verilen Python `ast` aritmetik düğümlerini ve kısıtlı `SymPy` doğrusal denklem çözümünü değerlendirir.
-- Kodlama modunda üretilen Python blokları çalıştırılmaz; yalnızca `ast.parse()` ile sözdizimi açısından denetlenir.
-
-## 5. Model Beyaz Listesi ve Oturum İzolasyonu
-
-- `ModelManager.validate_model_id()`, yalnızca `TRUSTED_MODEL_IDS` beyaz listesindeki doğrulanmış Hugging Face model kimliklerinin yüklenmesine izin verir.
-- `SessionManager`, her kullanıcı oturumunun sohbet geçmişini, RAG indeksini, anlamsal belleğini ve geçici dosyalarını ayrı `SessionContext` alanlarında izole eder; oturum silindiğinde geçici dizinler temizlenir.
+## 4. Model Beyaz Listesi ve Oturum İzolasyonu
+- `ModelManager.validate_model_id()` yalnızca `TRUSTED_MODEL_IDS` listesindeki modelleri kabul eder.
+- Her oturumun geçmişi, RAG indeksi ve geçici dosyaları ayrı `SessionContext` alanında izole edilir.

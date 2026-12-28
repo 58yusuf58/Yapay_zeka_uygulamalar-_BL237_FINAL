@@ -1,69 +1,45 @@
 # Sistem Mimarisi (`ARCHITECTURE.md`)
 
-## 1. Genel Veri Akışı
+## 1. Genel Akış
 
-BİLGEM AI, kullanıcı isteklerini tek bir monolitik model yerine görev odaklı uzman bileşenler arasında dağıtan katmanlı bir mimari kullanır.
+BİLGEM AI, istekleri görev tipine göre uygun model ve araçlara dağıtan modüler bir Python paketidir (`bilgem_core/`).
 
 ```mermaid
 flowchart TB
-    U["Web Arayüzü (SPA · 7 Mod · 4 Tema · TTS/STT)"]
-    CF["Cloudflare Quick Tunnel (trycloudflare.com)"]
-    API["FastAPI + Uvicorn Async Delta SSE<br/>/api/chat · /api/upload · /api/stop · /api/vram/clear · /api/health"]
-
-    subgraph BILGE["BILGEM-AI/Bilge-embedding-1B — 5 Karar Katmanı"]
-        B1["1. 9 Sınıflı Niyet Yönlendirici"]
-        B2["2. Hibrit RAG Motoru (%65 Semantik + %35 BM25)"]
-        B3["3. Çift Katmanlı Hafıza (10 Mesaj + CPU Arşiv)"]
-        B4["4. Web Benzerlik Kapısı (Eşik: 0.45)"]
-        B5["5. BİLGE-Ground Check (İddia Doğrulama)"]
-    end
-
-    subgraph EXPERTS["Donanım Duyarlı Uzman Katmanı (T4 / L4 / A100 / CPU)"]
-        TR["Türkçe Sohbet Uzmanı<br/>Trendyol-LLM-8B-T1"]
-        DEEP["Derin Analiz & Kodlama<br/>Qwen3-32B / 14B (SDPA · GPU CJK Mask)"]
-        VIS["Çoklu-Ortam<br/>Qwen2-VL-7B (OCR) · SDXL"]
-        TOOLS["Deterministik Araçlar<br/>AST+SymPy · Europe/Istanbul Saat"]
-    end
-
-    U --> CF --> API --> B1
-    B1 --> B2 & B3 & B4
-    B1 --> TR & DEEP & VIS & TOOLS
-    B2 & B3 & B4 --> DEEP
-    DEEP --> B5
-    TR & B5 & VIS & TOOLS --> API
+    U["Web Arayüzü (7 Mod · 4 Tema)"] --> CF["Cloudflare Tunnel"]
+    CF --> API["FastAPI + Delta SSE"]
+    API --> B["Bilge-embedding-1B (5 Katman)"]
+    B --> L["LLM (Qwen3-14B / 32B / 8B · 4-bit)"]
+    B --> V["Görsel (Qwen2-VL-7B · SDXL, L4/A100)"]
+    B --> T["Araçlar (AST+SymPy · Web · TR Saat)"]
+    L --> G["BİLGE-Ground Check"]
+    G & V & T --> API
 ```
 
-## 2. Modüler Paket Yapısı (`bilgem_core/`)
+## 2. Paket Yapısı (`bilgem_core/`)
 
-| Modül | Sorumluluk |
+| Modül | Ne Yapar? |
 | :--- | :--- |
-| `bilgem_core/__init__.py` | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` ayarı ve genel paket dışa aktarımları. |
-| `bilgem_core/schemas.py` | Pydantic v2 tabanlı veri sözleşmeleri (`HardwareInfo`, `HardwareProfile`, `RouteDecision`, `ChunkRecord`, `SearchResult`, `GroundCheckReport`, `RAGSettings`, `TelemetryEvent`). |
-| `bilgem_core/hardware.py` | Çalışma anı GPU/VRAM ölçümü (`HardwareManager`) ve `threading.RLock` korumalı, OOM kurtarmalı model yaşam döngüsü yöneticisi (`ModelManager`). |
-| `bilgem_core/router.py` | `Bilge-embedding-1B` kosinüs benzerliği tabanlı 9 sınıflı niyet yönlendirici (`BilgeIntentRouter`), kişisel/tuzak soru istisnası ve sınıflandırma metrik değerlendiricisi. |
-| `bilgem_core/rag.py` | Magic-byte dosya doğrulamalı `DocumentProcessor` (PDF, DOCX, TXT, MD, CSV), Türkçe ek-duyarlı `BM25Index`, prompt-injection tespiti ve CPU vektör tabanlı `HybridRAGPipeline`. |
-| `bilgem_core/ground_check.py` | Yanıt içindeki iddiaları kaynak pasajlarla anlamsal (%55) ve sözcüksel (%45) örtüşme ile sayısal tutarsızlık cezası (`0.35`) üzerinden değerlendiren `BilgeGroundChecker`. |
-| `bilgem_core/tools.py` | `eval()` kullanmayan AST+SymPy `MathEngine`, `Europe/Istanbul` saat dilimli `DateTimeTool` ve paralel, zaman aşımı korumalı `WebResearchTool`. |
-| `bilgem_core/modes.py` | 7 çalışma modu, 3 düşünme profili (`Low`/`Medium`/`High`), kod-bloğu korumalı `<think>` ayrıştırıcı, CJK/meta temizleyicileri, Python `ast.parse` denetimi ve görsel istem guardrail fonksiyonları. |
-| `bilgem_core/session.py` | Son 10 mesajlık kısa pencere ile CPU `float32` vektör arşivini birleştiren `DualLayerMemory`, sınırlı LRU `SessionManager` ve `TelemetryTracker`. |
-| `bilgem_core/engine.py` | Çok-uzmanlı çıkarım, GPU-native CJK `LogitsProcessor`, zaman aşımı korumalı `TextIteratorStreamer`, `StoppingCriteria`, sağ-korumalı 4096 token bağlam penceresi, VLM ve SDXL orkestrasyonu. |
-| `bilgem_core/server.py` | FastAPI + Uvicorn non-blocking artımlı delta SSE sunucusu, `keepalive` kalp atışı, `asyncio.to_thread` dosya yükleme, `/api/stop`, `/api/vram/clear` ve Cloudflare Quick Tunnel başlatıcısı. |
-| `bilgem_core/web/` | Harici derleme aracı gerektirmeyen tek sayfa web arayüzü (`index.html`, `styles.css`, `app.js`): 4 tema, 4 sekmeli Ayarlar, sohbet geçmişi, `requestAnimationFrame` (`35 ms`) akış çizimi ve TTS/STT. |
+| `schemas.py` | Pydantic v2 veri modelleri (`HardwareInfo`, `HardwareProfile`, `RouteDecision`, `SearchResult`, `GroundCheckReport`). |
+| `hardware.py` | Gerçek GPU/VRAM ölçümü (`HardwareManager`), model yaşam döngüsü, `unload_active_model()` ve otomatik fallback (`ModelManager`). |
+| `router.py` | `BILGEM-AI/Bilge-embedding-1B` kosinüs benzerliği ile 9 sınıflı niyet yönlendirici. |
+| `rag.py` | Belge doğrulama (`PDF`, `DOCX`, `TXT`, `MD`, `CSV`), parçalama ve hibrit arama (%65 semantik + %35 Okapi BM25). |
+| `ground_check.py` | Yanıt cümlelerini kaynaklarla %55 anlamsal + %45 sözcüksel örtüşme üzerinden puanlar. |
+| `tools.py` | `eval()` kullanmayan AST+SymPy matematik çözücü, `Europe/Istanbul` saat servisi ve zaman aşımlı web araması. |
+| `modes.py` | 7 çalışma modu, `Low`/`Medium`/`High` düşünme profilleri, `<think>` ayrıştırma, CJK temizliği ve Python AST kontrolü. |
+| `session.py` | Son 10 mesaj kısa pencere + CPU `float32` vektör arşivi (`DualLayerMemory`) ve oturum izolasyonu (`SessionManager`). |
+| `engine.py` | 4-bit LLM/VLM/SDXL yükleme, GPU-native CJK maskesi, gerçek token akışı ve OOM kurtarma orkestrasyonu. |
+| `server.py` | FastAPI + Uvicorn delta SSE sunucusu, `/health`, `/api/health`, `/api/profile`, `/api/vram/clear`, `/api/stop` ve Cloudflare Tunnel başlatıcısı. |
+| `web/` | Tek sayfa web arayüzü (`index.html`, `styles.css`, `app.js`). |
 
-## 3. 9 Sınıflı Niyet Yönlendirici
+## 3. 9 Niyet Sınıfı
 
-1. `casual_conversation`: Günlük sohbet ve kişisel/tuzak sorular (A100-80GB'de doğrudan Türkçe sohbet uzmanına yönlendirilir).
-2. `research_analysis`: Teknik karşılaştırma ve kapsamlı araştırma (Hibrit RAG + benzerlik filtreli web araması + Ground Check).
-3. `coding_debugging`: Kod üretimi, hata ayıklama ve Python `ast.parse` sözdizimi doğrulaması.
-4. `document_analysis`: Yalnızca yüklenen belgelere dayalı, sayfa atıflı analiz.
-5. `mathematical_reasoning`: Güvenli AST ve SymPy ile deterministik sayısal/sembolik hesaplama.
-6. `image_understanding`: `Qwen2-VL-7B-Instruct` ile OCR, nesne ve sahne incelemesi.
-7. `image_generation`: LLM destekli görsel istem düzenleme ve negatif istem kurallarıyla SDXL üretimi.
-8. `web_research`: DuckDuckGo + Türkçe Wikipedia araması ve `>= 0.45` benzerlik filtresi.
-9. `datetime_utility`: `Europe/Istanbul` saat diliminde güncel tarih, saat ve gün farkı hesabı.
-
-## 4. Çıktı Güvenliği ve Doğrulama
-
-- **GPU-Native CJK Maskeleme:** Model yüklenirken sözlükteki CJK karakterleri ve tam genişlikli CJK noktalama token'ları tek seferde GPU tensörüne alınır (`scores[:, banned_ids] = -inf`); önbellek `WeakKeyDictionary` ile tutulduğundan model boşaltıldığında GPU tensörü serbest kalır.
-- **Türkçe `<think>` Akordeonu:** Medium ve High profillerinde modelden kısa ve Türkçe düşünmesi istenir; `extract_thinking_and_answer()` kod bloklarına dokunmadan düşünme sürecini ayırır ve varsayılan kapalı `<details>` bloğunda gösterir.
-- **BİLGE-Ground Check:** Belge veya web kaynakları kullanıldığında her iddia kaynaklarla karşılaştırılır ve destek oranı kalibrasyon uyarısıyla birlikte sunulur.
+1. `casual_conversation` — Günlük sohbet ve kısa sorular
+2. `research_analysis` — Karşılaştırma ve detaylı analiz
+3. `coding_debugging` — Kod üretimi, hata ayıklama ve Python AST kontrolü
+4. `document_analysis` — Yalnızca yüklenen belgelere dayalı sayfa atıflı yanıt
+5. `mathematical_reasoning` — AST + SymPy deterministik hesaplama
+6. `image_understanding` — `Qwen2-VL-7B-Instruct` ile görsel inceleme ve OCR
+7. `image_generation` — SDXL görsel üretimi *(en az L4 GPU gerekir)*
+8. `web_research` — DuckDuckGo + Türkçe Wikipedia araması (`>= 0.45` benzerlik filtresi)
+9. `datetime_utility` — `Europe/Istanbul` güncel tarih ve saat hesabı

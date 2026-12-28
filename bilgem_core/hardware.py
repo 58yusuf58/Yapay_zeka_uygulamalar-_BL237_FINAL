@@ -1,14 +1,18 @@
 """
-Donanım Tespiti, Kilitlenmeyen (Non-Blocking) VRAM Durum Takibi ve Katmanlı Fallback Merdiveni
-(`HardwareManager`, `ModelManager`).
+Donanım Tespiti, Deterministik VRAM Ölçümü (`mem_get_info` + `allocated` + `reserved`) ve
+Kilitlenmeyen (Non-Blocking) Model Yaşam Döngüsü Yöneticisi (`HardwareManager`, `ModelManager`).
 
-Desteklenen donanım katmanları ve bellek profilleri:
-  - A100_80GB_ULTRA (VRAM >= 60 GB) : Pro (32B · 4-bit) + TR Uzman (BF16) + sıcak eşzamanlı uzmanlar
-  - A100_40GB (35 <= VRAM < 60 GB)  : Pro (32B · 4-bit NF4, ~19–22 GB; Embedding CPU'da, >= 6 GB KV cache payı, tekil ağır model)
-  - L4_PRO    (19.5 <= VRAM < 35 GB): Dengeli (14B · 4-bit NF4, ~10 GB; Embedding CPU'da, tekil ağır model)
-  - T4_ECO    (10 <= VRAM < 19.5 GB): Hızlı / Düşük Bellek (8B · 4-bit NF4, ~5.8 GB; Embedding CPU'da, tekil ağır model)
-  - Ultra Hafif (< 10 GB CUDA)      : 3B / 1.5B · 4-bit NF4 (~2.4 / ~1.3 GB)
-  - CPU_FALLBACK                    : GPU yoksa veya VRAM < 2 GB ise sınırlı metin/RAG/araç işlemleri
+Tasarım ilkeleri:
+  - Tüm bellek kararları gerçek `torch.cuda.mem_get_info()`, `memory_allocated()` ve
+    `memory_reserved()` ölçümlerine dayanır; hayalet/zombi GPU kullanımı ayrıca raporlanır.
+  - Çift kilit mimarisi: `_load_lock` (RLock) yalnızca yükleme/boşaltma işlemlerini serileştirir;
+    `_state_lock` (RLock) yalnızca mikrosaniyelik durum okumaları için tutulur ve içinde ASLA
+    CUDA sürücü çağrısı yapılmaz (sıfır deadlock, bloklanmayan `/health` ve `/api/health`).
+  - `unload_active_model()` tüm `accelerate` hook döngülerini (`remove_hook_from_submodules`),
+    diffusers bileşenlerini, CJK GPU tensör kancalarını ve model referanslarını temizleyip
+    `gc.collect()` + `torch.cuda.synchronize()` + `empty_cache()` + `ipc_collect()` çalıştırır.
+  - Katmanlı fallback merdiveni: `pro_32b` (32B 4-bit) -> `balanced_14b` (14B 4-bit) ->
+    `fast_8b` (8B 4-bit) -> `ultra_light` (3B -> 1.5B 4-bit) -> `cpu_fallback`.
 """
 
 from __future__ import annotations
@@ -37,11 +41,13 @@ logger = logging.getLogger("bilgem.hardware")
 
 
 def _ensure_console_logging() -> None:
-    """Colab/terminal ortamında bilgem.* hata ve VRAM loglarının görünür olmasını garanti eder."""
+    """Colab/terminal çıktısında bilgem.* bellek ve hata loglarının görünür olmasını sağlar."""
     pkg_logger = logging.getLogger("bilgem")
     if not pkg_logger.handlers and not logging.getLogger().handlers:
         handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("[%(asctime)s] %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S"))
+        handler.setFormatter(
+            logging.Formatter("[%(asctime)s] %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
+        )
         pkg_logger.addHandler(handler)
         pkg_logger.setLevel(logging.INFO)
 
@@ -49,7 +55,7 @@ def _ensure_console_logging() -> None:
 _ensure_console_logging()
 
 
-# Doğrulanmış güvenilir, açık kaynaklı Hugging Face model kimlikleri beyaz listesi
+# Repoda doğrulanmış açık kaynaklı Hugging Face model kimlikleri beyaz listesi
 TRUSTED_MODEL_IDS = {
     "BILGEM-AI/Bilge-embedding-1B",
     "unsloth/Qwen3-32B-bnb-4bit",
@@ -68,11 +74,11 @@ TRUSTED_MODEL_IDS = {
     "stabilityai/stable-diffusion-xl-base-1.0",
 }
 
-# Model bazlı tahmini GPU VRAM ağırlık gereksinimleri (GB — KV cache / aktivasyon payı hariç)
+# Model bazlı gerçekçi GPU ağırlık ayak izi tahmini (GB — KV cache / aktivasyon hariç)
 MODEL_MEMORY_ESTIMATES_GB: Dict[str, float] = {
     "BILGEM-AI/Bilge-embedding-1B": 2.4,
-    "unsloth/Qwen3-32B-bnb-4bit": 19.5,
-    "unsloth/Qwen3-32B-unsloth-bnb-4bit": 21.5,
+    "unsloth/Qwen3-32B-bnb-4bit": 20.5,
+    "unsloth/Qwen3-32B-unsloth-bnb-4bit": 22.5,
     "Trendyol/Trendyol-LLM-8B-T1": 16.0,
     "Qwen/Qwen3-14B": 28.0,
     "unsloth/Qwen3-14B-bnb-4bit": 9.8,
@@ -87,7 +93,7 @@ MODEL_MEMORY_ESTIMATES_GB: Dict[str, float] = {
     "stabilityai/stable-diffusion-xl-base-1.0": 7.2,
 }
 
-# Katmanlı Bellek Profilleri ve Otomatik Düşüş Merdiveni (Fallback Ladder)
+# Katmanlı bellek profilleri ve tek yönlü düşüş merdiveni (sonsuz döngü imkânsız)
 FALLBACK_LADDER: Tuple[str, ...] = (
     "pro_32b",
     "balanced_14b",
@@ -106,6 +112,7 @@ MEMORY_PROFILES: Dict[str, Dict[str, Any]] = {
         "model_id": None,
         "estimated_vram_gb": 0.0,
         "min_free_vram_gb": 0.0,
+        "post_load_min_free_gb": 1.5,
         "safety_margin_gb": 2.0,
         "max_context_tokens": 4096,
         "max_new_tokens_cap": 2048,
@@ -115,11 +122,12 @@ MEMORY_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "Pro (32B · 4-bit)",
         "short_label": "Pro · 32B",
         "engine_label": "BİLGEM Çekirdek Pro · 32B (4-bit)",
-        "vram_hint": "~19–24 GB VRAM (A100 40/80 GB)",
+        "vram_hint": "~19–25 GB VRAM (A100 40/80 GB)",
         "model_id": "unsloth/Qwen3-32B-bnb-4bit",
-        "estimated_vram_gb": 19.5,
-        "min_free_vram_gb": 25.5,
-        "safety_margin_gb": 6.0,
+        "estimated_vram_gb": 20.5,
+        "min_free_vram_gb": 27.0,
+        "post_load_min_free_gb": 5.0,
+        "safety_margin_gb": 6.5,
         "max_context_tokens": 8192,
         "max_new_tokens_cap": 2048,
     },
@@ -131,8 +139,9 @@ MEMORY_PROFILES: Dict[str, Dict[str, Any]] = {
         "vram_hint": "~10–13 GB VRAM (L4 24 GB / A100)",
         "model_id": "unsloth/Qwen3-14B-bnb-4bit",
         "estimated_vram_gb": 9.8,
-        "min_free_vram_gb": 12.6,
-        "safety_margin_gb": 2.8,
+        "min_free_vram_gb": 12.8,
+        "post_load_min_free_gb": 2.5,
+        "safety_margin_gb": 3.0,
         "max_context_tokens": 6144,
         "max_new_tokens_cap": 2048,
     },
@@ -144,8 +153,9 @@ MEMORY_PROFILES: Dict[str, Dict[str, Any]] = {
         "vram_hint": "~5.8–8 GB VRAM (T4 15 GB / Düşük VRAM)",
         "model_id": "unsloth/Qwen3-8B-bnb-4bit",
         "estimated_vram_gb": 5.8,
-        "min_free_vram_gb": 7.4,
-        "safety_margin_gb": 1.6,
+        "min_free_vram_gb": 7.5,
+        "post_load_min_free_gb": 1.5,
+        "safety_margin_gb": 1.7,
         "max_context_tokens": 4096,
         "max_new_tokens_cap": 1536,
     },
@@ -159,6 +169,7 @@ MEMORY_PROFILES: Dict[str, Dict[str, Any]] = {
         "emergency_model_id": "Qwen/Qwen2.5-1.5B-Instruct",
         "estimated_vram_gb": 2.4,
         "min_free_vram_gb": 3.1,
+        "post_load_min_free_gb": 0.6,
         "safety_margin_gb": 0.7,
         "max_context_tokens": 2048,
         "max_new_tokens_cap": 768,
@@ -172,13 +183,13 @@ MEMORY_PROFILES: Dict[str, Dict[str, Any]] = {
         "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
         "estimated_vram_gb": 0.0,
         "min_free_vram_gb": 0.0,
+        "post_load_min_free_gb": 0.0,
         "safety_margin_gb": 0.5,
         "max_context_tokens": 2048,
         "max_new_tokens_cap": 512,
     },
 }
 
-# Kullanıcı arayüzünde seçilebilir profillerin sırası
 SELECTABLE_MEMORY_PROFILES: Tuple[str, ...] = (
     "auto",
     "pro_32b",
@@ -203,7 +214,7 @@ MODEL_ID_TO_PROFILE_KEY: Dict[str, str] = {
 
 
 def is_oom_or_offload_error(exc: BaseException) -> bool:
-    """PyTorch CUDA OOM, bellek ayırma hatası veya 4-bit CPU/disk offload hatasını tespit eder."""
+    """PyTorch CUDA OOM, bellek yetersizliği veya 4-bit CPU/disk offload hatasını kesin tanır."""
     if hasattr(torch.cuda, "OutOfMemoryError") and isinstance(exc, torch.cuda.OutOfMemoryError):
         return True
     err_name = type(exc).__name__.lower()
@@ -222,6 +233,8 @@ def is_oom_or_offload_error(exc: BaseException) -> bool:
             "cpu or the disk",
             "not enough memory",
             "memory allocation",
+            "post-load headroom",
+            "yetersiz boş vram",
         )
     )
 
@@ -233,56 +246,98 @@ def profile_key_for_model_id(model_id: Optional[str], default: str = "fast_8b") 
 
 
 def get_public_profile_catalog() -> List[Dict[str, Any]]:
-    """UI seçicisi için harici marka sızdırmayan temiz profil listesini döndürür."""
-    catalog: List[Dict[str, Any]] = []
-    for key in SELECTABLE_MEMORY_PROFILES:
-        spec = MEMORY_PROFILES[key]
-        catalog.append(
-            {
-                "id": spec["key"],
-                "label": spec["label"],
-                "short_label": spec["short_label"],
-                "vram_hint": spec["vram_hint"],
-                "min_free_vram_gb": spec["min_free_vram_gb"],
-                "estimated_vram_gb": spec["estimated_vram_gb"],
-            }
-        )
-    return catalog
+    """Mevcut API sözleşmesi için temiz bellek profil listesi döndürür."""
+    return [
+        {
+            "id": MEMORY_PROFILES[key]["key"],
+            "label": MEMORY_PROFILES[key]["label"],
+            "short_label": MEMORY_PROFILES[key]["short_label"],
+            "vram_hint": MEMORY_PROFILES[key]["vram_hint"],
+            "min_free_vram_gb": MEMORY_PROFILES[key]["min_free_vram_gb"],
+            "estimated_vram_gb": MEMORY_PROFILES[key]["estimated_vram_gb"],
+        }
+        for key in SELECTABLE_MEMORY_PROFILES
+    ]
+
+
+def format_vram_snapshot(mem: Dict[str, float]) -> str:
+    """Loglar için tek satırlık `used/total (free | alloc | res | ext)` özeti üretir."""
+    return (
+        f"used={mem.get('used_gb', 0.0):.2f}/{mem.get('total_gb', 0.0):.2f} GB "
+        f"(free={mem.get('free_gb', 0.0):.2f} GB, alloc={mem.get('allocated_gb', 0.0):.2f} GB, "
+        f"res={mem.get('reserved_gb', 0.0):.2f} GB, ext={mem.get('external_used_gb', 0.0):.2f} GB)"
+    )
 
 
 class HardwareManager:
-    """Çalışma anında gerçek GPU/VRAM/RAM/OS ölçümü yapan donanım yöneticisi."""
+    """Gerçek CUDA bellek ayrımı (`mem_get_info`, `allocated`, `reserved`) ve donanım tespiti."""
 
     def __init__(self, override_info: Optional[HardwareInfo] = None) -> None:
         self._override_info = override_info
 
     def get_gpu_memory(self) -> Dict[str, float]:
-        """Gerçek toplam, kullanılan ve kullanılabilir GPU VRAM (GB) değerlerini ölçer."""
+        """
+        Gerçek GPU VRAM ölçümünü döndürür:
+          - `total_gb`, `free_gb`, `used_gb`: sürücü seviyesi `torch.cuda.mem_get_info(0)`
+          - `allocated_gb`: canlı PyTorch tensörleri (`torch.cuda.memory_allocated(0)`)
+          - `reserved_gb`: PyTorch caching allocator havuzu (`torch.cuda.memory_reserved(0)`)
+          - `external_used_gb`: CUDA bağlamı + harici/zombi süreçlerin tuttuğu bellek tahmini
+        """
         if self._override_info is not None:
+            used = round(float(self._override_info.used_vram_gb), 2)
             return {
-                "total_gb": self._override_info.total_vram_gb,
-                "free_gb": self._override_info.free_vram_gb,
-                "used_gb": self._override_info.used_vram_gb,
+                "total_gb": round(float(self._override_info.total_vram_gb), 2),
+                "free_gb": round(float(self._override_info.free_vram_gb), 2),
+                "used_gb": used,
+                "allocated_gb": used,
+                "reserved_gb": used,
+                "external_used_gb": 0.0,
             }
         if not torch.cuda.is_available():
-            return {"total_gb": 0.0, "free_gb": 0.0, "used_gb": 0.0}
+            return {
+                "total_gb": 0.0,
+                "free_gb": 0.0,
+                "used_gb": 0.0,
+                "allocated_gb": 0.0,
+                "reserved_gb": 0.0,
+                "external_used_gb": 0.0,
+            }
+
+        gib = float(1024 ** 3)
+        alloc_gb = 0.0
+        res_gb = 0.0
+        try:
+            alloc_gb = round(torch.cuda.memory_allocated(0) / gib, 2)
+            res_gb = round(torch.cuda.memory_reserved(0) / gib, 2)
+        except Exception:
+            pass
+
         try:
             free_b, total_b = torch.cuda.mem_get_info(0)
-            used_b = total_b - free_b
+            total_gb = round(total_b / gib, 2)
+            free_gb = round(free_b / gib, 2)
+            used_gb = round((total_b - free_b) / gib, 2)
+            ext_gb = round(max(0.0, used_gb - res_gb), 2)
             return {
-                "total_gb": round(total_b / (1024 ** 3), 2),
-                "free_gb": round(free_b / (1024 ** 3), 2),
-                "used_gb": round(used_b / (1024 ** 3), 2),
+                "total_gb": total_gb,
+                "free_gb": free_gb,
+                "used_gb": used_gb,
+                "allocated_gb": alloc_gb,
+                "reserved_gb": res_gb,
+                "external_used_gb": ext_gb,
             }
         except Exception as exc:
             logger.warning("torch.cuda.mem_get_info okunamadı: %s", exc)
             props = torch.cuda.get_device_properties(0)
-            total_gb = round(props.total_memory / (1024 ** 3), 2)
-            alloc_gb = round(torch.cuda.memory_allocated(0) / (1024 ** 3), 2)
+            total_gb = round(props.total_memory / gib, 2)
+            used_gb = max(alloc_gb, res_gb)
             return {
                 "total_gb": total_gb,
-                "free_gb": round(max(0.0, total_gb - alloc_gb), 2),
-                "used_gb": alloc_gb,
+                "free_gb": round(max(0.0, total_gb - used_gb), 2),
+                "used_gb": used_gb,
+                "allocated_gb": alloc_gb,
+                "reserved_gb": res_gb,
+                "external_used_gb": 0.0,
             }
 
     def detect_hardware(self) -> HardwareInfo:
@@ -336,13 +391,13 @@ class HardwareManager:
 
     def get_hardware_profile(self, info: Optional[HardwareInfo] = None) -> HardwareProfile:
         """
-        Gerçek ölçülmüş VRAM kapasitesine göre güvenli çalışma profilini seçer:
-          - >= 60 GB (A100 80GB / H100)  -> A100_80GB_ULTRA (5 uzman sıcak VRAM'de)
-          - >= 35 GB (A100 40GB)         -> A100_40GB (Pro 32B 4-bit NF4, Embedding CPU'da, tekil ağır model, >=6 GB KV cache payı)
-          - >= 19.5 GB (NVIDIA L4 24GB)  -> L4_PRO (Dengeli 14B 4-bit NF4, Embedding CPU'da, tekil ağır model)
-          - >= 10.0 GB (NVIDIA T4 16GB)  -> T4_ECO (Hızlı 8B 4-bit NF4, Embedding CPU'da, tekil ağır model)
-          - >= 3.5 GB (Düşük VRAM GPU)   -> T4_ECO + ultra_light (3B 4-bit NF4, Embedding CPU'da)
-          - < 3.5 GB veya CPU            -> CPU_FALLBACK
+        Gerçek donanım kapasitesine göre güvenli çalışma profili seçer:
+          - >= 60 GB (A100-80GB/H100): A100_80GB_ULTRA (eşzamanlı uzmanlar)
+          - >= 35 GB (A100-40GB)     : A100_40GB (4-bit NF4 32B, Embedding CPU, tekil ağır model, >=6.5 GB pay)
+          - >= 19.5 GB (L4-24GB)     : L4_PRO (4-bit NF4 14B, Embedding CPU, tekil ağır model)
+          - >= 10.0 GB (T4-15GB)     : T4_ECO (4-bit NF4 8B, Embedding CPU, tekil ağır model)
+          - >= 3.5 GB (<10 GB GPU)   : T4_ECO + ultra_light (4-bit NF4 3B, Embedding CPU)
+          - < 3.5 GB veya CPU        : CPU_FALLBACK
         """
         hw = info or self.detect_hardware()
         dtype_str = "bfloat16" if (hw.cuda_available and hw.bf16_supported) else "float16"
@@ -372,7 +427,6 @@ class HardwareManager:
                 vram_ceiling_ratio=0.80,
             )
 
-        # A100-80GB / H100 (VRAM >= 60 GB) — Tüm 5 uzman sıcak VRAM'de
         if hw.total_vram_gb >= 60.0:
             return HardwareProfile(
                 tier="A100_80GB_ULTRA",
@@ -396,13 +450,11 @@ class HardwareManager:
                 image_gen_guidance=6.5,
                 allow_concurrent_models=True,
                 warm_preload_experts=True,
-                safety_margin_gb=6.0,
+                safety_margin_gb=6.5,
                 memory_profile_key="pro_32b",
                 vram_ceiling_ratio=0.88,
             )
 
-        # A100-40GB (35 <= VRAM < 60 GB):
-        # Uniform 4-bit NF4 32B (~19.5-22 GB) + Embedding CPU'da + tekil ağır model + >=6 GB KV cache payı
         if hw.total_vram_gb >= 35.0:
             return HardwareProfile(
                 tier="A100_40GB",
@@ -425,12 +477,11 @@ class HardwareManager:
                 image_gen_guidance=6.5,
                 allow_concurrent_models=False,
                 warm_preload_experts=False,
-                safety_margin_gb=6.0,
+                safety_margin_gb=6.5,
                 memory_profile_key="pro_32b",
                 vram_ceiling_ratio=0.82,
             )
 
-        # NVIDIA L4 (20-35 GB): Qwen3-14B (4-bit NF4, ~9.8 GB) + Embedding CPU'da + SDXL-Turbo
         if hw.total_vram_gb >= 19.5:
             return HardwareProfile(
                 tier="L4_PRO",
@@ -452,12 +503,11 @@ class HardwareManager:
                 image_gen_guidance=1.5,
                 allow_concurrent_models=False,
                 warm_preload_experts=False,
-                safety_margin_gb=2.8,
+                safety_margin_gb=3.0,
                 memory_profile_key="balanced_14b",
                 vram_ceiling_ratio=0.85,
             )
 
-        # Ücretsiz Colab T4 (10-19.5 GB): Qwen3-8B (4-bit NF4, ~5.8 GB) + Embedding CPU'da + SDXL-Turbo
         if hw.total_vram_gb >= 10.0:
             return HardwareProfile(
                 tier="T4_ECO",
@@ -479,12 +529,11 @@ class HardwareManager:
                 image_gen_guidance=1.5,
                 allow_concurrent_models=False,
                 warm_preload_experts=False,
-                safety_margin_gb=1.8,
+                safety_margin_gb=1.7,
                 memory_profile_key="fast_8b",
                 vram_ceiling_ratio=0.85,
             )
 
-        # Ultra Hafif (< 10 GB CUDA GPU): Qwen2.5-3B (4-bit NF4, ~2.4 GB)
         return HardwareProfile(
             tier="T4_ECO",
             display_name=f"Ultra Hafif GPU ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
@@ -513,16 +562,8 @@ class HardwareManager:
 
 class ModelManager:
     """
-    Thread-safe, kilitlenmeyen (non-blocking) sağlık durumlu, OOM korumalı model yaşam döngüsü
-    ve katmanlı fallback VRAM yöneticisi.
-
-    Kurallar:
-      - Ağır model yükleme/boşaltma işlemleri `self._load_lock` ile serileştirilir.
-      - Sağlık/durum sorguları (`get_runtime_status`) yalnızca mikrosaniyelik `self._state_lock`
-        kullanır; model yüklenirken bile `/health` ve `/api/health` ASLA bloklanmaz.
-      - Aktif üretim (`_in_use`) sürerken kullanımdaki model silinmez.
-      - OOM / CPU-offload hatası oluştuğunda traceback referansları temizlenir, `unload_active_model()`
-        ile VRAM gerçekten boşaltılır ve fallback merdiveninde bir alt profile geçilir.
+    Deterministik, sıfır-deadlock, non-blocking sağlık durumlu ve otomatik OOM kurtarmalı
+    GPU bellek & model yaşam döngüsü yöneticisi.
     """
 
     def __init__(
@@ -534,10 +575,10 @@ class ModelManager:
         self.info: HardwareInfo = self.hw.detect_hardware()
         self.profile: HardwareProfile = self.hw.get_hardware_profile(self.info)
 
-        # Çift kilit mimarisi: _load_lock ağır işlemler için, _state_lock anlık durum snapshot'ı için
+        # Çift kilit mimarisi (her ikisi de RLock — sıfır deadlock; _state_lock içinde CUDA çağrısı yapılmaz)
         self._load_lock = threading.RLock()
-        self._lock = self._load_lock  # Geriye dönük uyumluluk
-        self._state_lock = threading.Lock()
+        self._lock = self._load_lock
+        self._state_lock = threading.RLock()
 
         self._loaded: Dict[str, Dict[str, Any]] = {}
         self._in_use: set[str] = set()
@@ -553,12 +594,21 @@ class ModelManager:
         self._fallback_reason: Optional[str] = None
         self._cleanup_hooks: List[Callable[[], None]] = []
 
-        # Simülasyon/test ortamlarında deterministik VRAM takibi
         self._sim_total_vram_gb = simulated_vram_gb
         self._sim_used_vram_gb = 0.0
 
+        # Açılışta harici/zombi GPU bellek işgali varsa anında tespit et ve uyar
+        if self.info.cuda_available and simulated_vram_gb is None:
+            init_mem = self.get_current_vram()
+            if init_mem["external_used_gb"] >= 1.5:
+                logger.warning(
+                    "[VRAM] Başlangıçta başka süreç veya önceki oturum %.2f GB GPU belleği tutuyor (%s).",
+                    init_mem["external_used_gb"],
+                    format_vram_snapshot(init_mem),
+                )
+
     def register_cleanup_hook(self, fn: Callable[[], None]) -> None:
-        """Model boşaltılırken (örn. CJK GPU tensör önbelleği) çağrılacak temizlik kancası ekler."""
+        """Model boşaltılırken (örn. CJK GPU tensör önbelleği) çağrılacak kancayı kaydeder."""
         with self._state_lock:
             if fn not in self._cleanup_hooks:
                 self._cleanup_hooks.append(fn)
@@ -602,7 +652,7 @@ class ModelManager:
         return clean
 
     def estimate_model_memory(self, model_id: str) -> float:
-        """Modelin aktif donanım profiline göre tahmini GPU VRAM ihtiyacını (GB) döndürür."""
+        """Modelin aktif donanım profiline göre tahmini GPU VRAM ağırlık ihtiyacını (GB) döndürür."""
         if model_id == "BILGEM-AI/Bilge-embedding-1B" and self.profile.embedding_device == "cpu":
             return 0.0
         if model_id == "Trendyol/Trendyol-LLM-8B-T1":
@@ -614,27 +664,35 @@ class ModelManager:
         return float(MODEL_MEMORY_ESTIMATES_GB.get(model_id, 6.0))
 
     def get_current_vram(self) -> Dict[str, float]:
-        """Anlık toplam/kullanılan/boş VRAM (GB) değerini ağır kilit almadan okur."""
+        """Anlık `used / free / total / allocated / reserved / external_used` (GB) ölçümünü kilitsiz okur."""
         if self._sim_total_vram_gb is not None:
             with self._state_lock:
-                used = self._sim_used_vram_gb
+                used = round(float(self._sim_used_vram_gb), 2)
+                total = round(float(self._sim_total_vram_gb), 2)
             return {
-                "total_gb": round(float(self._sim_total_vram_gb), 2),
-                "used_gb": round(float(used), 2),
-                "free_gb": round(max(0.0, float(self._sim_total_vram_gb) - float(used)), 2),
+                "total_gb": total,
+                "used_gb": used,
+                "free_gb": round(max(0.0, total - used), 2),
+                "allocated_gb": used,
+                "reserved_gb": used,
+                "external_used_gb": 0.0,
             }
         if not self.info.cuda_available:
-            return {"total_gb": 0.0, "free_gb": 0.0, "used_gb": 0.0}
+            return {
+                "total_gb": 0.0,
+                "free_gb": 0.0,
+                "used_gb": 0.0,
+                "allocated_gb": 0.0,
+                "reserved_gb": 0.0,
+                "external_used_gb": 0.0,
+            }
         return self.hw.get_gpu_memory()
 
     def _current_free_vram_gb(self) -> float:
         return self.get_current_vram()["free_gb"]
 
     def compute_vram_max_memory(self, ratio: Optional[float] = None) -> Optional[Dict[Any, str]]:
-        """
-        GPU toplam VRAM'inin %80–85'i kadar tavan (`max_memory`) hesaplar;
-        KV cache ve aktivasyonlar için en az 5–6 GB (küçük GPU'larda orantılı) boşluk bırakır.
-        """
+        """GPU toplam VRAM'inin %80–85'i kadar güvenli tavan (`max_memory`) hesaplar."""
         if not self.info.cuda_available and self._sim_total_vram_gb is None:
             return None
         mem = self.get_current_vram()
@@ -643,11 +701,15 @@ class ModelManager:
             return None
         cap_ratio = float(ratio if ratio is not None else getattr(self.profile, "vram_ceiling_ratio", 0.85))
         cap_ratio = max(0.60, min(0.90, cap_ratio))
-        # A100-40GB (~39.6 GB) için en az 6 GB boşluk -> ~32-33 GiB tavan
         reserve_gb = max(float(self.profile.safety_margin_gb), total_gb * (1.0 - cap_ratio))
         gpu_cap = max(2, int(total_gb - reserve_gb))
         cpu_ram = int(max(8.0, (self.info.available_ram_gb or self.info.system_ram_gb or 16.0) * 0.75))
         return {0: f"{gpu_cap}GiB", "cpu": f"{cpu_ram}GiB"}
+
+    def get_post_load_min_free_gb(self, model_id: str) -> float:
+        """Model yüklendikten sonra KV cache ve aktivasyonlar için bırakılması gereken minimum boş VRAM (GB)."""
+        key = profile_key_for_model_id(model_id, default=self._active_profile_key)
+        return float(MEMORY_PROFILES.get(key, {}).get("post_load_min_free_gb", 1.5))
 
     def can_load_model(
         self,
@@ -655,7 +717,7 @@ class ModelManager:
         include_safety_margin: bool = True,
         free_vram_override_gb: Optional[float] = None,
     ) -> Tuple[bool, str]:
-        """Gerçek boş VRAM + güvenlik payı kontrolüyle modelin güvenle yüklenip yüklenemeyeceğini döner."""
+        """Gerçek boş VRAM + güvenlik payıyla modelin güvenle sığıp sığmayacağını kontrol eder."""
         est = self.estimate_model_memory(model_id)
         if est <= 0.0:
             return True, f"CPU modeli ({model_id}): GPU VRAM gerektirmez."
@@ -676,9 +738,8 @@ class ModelManager:
         free_vram_override_gb: Optional[float] = None,
     ) -> Tuple[str, str, Optional[str]]:
         """
-        Gerçek boş VRAM'i (torch.cuda.mem_get_info) ölçerek istenen profili veya otomatik en uygun
-        profili seçer; sığmıyorsa fallback merdiveninden aşağı güvenli geçiş yapar.
-        Dönüş: `(effective_profile_key, model_id, fallback_reason_or_None)`.
+        Gerçek boş VRAM'e (`torch.cuda.mem_get_info`) göre istenen profili doğrular;
+        yeterli boş bellek yoksa fallback merdiveninde güvenli alt modele iner.
         """
         mode = (requested_mode or self._selected_profile_mode or "auto").strip().lower()
         if mode not in MEMORY_PROFILES:
@@ -691,7 +752,6 @@ class ModelManager:
         free_gb = float(free_vram_override_gb) if free_vram_override_gb is not None else self._current_free_vram_gb()
         total_gb = self.get_current_vram()["total_gb"] or self.info.total_vram_gb
 
-        # Otomatik mod: donanımın temel profilinden başla (örn. A100-40GB -> pro_32b, L4 -> balanced_14b, T4 -> fast_8b)
         if mode == "auto":
             start_key = self.profile.memory_profile_key
             if start_key not in FALLBACK_LADDER:
@@ -720,8 +780,7 @@ class ModelManager:
                 )
                 return cand_key, spec["model_id"], reason
 
-            req_free = float(spec["min_free_vram_gb"])
-            if free_gb >= req_free:
+            if free_gb >= float(spec["min_free_vram_gb"]):
                 reason = (
                     f"{orig_label} VRAM'e sığmadı (boş {free_gb:.1f} GB) → {spec['label']} profiline geçildi"
                     if idx > start_idx
@@ -729,10 +788,11 @@ class ModelManager:
                 )
                 return cand_key, spec["model_id"], reason
 
-            # Ultra Hafif için 1.5B acil alt adım (~1.3 GB + 0.5 GB pay)
             if cand_key == "ultra_light" and free_gb >= 1.8:
                 emerg_id = spec.get("emergency_model_id", "Qwen/Qwen2.5-1.5B-Instruct")
-                reason = f"{orig_label} VRAM'e sığmadı (boş {free_gb:.1f} GB) → Ultra Hafif (1.5B · 4-bit) profiline geçildi"
+                reason = (
+                    f"{orig_label} VRAM'e sığmadı (boş {free_gb:.1f} GB) → Ultra Hafif (1.5B · 4-bit) profiline geçildi"
+                )
                 return "ultra_light", emerg_id, reason
 
         cpu_spec = MEMORY_PROFILES["cpu_fallback"]
@@ -747,7 +807,7 @@ class ModelManager:
         primary_model_id: str,
         explicit_fallback_id: Optional[str] = None,
     ) -> List[str]:
-        """Birincil modelden başlayarak katmanlı fallback merdivenindeki benzersiz model listesini üretir."""
+        """Birincil modelden aşağı doğru tek yönlü, tekrarsız fallback model zinciri üretir."""
         chain: List[str] = []
         for mid in (primary_model_id, explicit_fallback_id):
             if mid and mid in TRUSTED_MODEL_IDS and mid not in chain:
@@ -759,16 +819,30 @@ class ModelManager:
             if key == "cpu_fallback":
                 break
             spec = MEMORY_PROFILES[key]
-            mid = spec.get("model_id")
-            if mid and mid not in chain:
-                chain.append(mid)
-            emerg = spec.get("emergency_model_id")
-            if emerg and emerg not in chain:
-                chain.append(emerg)
+            for mid in (spec.get("model_id"), spec.get("emergency_model_id")):
+                if mid and mid not in chain:
+                    chain.append(mid)
         return chain
 
+    def _apply_profile_spec_unlocked(self, profile_key: str, model_id: Optional[str] = None) -> None:
+        spec = MEMORY_PROFILES.get(profile_key)
+        if not spec or profile_key == "auto":
+            return
+        if model_id:
+            self.profile.llm_model_id = model_id
+        elif spec.get("model_id"):
+            self.profile.llm_model_id = spec["model_id"]
+        self.profile.llm_load_in_4bit = True
+        self.profile.max_context_tokens = int(spec["max_context_tokens"])
+        self.profile.max_new_tokens_cap = int(spec["max_new_tokens_cap"])
+        self.profile.safety_margin_gb = float(spec["safety_margin_gb"])
+        self.profile.memory_profile_key = profile_key
+        if profile_key in ("pro_32b", "balanced_14b", "fast_8b", "ultra_light"):
+            if self.profile.tier != "A100_80GB_ULTRA":
+                self.profile.tr_specialist_model_id = None
+
     def step_down_profile(self, current_profile_key: Optional[str] = None, reason: str = "") -> Optional[Dict[str, Any]]:
-        """Aktif profili fallback merdiveninde bir alt katmana indirir; en alttaysa None döner."""
+        """Aktif profili fallback merdiveninde bir basamak aşağı indirir; en alttaysa None döner."""
         cur = current_profile_key or self._active_profile_key
         if cur not in FALLBACK_LADDER:
             cur = "fast_8b"
@@ -797,29 +871,8 @@ class ModelManager:
             "notice": notice,
         }
 
-    def _apply_profile_spec_unlocked(self, profile_key: str, model_id: Optional[str] = None) -> None:
-        """Aktif HardwareProfile alanlarını seçilen bellek profiline senkronize eder."""
-        spec = MEMORY_PROFILES.get(profile_key)
-        if not spec or profile_key == "auto":
-            return
-        if model_id:
-            self.profile.llm_model_id = model_id
-        elif spec.get("model_id"):
-            self.profile.llm_model_id = spec["model_id"]
-        self.profile.llm_load_in_4bit = True
-        self.profile.max_context_tokens = int(spec["max_context_tokens"])
-        self.profile.max_new_tokens_cap = int(spec["max_new_tokens_cap"])
-        self.profile.safety_margin_gb = float(spec["safety_margin_gb"])
-        self.profile.memory_profile_key = profile_key
-        if profile_key in ("pro_32b", "balanced_14b", "fast_8b", "ultra_light"):
-            if self.profile.tier != "A100_80GB_ULTRA":
-                self.profile.tr_specialist_model_id = None
-
     def set_memory_profile(self, profile_mode: str, unload_current: bool = True) -> Dict[str, Any]:
-        """
-        Kullanıcının seçtiği bellek profilini ('auto', 'pro_32b', 'balanced_14b', 'fast_8b', 'ultra_light')
-        uygular; aktif ağır modeli gerçekten `unload_active_model()` ile boşaltıp durumu günceller.
-        """
+        """İstenen bellek profilini uygular; aktif ağır modeli `unload_active_model()` ile boşaltır."""
         clean_mode = (profile_mode or "auto").strip().lower()
         if clean_mode not in MEMORY_PROFILES:
             raise ValueError(
@@ -827,11 +880,16 @@ class ModelManager:
             )
 
         with self._load_lock:
-            self._set_runtime_state("switching", detail=f"Profil değiştiriliyor: {MEMORY_PROFILES[clean_mode]['label']}...")
+            self._set_runtime_state(
+                "switching",
+                detail=f"Profil değiştiriliyor: {MEMORY_PROFILES[clean_mode]['label']}...",
+            )
             unload_res: Dict[str, Any] = {"unloaded": [], "skipped_in_use": [], "freed_gb": 0.0}
             try:
                 if unload_current:
-                    unload_res = self.unload_active_model(include_embedding=False, reason=f"Profil değişimi ({clean_mode})")
+                    unload_res = self.unload_active_model(
+                        include_embedding=False, reason=f"Profil değişimi ({clean_mode})"
+                    )
 
                 if clean_mode == "auto":
                     base_prof = self.hw.get_hardware_profile(self.hw.detect_hardware())
@@ -887,7 +945,7 @@ class ModelManager:
 
     @staticmethod
     def _release_cuda_memory() -> None:
-        """Python GC (çift geçiş) + CUDA senkronizasyon + önbellek + IPC bellek bloklarını eksiksiz serbest bırakır."""
+        """Python GC (2 geçiş) + CUDA synchronize + empty_cache + ipc_collect."""
         gc.collect()
         gc.collect()
         if torch.cuda.is_available():
@@ -907,21 +965,47 @@ class ModelManager:
 
     @staticmethod
     def _dispose_artifact(artifact: Any) -> None:
-        """Model/tokenizer/pipeline ağırlık referanslarını derinlemesine temizler."""
+        """
+        Model, tokenizer ve diffusers pipeline'larının CUDA referanslarını ve `accelerate`
+        `_hf_hook` döngüsel bağlarını eksiksiz koparır.
+        """
         if artifact is None:
             return
+        try:
+            from accelerate.hooks import remove_hook_from_submodules as _rm_hooks
+        except Exception:
+            _rm_hooks = None
+
         items = list(artifact) if isinstance(artifact, (tuple, list)) else [artifact]
         for obj in items:
+            if obj is None:
+                continue
             try:
-                if hasattr(obj, "to") and hasattr(obj, "parameters") and not getattr(obj, "is_loaded_in_4bit", False) and not getattr(obj, "is_loaded_in_8bit", False):
-                    # Quantize edilmemiş (SDXL / BF16) bileşenlerde CUDA referanslarını kopar
-                    pass
+                if _rm_hooks is not None and isinstance(obj, torch.nn.Module):
+                    _rm_hooks(obj, recurse=True)
+            except Exception:
+                pass
+            try:
+                # Diffusers pipeline bileşenlerini CPU'ya indirip referansları kır
                 if hasattr(obj, "components") and isinstance(getattr(obj, "components", None), dict):
+                    try:
+                        obj.to("cpu")
+                    except Exception:
+                        pass
                     for comp_name in list(obj.components.keys()):
                         try:
                             setattr(obj, comp_name, None)
                         except Exception:
                             pass
+                elif (
+                    isinstance(obj, torch.nn.Module)
+                    and not getattr(obj, "is_loaded_in_4bit", False)
+                    and not getattr(obj, "is_loaded_in_8bit", False)
+                ):
+                    try:
+                        obj.to("cpu")
+                    except Exception:
+                        pass
             except Exception:
                 pass
         items.clear()
@@ -929,15 +1013,18 @@ class ModelManager:
         del artifact
 
     def unload_model(self, slot: str) -> bool:
-        """Kullanımda olmayan belirli bir slotu `del` + kanca temizliği + GC + CUDA IPC temizliğiyle bellekten kaldırır."""
+        """
+        Belirli bir slotu deadlock riski olmadan (CUDA ölçümü `_state_lock` dışında)
+        derin temizlikle GPU belleğinden kaldırır ve öncesi/sonrası VRAM loglar.
+        """
         with self._load_lock:
+            before_mem = self.get_current_vram()
             with self._state_lock:
                 if slot not in self._loaded:
                     return False
                 if slot in self._in_use:
                     logger.warning("'%s' slotu aktif üretimde olduğu için boşaltılamadı.", slot)
                     return False
-                before_mem = self.get_current_vram()
                 entry = self._loaded.pop(slot)
                 est = float(entry.get("estimated_gb", 0.0))
                 self._sim_used_vram_gb = round(max(0.0, self._sim_used_vram_gb - est), 2)
@@ -948,9 +1035,11 @@ class ModelManager:
             artifact = entry.pop("artifact", None)
             entry.clear()
             del entry
+
             self._dispose_artifact(artifact)
             artifact = None
             del artifact
+
             if slot in ("llm", "tr_llm"):
                 self._run_cleanup_hooks()
             self._release_cuda_memory()
@@ -958,13 +1047,11 @@ class ModelManager:
             after_mem = self.get_current_vram()
             freed = round(max(0.0, before_mem["used_gb"] - after_mem["used_gb"]), 2)
             logger.info(
-                "[VRAM] unload_model('%s' / %s): öncesi %.2f GB dolu (%.2f GB boş) -> sonrası %.2f GB dolu (%.2f GB boş) | açılan: %.2f GB",
+                "[VRAM] unload_model('%s' / %s): öncesi [%s] -> sonrası [%s] | açılan: %.2f GB",
                 slot,
                 model_id,
-                before_mem["used_gb"],
-                before_mem["free_gb"],
-                after_mem["used_gb"],
-                after_mem["free_gb"],
+                format_vram_snapshot(before_mem),
+                format_vram_snapshot(after_mem),
                 freed,
             )
             return True
@@ -975,8 +1062,8 @@ class ModelManager:
         reason: str = "",
     ) -> Dict[str, Any]:
         """
-        Aktif ağır modelleri (LLM, TR uzman, VLM, SDXL; istenirse embedding) bellekten gerçekten kaldırır,
-        tüm geçici referansları sıfırlar ve öncesi/sonrası `torch.cuda.mem_get_info()` VRAM değerlerini GB olarak loglar.
+        Aktif ağır modelleri (LLM, TR uzman, VLM, SDXL; istenirse embedding) bellekten kaldırır,
+        tüm referans/hook/önbellek bağlarını sıfırlar ve öncesi/sonrası `mem_get_info` GB loglar.
         """
         with self._load_lock:
             before_mem = self.get_current_vram()
@@ -1002,15 +1089,12 @@ class ModelManager:
             after_mem = self.get_current_vram()
             freed_gb = round(max(0.0, before_mem["used_gb"] - after_mem["used_gb"]), 2)
             logger.info(
-                "[VRAM] unload_active_model(%s): boşaltılan=%s | atlanan=%s | öncesi %.2f/%.2f GB -> sonrası %.2f/%.2f GB (boş: %.2f GB, açılan: %.2f GB)",
+                "[VRAM] unload_active_model(%s): boşaltılan=%s | atlanan=%s | öncesi [%s] -> sonrası [%s] | açılan: %.2f GB",
                 reason or "manual",
                 unloaded,
                 skipped_in_use,
-                before_mem["used_gb"],
-                before_mem["total_gb"],
-                after_mem["used_gb"],
-                after_mem["total_gb"],
-                after_mem["free_gb"],
+                format_vram_snapshot(before_mem),
+                format_vram_snapshot(after_mem),
                 freed_gb,
             )
             return {
@@ -1025,12 +1109,7 @@ class ModelManager:
             }
 
     def clear_vram(self, keep: Optional[Tuple[str, ...]] = ("embedding",), force: bool = False) -> Dict[str, Any]:
-        """
-        Aktif olmayan eklenti referanslarını `del` + `gc.collect()` + `torch.cuda.synchronize()` +
-        `torch.cuda.empty_cache()` + `torch.cuda.ipc_collect()` ile temizler.
-        - Aktif üretimdeki (`_in_use`) slotlara ASLA dokunmaz.
-        - `allow_concurrent_models=True` ve `force=False` iken A100-80GB'de sıcak modelleri korur.
-        """
+        """Aktif olmayan slotları bellekten temizler; kullanımdaki (`_in_use`) slotlara dokunmaz."""
         keep_set = set(keep or ())
         unloaded: List[str] = []
         skipped_in_use: List[str] = []
@@ -1079,13 +1158,15 @@ class ModelManager:
         fallback_chain: Optional[Sequence[str]] = None,
     ) -> Any:
         """
-        Model yükleme ön kontrolü + gerçek VRAM boşaltma + katmanlı OOM / CPU-offload fallback merdiveni:
-          1) Model ID doğrula
-          2) Non-blocking `status="loading"` işaretle (`/health` asla bloklanmaz)
-          3) Tek-ağır-eklenti profillerinde diğer ağır eklentileri boşalt
-          4) Boş VRAM ölçümüne göre sığmayan üst katmanları otomatik atla
-          5) Yükle; CUDA OOM/offload oluşursa traceback referanslarını temizleyip `except` bloğu DIŞINDA
-             `unload_active_model()` çalıştır ve fallback zincirindeki bir sonraki hafif modele geç (sonsuz döngüsüz).
+        Deterministik model yükleme + gerçek boş VRAM ön kontrolü + traceback-sızıntısız OOM fallback:
+          1) Model ID beyaz liste doğrulaması.
+          2) Tekil-ağır-model profillerinde (A100-40GB, L4, T4) önceki ağır modellerin boşaltılması.
+          3) Gerçek boş VRAM ölçümüyle sığmayan üst katmanların baştan atlanması.
+          4) Yükleme sırasında OOM/offload/post-load-headroom hatası oluşursa:
+             - Tam `traceback.format_exc()` logla,
+             - `traceback.clear_frames(exc.__traceback__)` ile GPU tensör bağlarını kopar,
+             - `except` bloğu DIŞINDA `unload_active_model()` çalıştır,
+             - Fallback merdiveninde bir sonraki hafif modele tek yönlü geç.
         """
         self.validate_model_id(model_id)
         if fallback_model_id is not None:
@@ -1115,18 +1196,15 @@ class ModelManager:
             if existing is not None:
                 self.unload_model(slot)
 
-            # Tek ağır model profillerinde (A100-40GB, L4, T4) yeni ağır model öncesi diğer ağır eklentileri boşalt
             if slot != "embedding" and not self.profile.allow_concurrent_models:
                 self.clear_vram(keep=("embedding", slot), force=True)
 
-            # Boş VRAM kontrolü; yetersizse ek temizlik yap
             ok, reason = self.can_load_model(candidates[0])
             if not ok and slot != "embedding" and (self.info.cuda_available or self._sim_total_vram_gb is not None):
-                logger.info("VRAM açılıyor (%s): %s", candidates[0], reason)
+                logger.info("[VRAM] Yer açılıyor (%s): %s", candidates[0], reason)
                 self.clear_vram(keep=("embedding", slot), force=True)
                 ok, reason = self.can_load_model(candidates[0])
 
-            # İlk aday mevcut boş VRAM'e sığmıyorsa sığan en yüksek fallback adayına geç
             start_idx = 0
             if not ok and len(candidates) > 1 and (self.info.cuda_available or self._sim_total_vram_gb is not None):
                 for idx in range(1, len(candidates)):
@@ -1164,6 +1242,7 @@ class ModelManager:
                 )
 
                 t0 = time.perf_counter()
+                mem_before = self.get_current_vram()
                 artifact = None
                 oom_happened = False
                 oom_err_type = ""
@@ -1176,43 +1255,60 @@ class ModelManager:
                         oom_happened = True
                         oom_err_type = type(exc).__name__
                         oom_err_msg = str(exc)
-                        tb_str = traceback.format_exc()
                         logger.error(
-                            "CUDA OOM/Offload (%s) [%s]: %s\n%s",
+                            "[VRAM] Model yükleme OOM/Offload (%s) [%s]: %s | VRAM=[%s]\n%s",
                             cand_id,
                             oom_err_type,
                             oom_err_msg,
-                            tb_str,
+                            format_vram_snapshot(self.get_current_vram()),
+                            traceback.format_exc(),
                         )
-                        # KRİTİK: except bloğundan çıkmadan önce traceback çerçevelerini temizle ki
-                        # yarım yüklenmiş GPU tensörleri GC + empty_cache() ile gerçekten serbest kalsın!
                         try:
                             traceback.clear_frames(exc.__traceback__)
                         except Exception:
                             pass
                     else:
                         err_type = type(exc).__name__
-                        tb_str = traceback.format_exc()
-                        logger.error("Model yükleme hatası (%s) [%s]: %s\n%s", cand_id, err_type, exc, tb_str)
-                        self._set_runtime_state("error", detail=f"Yükleme hatası ({err_type})", error=f"{err_type}: {exc}", error_type=err_type)
+                        logger.error(
+                            "Model yükleme hatası (%s) [%s]: %s\n%s",
+                            cand_id,
+                            err_type,
+                            exc,
+                            traceback.format_exc(),
+                        )
+                        self._set_runtime_state(
+                            "error",
+                            detail=f"Yükleme hatası ({err_type})",
+                            error=f"{err_type}: {exc}",
+                            error_type=err_type,
+                        )
                         self._release_cuda_memory()
                         raise
                 except Exception as exc:
                     err_type = type(exc).__name__
-                    tb_str = traceback.format_exc()
-                    logger.error("Beklenmeyen model yükleme hatası (%s) [%s]: %s\n%s", cand_id, err_type, exc, tb_str)
-                    self._set_runtime_state("error", detail=f"Yükleme hatası ({err_type})", error=f"{err_type}: {exc}", error_type=err_type)
+                    logger.error(
+                        "Beklenmeyen model yükleme hatası (%s) [%s]: %s\n%s",
+                        cand_id,
+                        err_type,
+                        exc,
+                        traceback.format_exc(),
+                    )
+                    self._set_runtime_state(
+                        "error",
+                        detail=f"Yükleme hatası ({err_type})",
+                        error=f"{err_type}: {exc}",
+                        error_type=err_type,
+                    )
                     self._release_cuda_memory()
                     raise
 
                 if oom_happened:
-                    # except bloğu DIŞINDA gerçek bellek boşaltma — GPU tensörleri artık referanssız!
                     with self._state_lock:
                         self._oom_events += 1
                         self._last_error = f"{oom_err_type} ({cand_id}): {oom_err_msg}"
                         self._last_error_type = oom_err_type
                     last_oom_info = (cand_id, oom_err_type, oom_err_msg)
-                    self.unload_active_model(include_embedding=False, reason=f"OOM sonrası kurtarma ({cand_id})")
+                    self.unload_active_model(include_embedding=False, reason=f"OOM kurtarma ({cand_id})")
 
                     if cand_idx + 1 < len(candidates):
                         nxt_id = candidates[cand_idx + 1]
@@ -1221,7 +1317,7 @@ class ModelManager:
                             f"{cand_label} VRAM'e sığmadı ({oom_err_type}) → "
                             f"{MEMORY_PROFILES[nxt_key]['label']} profiline geçildi"
                         )
-                        logger.warning("VRAM kurtarma sonrası alt modele geçiliyor: %s -> %s", cand_id, nxt_id)
+                        logger.warning("[VRAM] Alt modele geçiliyor: %s -> %s", cand_id, nxt_id)
                         with self._state_lock:
                             if slot == "llm":
                                 self._active_profile_key = nxt_key
@@ -1231,10 +1327,56 @@ class ModelManager:
                         continue
                     break
 
-                # Başarılı yükleme!
+                # Yükleme sonrası geçici caching-allocator tamponlarını temizle ve gerçek VRAM'i doğrula
+                if slot != "embedding" and torch.cuda.is_available():
+                    self._release_cuda_memory()
+
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 est_gb = self.estimate_model_memory(cand_id)
                 mem_after = self.get_current_vram()
+
+                # Post-load KV-cache boşluk koruması: model yüklendikten sonra gerçek GPU'da
+                # yeterli boş VRAM kalmadıysa (ve daha hafif aday varsa) hemen düş
+                if (
+                    slot == "llm"
+                    and torch.cuda.is_available()
+                    and self._sim_total_vram_gb is None
+                    and cand_idx + 1 < len(candidates)
+                ):
+                    min_post_free = self.get_post_load_min_free_gb(cand_id)
+                    if mem_after["free_gb"] < min_post_free:
+                        logger.warning(
+                            "[VRAM] Post-load headroom yetersiz (%s): boş %.2f GB < hedef %.2f GB [%s]; "
+                            "model boşaltılıp alt profile geçiliyor.",
+                            cand_id,
+                            mem_after["free_gb"],
+                            min_post_free,
+                            format_vram_snapshot(mem_after),
+                        )
+                        self._dispose_artifact(artifact)
+                        artifact = None
+                        self._run_cleanup_hooks()
+                        self._release_cuda_memory()
+                        with self._state_lock:
+                            self._oom_events += 1
+                            nxt_id = candidates[cand_idx + 1]
+                            nxt_key = profile_key_for_model_id(nxt_id, default="fast_8b")
+                            notice = (
+                                f"{cand_label} yükleme sonrası KV cache payı yetersiz "
+                                f"(boş {mem_after['free_gb']:.1f} GB < {min_post_free:.1f} GB) → "
+                                f"{MEMORY_PROFILES[nxt_key]['label']} profiline geçildi"
+                            )
+                            self._active_profile_key = nxt_key
+                            self._fallback_reason = notice
+                            self._apply_profile_spec_unlocked(nxt_key, nxt_id)
+                        self._set_runtime_state("switching", detail=notice)
+                        last_oom_info = (
+                            cand_id,
+                            "OutOfMemoryError",
+                            f"post-load headroom {mem_after['free_gb']:.2f} GB < {min_post_free:.2f} GB",
+                        )
+                        continue
+
                 with self._state_lock:
                     self._sim_used_vram_gb = round(self._sim_used_vram_gb + est_gb, 2)
                     self._loaded[slot] = {
@@ -1252,24 +1394,25 @@ class ModelManager:
                     self._state_detail = ""
                     self._last_error = None
                     self._last_error_type = None
+
                 logger.info(
-                    "[VRAM] Model yüklendi: slot=%s model=%s (%.1f sn) | VRAM: %.2f/%.2f GB (boş: %.2f GB)",
+                    "[VRAM] Model yüklendi: slot=%s model=%s (%.1f sn) | öncesi [%s] -> sonrası [%s]",
                     slot,
                     cand_id,
                     elapsed_ms / 1000.0,
-                    mem_after["used_gb"],
-                    mem_after["total_gb"],
-                    mem_after["free_gb"],
+                    format_vram_snapshot(mem_before),
+                    format_vram_snapshot(mem_after),
                 )
                 return artifact
 
-            # Tüm fallback adayları tükendi
             failed_id, failed_type, failed_msg = last_oom_info or (model_id, "OutOfMemoryError", "Yetersiz VRAM")
             summary = (
                 f"GPU belleği yetersiz ({failed_type}: {failed_id}; denenenler: {' -> '.join(attempted)}). "
                 f"Ham hata: {failed_msg[:240]}"
             )
-            self._set_runtime_state("error", detail=f"Bellek yetersiz ({failed_type})", error=summary, error_type=failed_type)
+            self._set_runtime_state(
+                "error", detail=f"Bellek yetersiz ({failed_type})", error=summary, error_type=failed_type
+            )
             raise RuntimeError(summary)
 
     def switch_model(
@@ -1320,15 +1463,10 @@ class ModelManager:
         if tier == "A100_80GB_ULTRA" and prof_key == "pro_32b":
             return "BİLGEM Çekirdek Ultra · 32B + TR Uzman"
         spec = MEMORY_PROFILES.get(prof_key)
-        if spec:
-            return str(spec["engine_label"])
-        return "BİLGEM Çekirdek"
+        return str(spec["engine_label"]) if spec else "BİLGEM Çekirdek"
 
     def get_runtime_status(self) -> Dict[str, Any]:
-        """
-        Üst durum şeridi ve `/health` + `/api/health` için ANLIK (non-blocking) donanım/model durumu.
-        Ağır `_load_lock` kilidini ASLA beklemez; model yüklenirken bile < 2 ms içinde döner.
-        """
+        """`/health` ve `/api/health` için bloklanmayan (< 2 ms) anlık donanım/model durumu."""
         mem = self.get_current_vram()
         with self._state_lock:
             loaded_map = {k: v["model_id"] for k, v in self._loaded.items()}
@@ -1367,6 +1505,9 @@ class ModelManager:
             "vram_total_gb": mem["total_gb"],
             "vram_used_gb": mem["used_gb"],
             "vram_free_gb": mem["free_gb"],
+            "vram_allocated_gb": mem["allocated_gb"],
+            "vram_reserved_gb": mem["reserved_gb"],
+            "vram_external_gb": mem["external_used_gb"],
             "ram_total_gb": self.info.system_ram_gb,
             "compute_dtype": compute_dtype,
             "tf32_enabled": self.info.tf32_enabled,

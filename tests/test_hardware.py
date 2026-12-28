@@ -252,10 +252,11 @@ def test_fallback_ladder_and_non_blocking_health_during_load():
     p4, m4, r4 = mm.resolve_profile_for_vram(requested_mode="pro_32b", free_vram_override_gb=4.0)
     assert p4 == "ultra_light" and m4 == "Qwen/Qwen2.5-3B-Instruct" and r4 is not None
 
-    # Manuel profil seçici unload_active_model() akışını tetiklemeli
+    # Manuel profil seçici unload_active_model() akışını deadlock olmadan tetiklemeli
     mm.load_model("llm", "unsloth/Qwen3-32B-bnb-4bit", lambda m, p: ("tok", "mdl"))
     sw = mm.set_memory_profile("fast_8b", unload_current=True)
     assert "llm" in sw["unloaded"] and sw["active_profile"] == "fast_8b" and sw["status"] == "ready"
+    assert mm.get_current_vram()["used_gb"] == 0.0 and "allocated_gb" in mm.get_current_vram()
 
     # Yükleme sürerken get_runtime_status() ASLA _load_lock'ta bloklanmamalı ve status="loading" dönmeli
     started = threading.Event()
