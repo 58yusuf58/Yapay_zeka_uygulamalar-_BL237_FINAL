@@ -182,7 +182,8 @@ def criterion_3_hardware_and_multi_expert() -> str:
     assert p80.vlm_model_id == "Qwen/Qwen2-VL-7B-Instruct"
     assert p40.tier == "A100_40GB" and p40.llm_model_id == "unsloth/Qwen3-32B-bnb-4bit"
     assert pl4.tier == "L4_PRO" and pl4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit"
-    assert pt4.tier == "T4_ECO" and pt4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit"
+    assert pt4.tier == "T4_ECO" and pt4.llm_model_id in ("merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF", "unsloth/Qwen3-8B-bnb-4bit")
+    assert pt4.vlm_supported is False and pt4.image_gen_supported is False
 
     plat80 = BilgemPlatform(hardware_manager=HardwareManager(_hw("NVIDIA A100-SXM4-80GB", 79.2)))
     dec_code = plat80.router.route("Python binary search yaz", manual_mode="Kodlama")
