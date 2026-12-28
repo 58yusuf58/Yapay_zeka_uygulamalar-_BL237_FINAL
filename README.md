@@ -53,7 +53,7 @@
 </a>
 
 <br />
-<sub>Doğrudan bağlantı (Liste Dışı): <a href="https://www.youtube.com/watch?v=uC-PhKHMYAw">https://www.youtube.com/watch?v=uC-PhKHMYAw</a></sub>
+
 
 </div>
 
