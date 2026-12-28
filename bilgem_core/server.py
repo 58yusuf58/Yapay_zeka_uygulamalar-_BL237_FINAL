@@ -21,6 +21,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -38,6 +39,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from bilgem_core.engine import BilgemPlatform, map_user_friendly_error
+from bilgem_core.hardware import get_public_profile_catalog
 from bilgem_core.rag import ALLOWED_DOC_EXTENSIONS, MAX_FILE_SIZE_BYTES, sanitize_filename
 
 logger = logging.getLogger("bilgem.server")
@@ -57,8 +59,11 @@ COMPACT_MODES: List[Dict[str, str]] = [
 ]
 COMPACT_REASONING: List[str] = ["Oto", "Low", "Medium", "High"]
 
-# Canlı Colab oturumunda yeniden başlatmalarda temiz kapanış için sunucu/tünel tutamaçları
-_RUNTIME_HANDLES: Dict[str, Any] = {"server": None, "thread": None, "tunnel": None}
+# Canlı Colab oturumunda `importlib.reload` sonrasında bile eski sunucu/tüneli güvenle kapatabilmek için
+# tutamaçları süreç düzeyi (`sys`) üzerinde sakla
+if not hasattr(sys, "_bilgem_runtime_handles"):
+    sys._bilgem_runtime_handles = {"server": None, "thread": None, "tunnel": None}  # type: ignore[attr-defined]
+_RUNTIME_HANDLES: Dict[str, Any] = sys._bilgem_runtime_handles  # type: ignore[attr-defined]
 
 
 class ChatStreamRequest(BaseModel):
@@ -73,6 +78,12 @@ class ChatStreamRequest(BaseModel):
     temperature: Optional[float] = Field(default=None, ge=0.0, le=1.2)
     response_length: str = Field(default="balanced", max_length=24)
     tone: str = Field(default="natural", max_length=24)
+    memory_profile: Optional[str] = Field(default=None, max_length=32)
+
+
+class ProfileSelectRequest(BaseModel):
+    profile: str = Field(min_length=1, max_length=32)
+    preload: bool = Field(default=False)
 
 
 class SessionSyncMessage(BaseModel):
@@ -150,32 +161,26 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             },
         )
 
-    @app.get("/api/health")
-    async def api_health() -> Dict[str, Any]:
+    def _build_health_payload(include_raw_model_id: bool = False) -> Dict[str, Any]:
+        """Model yüklenirken veya değişirken bile ağır kilit almadan anında JSON sağlık durumu üretir."""
         plat = get_platform()
         rt = plat.models.get_runtime_status()
         hw = plat.models.info
         tel = plat.telemetry.summary()
-        active_slot = rt.get("active_slot")
-        tier = rt.get("tier", "")
-        default_engine = (
-            "BİLGEM Çekirdek Ultra · 32B + TR Uzman"
-            if tier == "A100_80GB_ULTRA"
-            else ("BİLGEM Çekirdek Pro · 32B" if tier == "A100_40GB" else "BİLGEM Çekirdek")
-        )
-        engine_label = {
-            "image_gen": "BİLGEM Görsel Üretim",
-            "vlm": "BİLGEM Görsel Analiz",
-            "tr_llm": "BİLGEM Çekirdek Ultra · 32B + TR Uzman" if tier == "A100_80GB_ULTRA" else "BİLGEM TR Uzman",
-        }.get(active_slot or "", default_engine)
-        return {
-            "status": "ok",
-            "version": "5.4.0",
+        engine_label = rt["active_engine"]
+        payload: Dict[str, Any] = {
+            "status": rt["status"],  # "loading" | "ready" | "switching" | "error"
+            "ok": rt["status"] != "error",
+            "state_detail": rt["state_detail"],
+            "version": "5.5.0",
             "brand": "BİLGEM AI · Pro",
             "gpu_name": rt["gpu_name"],
             "cuda_available": rt["cuda_available"],
             "tier": rt["tier"],
             "display_name": rt["display_name"],
+            "active_profile": rt["active_profile"],
+            "active_profile_label": rt["active_profile_label"],
+            "selected_profile_mode": rt["selected_profile_mode"],
             "vram_used_gb": rt["vram_used_gb"],
             "vram_total_gb": rt["vram_total_gb"],
             "vram_free_gb": rt["vram_free_gb"],
@@ -187,10 +192,54 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             "active_engine": engine_label,
             "active_sessions": plat.sessions.active_count(),
             "oom_events": rt["oom_events"],
+            "fallback_reason": rt["fallback_reason"],
+            "last_error": rt["last_error"],
+            "last_error_type": rt["last_error_type"],
             "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF", ""),
             "modes": COMPACT_MODES,
             "reasoning_levels": COMPACT_REASONING,
+            "available_profiles": get_public_profile_catalog(),
         }
+        if include_raw_model_id:
+            payload["active_model_id"] = rt["active_model_id"]
+        return payload
+
+    @app.get("/health")
+    async def root_health() -> Dict[str, Any]:
+        return _build_health_payload(include_raw_model_id=True)
+
+    @app.get("/api/health")
+    async def api_health() -> Dict[str, Any]:
+        return _build_health_payload(include_raw_model_id=False)
+
+    @app.get("/api/profiles")
+    async def api_list_profiles() -> Dict[str, Any]:
+        plat = get_platform()
+        rt = plat.models.get_runtime_status()
+        return {
+            "status": rt["status"],
+            "selected_profile_mode": rt["selected_profile_mode"],
+            "active_profile": rt["active_profile"],
+            "active_profile_label": rt["active_profile_label"],
+            "active_engine": rt["active_engine"],
+            "fallback_reason": rt["fallback_reason"],
+            "vram_used_gb": rt["vram_used_gb"],
+            "vram_free_gb": rt["vram_free_gb"],
+            "vram_total_gb": rt["vram_total_gb"],
+            "profiles": get_public_profile_catalog(),
+        }
+
+    @app.post("/api/profile")
+    async def api_select_profile(req: ProfileSelectRequest) -> Dict[str, Any]:
+        plat = get_platform()
+        try:
+            res = await asyncio.to_thread(plat.set_memory_profile, req.profile, bool(req.preload))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=map_user_friendly_error(exc))
+        res.pop("target_model_id", None)
+        return res
 
     @app.post("/api/session")
     async def api_create_session() -> Dict[str, str]:
@@ -256,12 +305,13 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
     @app.post("/api/vram/clear")
     async def api_clear_vram() -> Dict[str, Any]:
         plat = get_platform()
-        res = plat.models.clear_vram(keep=("embedding",), force=True)
+        res = await asyncio.to_thread(plat.models.unload_active_model, False, "ui_vram_clear")
         rt = plat.models.get_runtime_status()
         return {
             "status": "ok",
             "unloaded": res.get("unloaded", []),
             "skipped_in_use": res.get("skipped_in_use", []),
+            "freed_gb": res.get("freed_gb", 0.0),
             "vram_used_gb": rt["vram_used_gb"],
             "vram_free_gb": rt["vram_free_gb"],
             "vram_total_gb": rt["vram_total_gb"],
@@ -392,6 +442,15 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         if not (req.message or "").strip() and not image_path:
             raise HTTPException(status_code=400, detail="Boş mesaj gönderilemez.")
 
+        if req.memory_profile:
+            req_prof = req.memory_profile.strip().lower()
+            cur_rt = plat.models.get_runtime_status()
+            if req_prof != cur_rt.get("selected_profile_mode"):
+                try:
+                    await asyncio.to_thread(plat.set_memory_profile, req_prof, False)
+                except ValueError:
+                    pass
+
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Optional[Tuple[str, Dict[str, Any]]]] = asyncio.Queue()
 
@@ -466,10 +525,17 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                             chunk_payload["image_url"] = img_url
                         loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk_payload))
             except Exception as exc:
-                logger.exception("SSE akış hatası: %s", exc)
+                logger.exception("SSE akış hatası [%s]: %s", type(exc).__name__, exc)
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
-                    ("error", {"detail": map_user_friendly_error(exc), "done": True}),
+                    (
+                        "error",
+                        {
+                            "detail": map_user_friendly_error(exc),
+                            "error_type": type(exc).__name__,
+                            "done": True,
+                        },
+                    ),
                 )
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
@@ -477,7 +543,10 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         producer_future = loop.run_in_executor(None, _producer)
 
         async def _event_generator():
-            last_emit_at = time.monotonic()
+            stream_started_at = time.monotonic()
+            last_emit_at = stream_started_at
+            last_status_ping_at = stream_started_at
+            has_received_token = False
             buffered_next: Optional[Tuple[str, Dict[str, Any]]] = None
             try:
                 while True:
@@ -491,14 +560,37 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                         try:
                             item = await asyncio.wait_for(queue.get(), timeout=0.2)
                         except asyncio.TimeoutError:
-                            # Cloudflare Quick Tunnel 524 boşta kalma zaman aşımını önleyen SSE kalp atışı
-                            if time.monotonic() - last_emit_at >= 5.0:
-                                last_emit_at = time.monotonic()
+                            now = time.monotonic()
+                            # Cloudflare Quick Tunnel ~100s boşta kalma kesintisini kesin önle:
+                            # 1) İlk token beklenirken veya model yüklenirken her 10 sn'de canlı JSON durum sinyali gönder
+                            if not has_received_token and (now - last_status_ping_at >= 10.0):
+                                last_status_ping_at = now
+                                last_emit_at = now
+                                rt_live = plat.models.get_runtime_status()
+                                elapsed_s = int(now - stream_started_at)
+                                live_msg = rt_live.get("state_detail") or f"{rt_live['active_engine']} hazırlanıyor..."
+                                yield _sse_frame(
+                                    "status",
+                                    {
+                                        "status": f"{live_msg} ({elapsed_s} sn)",
+                                        "runtime_status": rt_live["status"],
+                                        "active_profile": rt_live["active_profile"],
+                                        "active_engine": rt_live["active_engine"],
+                                        "vram_used_gb": rt_live["vram_used_gb"],
+                                        "vram_total_gb": rt_live["vram_total_gb"],
+                                        "elapsed_sec": elapsed_s,
+                                        "done": False,
+                                    },
+                                )
+                            elif now - last_emit_at >= 5.0:
+                                last_emit_at = now
                                 yield ": keepalive\n\n"
                             continue
                     if item is None:
                         break
                     ev_type, payload = item
+                    if ev_type == "chunk":
+                        has_received_token = True
 
                     # Kuyrukta birikmiş ardışık delta chunk'larını tek çerçevede birleştir (sıfır geri basınç)
                     if ev_type == "chunk" and "answer" not in payload and "thinking" not in payload and not payload.get("image_url"):
@@ -642,6 +734,7 @@ def start_colab_web_server(
         port=port,
         log_level="warning",
         access_log=False,
+        timeout_keep_alive=120,
     )
     server = uvicorn.Server(config)
     server.install_signal_handlers = lambda: None  # type: ignore[assignment]

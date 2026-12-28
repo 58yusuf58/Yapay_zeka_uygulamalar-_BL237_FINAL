@@ -369,6 +369,7 @@ html, body {
 }
 .status-dot.online { background: var(--ok); }
 .status-dot.busy { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.status-dot.error { background: var(--danger); }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
@@ -1096,6 +1097,31 @@ html, body {
 .range-input { width: 100%; accent-color: var(--accent); cursor: pointer; }
 
 .vram-card { padding: 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); gap: 8px; }
+.profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.profile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.profile-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.profile-card.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-soft); }
+.profile-card:disabled { opacity: 0.6; cursor: wait; }
+.profile-title { font-size: 0.79rem; font-weight: 600; color: var(--text); }
+.profile-card.active .profile-title { color: var(--accent); }
+.profile-hint { font-size: 0.71rem; color: var(--text-muted); }
+.profile-fallback-badge {
+  color: var(--warn);
+  font-weight: 500;
+}
 .danger-outline-btn {
   width: 100%;
   padding: 8px 12px;
@@ -1179,4 +1205,5 @@ html, body {
   .starter-grid { grid-template-columns: 1fr; }
   .status-pill { max-width: 46vw; font-size: 0.72rem; }
   .theme-grid { grid-template-columns: 1fr; }
+  .profile-grid { grid-template-columns: 1fr; }
 }

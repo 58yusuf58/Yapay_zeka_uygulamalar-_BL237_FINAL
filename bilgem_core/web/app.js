@@ -21,6 +21,7 @@
     temperature: 0.5,
     responseLength: "balanced",
     tone: "natural",
+    memoryProfile: "auto",
   };
 
   const state = {
@@ -38,6 +39,10 @@
     recognition: null,
     recording: false,
     speakingBtn: null,
+    healthTimer: null,
+    healthInFlight: false,
+    lastHealthStatus: "unknown",
+    lastFallbackNotice: "",
   };
 
   // DOM referansları
@@ -54,7 +59,11 @@
     chatCountBadge: $("chat-count-badge"),
     statusDot: $("status-dot"),
     statusText: $("status-text"),
+    statusPill: $("status-pill"),
     drawerVramInfo: $("drawer-vram-info"),
+    memoryProfileGroup: $("memory-profile-group"),
+    profileActiveBadge: $("profile-active-badge"),
+    profileFallbackNote: $("profile-fallback-note"),
     newChatBtn: $("new-chat-btn"),
     settingsOpenBtn: $("settings-open-btn"),
     settingsCloseBtn: $("settings-close-btn"),
@@ -201,6 +210,13 @@
     el.prefWeb.checked = Boolean(webSearch);
     el.prefRagThreshold.value = String(ragThreshold);
     el.ragThresholdVal.textContent = Number(ragThreshold).toFixed(2);
+
+    const memProf = state.prefs.memoryProfile || "auto";
+    if (el.memoryProfileGroup) {
+      el.memoryProfileGroup.querySelectorAll(".profile-card").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.profileChoice === memProf);
+      });
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -488,22 +504,140 @@
     }
   }
 
+  function scheduleHealthPoll(delayMs) {
+    if (state.healthTimer) {
+      clearTimeout(state.healthTimer);
+      state.healthTimer = null;
+    }
+    if (document.hidden) return;
+    state.healthTimer = setTimeout(() => {
+      refreshHealth();
+    }, delayMs);
+  }
+
+  function applyHealthSnapshot(data) {
+    if (!data) return;
+    const rtStatus = String(data.status || "ready").toLowerCase();
+    state.lastHealthStatus = rtStatus;
+
+    el.statusDot.classList.remove("online", "busy", "error");
+    if (rtStatus === "loading" || rtStatus === "switching" || state.streaming) {
+      el.statusDot.classList.add("busy");
+    } else if (rtStatus === "error") {
+      el.statusDot.classList.add("error");
+    } else {
+      el.statusDot.classList.add("online");
+    }
+
+    const vramUsed = Number(data.vram_used_gb || 0);
+    const vramTotal = Number(data.vram_total_gb || 0);
+    const ramTotal = Number(data.ram_total_gb || 0);
+    const vramLabel = data.cuda_available
+      ? `${vramUsed.toFixed(1)}/${vramTotal.toFixed(1)} GB VRAM`
+      : `CPU · ${ramTotal.toFixed(0)} GB RAM`;
+    const engineName = data.active_engine || data.active_model || "BİLGEM Çekirdek";
+    const gpuName = data.gpu_name || "CPU";
+
+    if (rtStatus === "loading" || rtStatus === "switching") {
+      const detail = data.state_detail || `${engineName} hazırlanıyor...`;
+      el.statusText.textContent = `${detail} · ${vramLabel}`;
+    } else if (rtStatus === "error" && data.last_error_type) {
+      el.statusText.textContent = `${gpuName} · ${vramLabel} · Hata (${data.last_error_type})`;
+    } else if (data.fallback_reason) {
+      el.statusText.textContent = `${gpuName} · ${vramLabel} · Aktif Motor: ${engineName} (Otomatik Geçiş)`;
+    } else {
+      el.statusText.textContent = `${gpuName} · ${vramLabel} · Aktif Motor: ${engineName}`;
+    }
+
+    if (el.statusPill) {
+      const tipParts = [`Durum: ${rtStatus}`, `Motor: ${engineName}`, vramLabel];
+      if (data.fallback_reason) tipParts.push(data.fallback_reason);
+      if (data.last_error) tipParts.push(`Son hata: ${data.last_error}`);
+      el.statusPill.title = tipParts.join(" · ");
+    }
+
+    if (el.drawerVramInfo) {
+      el.drawerVramInfo.textContent = vramLabel;
+    }
+
+    if (el.profileActiveBadge && data.active_profile_label) {
+      const modePrefix = data.selected_profile_mode === "auto" ? "Oto → " : "";
+      el.profileActiveBadge.textContent = `${modePrefix}${data.active_profile_label}`;
+    }
+    if (el.memoryProfileGroup && data.selected_profile_mode) {
+      state.prefs.memoryProfile = data.selected_profile_mode;
+      el.memoryProfileGroup.querySelectorAll(".profile-card").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.profileChoice === data.selected_profile_mode);
+      });
+    }
+    if (el.profileFallbackNote) {
+      if (data.fallback_reason) {
+        el.profileFallbackNote.textContent = `ℹ️ ${data.fallback_reason}`;
+        el.profileFallbackNote.classList.add("profile-fallback-badge");
+        el.profileFallbackNote.hidden = false;
+      } else {
+        el.profileFallbackNote.hidden = true;
+      }
+    }
+  }
+
   async function refreshHealth() {
+    if (state.healthInFlight) return;
+    state.healthInFlight = true;
     try {
       const resp = await fetchWithTimeout("/api/health", { cache: "no-store" }, 8000);
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       const data = await resp.json();
-      el.statusDot.classList.remove("busy");
-      el.statusDot.classList.add("online");
-      const vramLabel = data.cuda_available
-        ? `${data.vram_used_gb.toFixed(1)}/${data.vram_total_gb.toFixed(1)} GB VRAM`
-        : `CPU · ${data.ram_total_gb.toFixed(0)} GB RAM`;
-      const engineName = data.active_engine || data.active_model || "BİLGEM Çekirdek";
-      el.statusText.textContent = `${data.gpu_name} · ${vramLabel} · Aktif Motor: ${engineName}`;
-      el.drawerVramInfo.textContent = vramLabel;
+      applyHealthSnapshot(data);
+      const isTransient = data.status === "loading" || data.status === "switching";
+      scheduleHealthPoll(isTransient ? 3500 : 15000);
     } catch (_) {
-      el.statusDot.classList.remove("online", "busy");
+      state.lastHealthStatus = "disconnected";
+      el.statusDot.classList.remove("online", "busy", "error");
       el.statusText.textContent = "Bağlantı bekleniyor...";
+      scheduleHealthPoll(3500);
+    } finally {
+      state.healthInFlight = false;
+    }
+  }
+
+  async function selectMemoryProfile(profileKey) {
+    if (!profileKey) return;
+    if (state.streaming) {
+      showToast("Yanıt üretilirken bellek profili değiştirilemez; önce Durdur'a basın.");
+      return;
+    }
+    const btns = el.memoryProfileGroup ? Array.from(el.memoryProfileGroup.querySelectorAll(".profile-card")) : [];
+    btns.forEach((b) => { b.disabled = true; });
+    el.statusDot.classList.remove("online", "error");
+    el.statusDot.classList.add("busy");
+    el.statusText.textContent = "Bellek profili değiştiriliyor, VRAM temizleniyor...";
+    try {
+      const resp = await fetchWithTimeout(
+        "/api/profile",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: profileKey, preload: false }),
+        },
+        15000
+      );
+      const data = await resp.json();
+      if (!resp.ok) {
+        showToast(data.detail || "Bellek profili değiştirilemedi.");
+        return;
+      }
+      state.prefs.memoryProfile = data.selected_profile_mode || profileKey;
+      savePrefs();
+      applyPrefsToUI();
+      const freedTxt = Number(data.freed_gb || 0) > 0 ? ` · ${Number(data.freed_gb).toFixed(1)} GB VRAM açıldı` : "";
+      showToast(`Aktif Profil: ${data.active_profile_label || profileKey}${freedTxt}`);
+      await refreshHealth();
+    } catch (_) {
+      showToast("Profil değiştirme isteği zaman aşımına uğradı.");
+      refreshHealth();
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
     }
   }
 
@@ -987,6 +1121,19 @@
       footerEl.appendChild(durBadge);
     }
 
+    if (opts.fallbackReason) {
+      const fbBadge = document.createElement("span");
+      fbBadge.className = "meta-badge ground-mid";
+      fbBadge.title = opts.fallbackReason;
+      fbBadge.textContent = `🔄 ${opts.fallbackReason}`;
+      footerEl.appendChild(fbBadge);
+    } else if (opts.activeEngine) {
+      const engBadge = document.createElement("span");
+      engBadge.className = "meta-badge";
+      engBadge.textContent = `⚙️ ${opts.activeEngine}`;
+      footerEl.appendChild(engBadge);
+    }
+
     if (opts.groundCheck) {
       const gc = opts.groundCheck;
       const pct = Math.round(Number(gc.support_ratio_pct) || 0);
@@ -1058,6 +1205,8 @@
           answerText: m.answer || m.text || "",
           totalSec: m.totalSec,
           groundCheck: m.groundCheck,
+          activeEngine: m.activeEngine,
+          fallbackReason: m.fallbackReason,
         });
       }
     });
@@ -1186,6 +1335,7 @@
           temperature: Number(state.prefs.temperature),
           response_length: state.prefs.responseLength || "balanced",
           tone: state.prefs.tone || "natural",
+          memory_profile: state.prefs.memoryProfile || "auto",
         }),
       });
 
@@ -1273,6 +1423,14 @@
             }
             stEl.textContent = " " + String(data.status);
           }
+          if (data.active_engine && data.vram_total_gb !== undefined) {
+            el.statusDot.classList.remove("online", "error");
+            el.statusDot.classList.add("busy");
+            const vramTxt = Number(data.vram_total_gb) > 0
+              ? `${Number(data.vram_used_gb || 0).toFixed(1)}/${Number(data.vram_total_gb).toFixed(1)} GB VRAM`
+              : "CPU";
+            el.statusText.textContent = `${data.status} · ${vramTxt}`;
+          }
           return;
         }
 
@@ -1343,6 +1501,13 @@
 
           renderSourcesInto(slot.sourcesEl, finalSources);
 
+          const activeEngine = data.metrics && data.metrics.active_engine ? String(data.metrics.active_engine) : "";
+          const fallbackReason = data.metrics && data.metrics.fallback_reason ? String(data.metrics.fallback_reason) : "";
+          if (fallbackReason && fallbackReason !== state.lastFallbackNotice) {
+            state.lastFallbackNotice = fallbackReason;
+            showToast(fallbackReason);
+          }
+
           const assistantIdx = chat.messages.length;
           chat.messages.push({
             role: "assistant",
@@ -1354,6 +1519,8 @@
             sources: finalSources,
             groundCheck: finalGroundCheck,
             totalSec: finalTotalSec,
+            activeEngine,
+            fallbackReason,
           });
           chat.updatedAt = Date.now();
           saveChats();
@@ -1364,6 +1531,8 @@
             answerText: finalAnswerRaw,
             totalSec: finalTotalSec,
             groundCheck: finalGroundCheck,
+            activeEngine,
+            fallbackReason,
           });
 
           smartScrollBottom(false);
@@ -1694,6 +1863,23 @@
       state.prefs.fontSize = btn.dataset.fontChoice;
       savePrefs();
       applyPrefsToUI();
+    });
+
+    if (el.memoryProfileGroup) {
+      el.memoryProfileGroup.addEventListener("click", (e) => {
+        const card = e.target.closest(".profile-card");
+        if (!card) return;
+        selectMemoryProfile(card.dataset.profileChoice);
+      });
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        refreshHealth();
+      } else if (state.healthTimer) {
+        clearTimeout(state.healthTimer);
+        state.healthTimer = null;
+      }
     });
 
     el.prefCustomInstructions.addEventListener("input", () => {

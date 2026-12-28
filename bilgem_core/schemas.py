@@ -20,6 +20,8 @@ IntentLabel = Literal[
 
 ReasoningLevel = Literal["low", "medium", "high"]
 HardwareTier = Literal["A100_80GB_ULTRA", "A100_40GB", "L4_PRO", "T4_ECO", "CPU_FALLBACK"]
+MemoryProfileKey = Literal["auto", "pro_32b", "balanced_14b", "fast_8b", "ultra_light", "cpu_fallback"]
+RuntimeHealthStatus = Literal["loading", "ready", "switching", "error"]
 
 
 class HardwareInfo(BaseModel):
@@ -66,6 +68,8 @@ class HardwareProfile(BaseModel):
     allow_concurrent_models: bool = False
     warm_preload_experts: bool = False
     safety_margin_gb: float = 2.0
+    memory_profile_key: str = "fast_8b"
+    vram_ceiling_ratio: float = 0.85
 
 
 class RouteDecision(BaseModel):

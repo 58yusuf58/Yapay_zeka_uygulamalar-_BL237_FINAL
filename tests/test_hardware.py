@@ -44,22 +44,23 @@ def test_15_hardware_profiles_l4_a100_h100_t4_and_cpu_fallback():
     for prof in (p_h100, p_a100_80):
         assert prof.tier == "A100_80GB_ULTRA"
         assert prof.allow_concurrent_models is True and prof.warm_preload_experts is True
-        assert prof.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit" and prof.llm_load_in_4bit is True
+        assert prof.llm_model_id == "unsloth/Qwen3-32B-bnb-4bit" and prof.llm_load_in_4bit is True
         assert prof.tr_specialist_model_id == "Trendyol/Trendyol-LLM-8B-T1" and prof.tr_specialist_load_in_4bit is False
         assert prof.vlm_model_id == "Qwen/Qwen2-VL-7B-Instruct" and prof.vlm_max_resolution == (768, 768)
         assert prof.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and prof.image_gen_steps == 20 and prof.image_gen_guidance == 6.5
 
-    # A100-40GB: Bilge-1B + Qwen3-32B (4-bit) + talep üzerine VLM/SDXL-Base (DPMSolver, guidance=6.5)
-    assert p_a100_40.tier == "A100_40GB" and p_a100_40.allow_concurrent_models is True and p_a100_40.warm_preload_experts is False
-    assert p_a100_40.llm_model_id == "unsloth/Qwen3-32B-unsloth-bnb-4bit" and p_a100_40.tr_specialist_model_id is None
+    # A100-40GB: Uniform 4-bit NF4 32B (~19.5 GB) + Embedding CPU'da + tekil ağır model + >=6 GB KV cache payı
+    assert p_a100_40.tier == "A100_40GB" and p_a100_40.allow_concurrent_models is False and p_a100_40.warm_preload_experts is False
+    assert p_a100_40.embedding_device == "cpu" and p_a100_40.safety_margin_gb >= 6.0
+    assert p_a100_40.llm_model_id == "unsloth/Qwen3-32B-bnb-4bit" and p_a100_40.tr_specialist_model_id is None
     assert p_a100_40.image_gen_model_id == "stabilityai/stable-diffusion-xl-base-1.0" and p_a100_40.image_gen_guidance == 6.5
 
-    # L4 Pro (20-35 GB): Qwen3-14B 4-bit + SDXL-Turbo (guidance=1.5)
-    assert p_l4.tier == "L4_PRO" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.llm_load_in_4bit is True
+    # L4 Pro (20-35 GB): Qwen3-14B 4-bit + Embedding CPU'da + SDXL-Turbo (guidance=1.5)
+    assert p_l4.tier == "L4_PRO" and p_l4.embedding_device == "cpu" and p_l4.llm_model_id == "unsloth/Qwen3-14B-bnb-4bit" and p_l4.llm_load_in_4bit is True
     assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 1.5
 
-    # T4 Eco (< 20 GB): Trendyol-LLM-8B-T1 4-bit + 512px VLM & SDXL-Turbo (guidance=1.5)
-    assert p_t4.tier == "T4_ECO" and p_t4.llm_model_id == "Trendyol/Trendyol-LLM-8B-T1" and p_t4.llm_load_in_4bit is True
+    # T4 Eco (< 20 GB): Qwen3-8B 4-bit + Embedding CPU'da + 512px VLM & SDXL-Turbo (guidance=1.5)
+    assert p_t4.tier == "T4_ECO" and p_t4.embedding_device == "cpu" and p_t4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit" and p_t4.llm_load_in_4bit is True
     assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_resolution == (512, 512) and p_t4.image_gen_steps == 4 and p_t4.image_gen_guidance == 1.5
 
     assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu"
@@ -86,11 +87,11 @@ def test_a100_80gb_multi_expert_routing_and_warm_budget():
     # 3) Kodlama & Araştırma -> Qwen3-32B
     dec_code = plat.router.route("Python ile kırmızı-siyah ağaç yaz", manual_mode="Kodlama", use_web=False)
     slot_c, mdl_c = plat.select_llm_expert(dec_code, "Kodlama", "Python ile kırmızı-siyah ağaç yaz")
-    assert slot_c == "llm" and mdl_c == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+    assert slot_c == "llm" and mdl_c == "unsloth/Qwen3-32B-bnb-4bit"
 
     dec_res = plat.router.route("Kuantum bilgisayarlarda hata düzeltme kodlarını analiz et", manual_mode="Araştırma", use_web=False)
     slot_r, mdl_r = plat.select_llm_expert(dec_res, "Araştırma", "Kuantum bilgisayarlarda hata düzeltme kodlarını analiz et")
-    assert slot_r == "llm" and mdl_r == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+    assert slot_r == "llm" and mdl_r == "unsloth/Qwen3-32B-bnb-4bit"
 
     # 4) Toplam 5 uzman VRAM tahmini 80 GB altında kalmalı (~52.4 GB)
     mm = plat.models
@@ -217,14 +218,61 @@ def test_sdxl_oom_pre_unload_and_unified_dtype_selection():
     loaded_after = l4_plat.models.get_runtime_status()["loaded_models"]
     assert "embedding" in loaded_after and "llm" not in loaded_after and "vlm" not in loaded_after
 
-    # 3) A100 (40 GB >= 35 GB) üzerinde eşzamanlı modeller korunmalı
-    a100_info = _sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 38.0, cuda=True, bf16=True)
-    a100_plat = BilgemPlatform(hardware_manager=HardwareManager(a100_info))
-    a100_plat.models._sim_total_vram_gb = 39.6
-    a100_plat.models.load_model("embedding", "BILGEM-AI/Bilge-embedding-1B", lambda m, p: "emb")
-    a100_plat.models.load_model("llm", "unsloth/Qwen3-14B-bnb-4bit", lambda m, p: ("tok", "mdl"))
-    a100_plat._release_heavy_models_for_image_gen()
-    assert "llm" in a100_plat.models.get_runtime_status()["loaded_models"]
+    # 3) A100-40GB üzerinde SDXL öncesi LLM boşaltılmalı; yalnızca A100-80GB'de eşzamanlı modeller korunmalı
+    a100_40_info = _sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 38.0, cuda=True, bf16=True)
+    a100_40_plat = BilgemPlatform(hardware_manager=HardwareManager(a100_40_info))
+    a100_40_plat.models._sim_total_vram_gb = 39.6
+    a100_40_plat.models.load_model("llm", "unsloth/Qwen3-32B-bnb-4bit", lambda m, p: ("tok", "mdl"))
+    a100_40_plat._release_heavy_models_for_image_gen()
+    assert "llm" not in a100_40_plat.models.get_runtime_status()["loaded_models"]
+
+    a100_80_info = _sim_hw("NVIDIA A100-SXM4-80GB", 79.2, 78.0, cuda=True, bf16=True)
+    a100_80_plat = BilgemPlatform(hardware_manager=HardwareManager(a100_80_info))
+    a100_80_plat.models._sim_total_vram_gb = 79.2
+    a100_80_plat.models.load_model("embedding", "BILGEM-AI/Bilge-embedding-1B", lambda m, p: "emb")
+    a100_80_plat.models.load_model("llm", "unsloth/Qwen3-14B-bnb-4bit", lambda m, p: ("tok", "mdl"))
+    a100_80_plat._release_heavy_models_for_image_gen()
+    assert "llm" in a100_80_plat.models.get_runtime_status()["loaded_models"]
+
+
+def test_fallback_ladder_and_non_blocking_health_during_load():
+    """Düşük boş VRAM'de 32B -> 14B -> 8B -> 3B otomatik düşüşü ve yükleme sırasında bloklanmayan durum kontrolü."""
+    a100_40 = _sim_hw("NVIDIA A100-SXM4-40GB", 39.6, 39.0, cuda=True, bf16=True)
+    mm = ModelManager(HardwareManager(a100_40), simulated_vram_gb=39.6)
+
+    p1, m1, r1 = mm.resolve_profile_for_vram(requested_mode="pro_32b", free_vram_override_gb=30.0)
+    assert p1 == "pro_32b" and m1 == "unsloth/Qwen3-32B-bnb-4bit" and r1 is None
+
+    p2, m2, r2 = mm.resolve_profile_for_vram(requested_mode="pro_32b", free_vram_override_gb=14.0)
+    assert p2 == "balanced_14b" and m2 == "unsloth/Qwen3-14B-bnb-4bit" and r2 is not None
+
+    p3, m3, r3 = mm.resolve_profile_for_vram(requested_mode="pro_32b", free_vram_override_gb=9.0)
+    assert p3 == "fast_8b" and m3 == "unsloth/Qwen3-8B-bnb-4bit" and r3 is not None
+
+    p4, m4, r4 = mm.resolve_profile_for_vram(requested_mode="pro_32b", free_vram_override_gb=4.0)
+    assert p4 == "ultra_light" and m4 == "Qwen/Qwen2.5-3B-Instruct" and r4 is not None
+
+    # Manuel profil seçici unload_active_model() akışını tetiklemeli
+    mm.load_model("llm", "unsloth/Qwen3-32B-bnb-4bit", lambda m, p: ("tok", "mdl"))
+    sw = mm.set_memory_profile("fast_8b", unload_current=True)
+    assert "llm" in sw["unloaded"] and sw["active_profile"] == "fast_8b" and sw["status"] == "ready"
+
+    # Yükleme sürerken get_runtime_status() ASLA _load_lock'ta bloklanmamalı ve status="loading" dönmeli
+    started = threading.Event()
+    release = threading.Event()
+    def _slow_loader(mid, prof):
+        started.set()
+        release.wait(timeout=3.0)
+        return ("tok", mid)
+
+    th = threading.Thread(target=mm.load_model, args=("llm", "unsloth/Qwen3-8B-bnb-4bit", _slow_loader))
+    th.start()
+    assert started.wait(timeout=2.0)
+    rt_loading = mm.get_runtime_status()
+    assert rt_loading["status"] == "loading"
+    release.set()
+    th.join(timeout=3.0)
+    assert mm.get_runtime_status()["status"] == "ready"
 
 
 def test_t4_eco_startup_loads_only_bilge_and_defers_heavy_models():

@@ -14,8 +14,10 @@ import logging
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
+import traceback
 import weakref
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, Iterable, List, Optional, Tuple
@@ -26,7 +28,13 @@ import torch
 from PIL import Image
 
 from bilgem_core.ground_check import BilgeGroundChecker
-from bilgem_core.hardware import HardwareManager, ModelManager
+from bilgem_core.hardware import (
+    MEMORY_PROFILES,
+    HardwareManager,
+    ModelManager,
+    is_oom_or_offload_error,
+    profile_key_for_model_id,
+)
 from bilgem_core.modes import (
     REASONING_PROFILES,
     build_analysis_summary,
@@ -105,26 +113,35 @@ def _trim_messages_to_token_budget(
 
 
 def map_user_friendly_error(exc: Exception) -> str:
-    """Teknik hataları kullanıcıya anlaşılır ve yönlendirici Türkçe mesajlara dönüştürür."""
-    msg = str(exc)
+    """
+    Teknik hataları kullanıcıya anlaşılır Türkçe özetle sunar;
+    gerçek PyTorch / çalışma zamanı hata sınıfını (örn. OutOfMemoryError / RuntimeError) ASLA gizlemez.
+    """
+    err_type = type(exc).__name__
+    msg = str(exc).strip()
+    short_raw = msg[:240] + ("…" if len(msg) > 240 else "")
     low = msg.lower()
-    if "out of memory" in low or "cuda oom" in low or "dispatched on the cpu" in low or "cpu or the disk" in low:
+    if is_oom_or_offload_error(exc):
         return (
-            "GPU belleği yetersiz kaldı (CUDA OOM / CPU-offload). Aktif olmayan eklentiler temizlendi; "
-            "daha kısa bir istemle yeniden deneyin veya düşük bellek profilini kullanın."
+            f"GPU belleği yetersiz kaldı ({err_type}). Aktif model temizlendi; "
+            f"Ayarlar'dan daha hafif bir bellek profili (14B / 8B / Ultra Hafif) seçebilir "
+            f"veya daha kısa bir istemle yeniden deneyebilirsiniz. [Teknik detay: {short_raw}]"
         )
     if "401" in low or "403" in low or "token" in low or "gated" in low or "unauthorized" in low:
         return (
-            "Hugging Face kimlik doğrulama hatası (401/GatedRepoError): Hugging Face Giriş Hücresini "
+            f"Hugging Face kimlik doğrulama hatası ({err_type} / 401-GatedRepoError): Hugging Face Giriş Hücresini "
             "çalıştırıp geçerli bir `HF_TOKEN` ile giriş yaptığınızdan ve model lisansını onayladığınızdan emin olun."
         )
     if "connection" in low or "timeout" in low or "network" in low or "dns" in low:
-        return "Ağ bağlantısı veya indirme zaman aşımı oluştu. İnternet bağlantınızı kontrol edip yeniden deneyin."
+        return (
+            f"Ağ bağlantısı veya indirme zaman aşımı oluştu ({err_type}). "
+            f"İnternet bağlantınızı kontrol edip yeniden deneyin. [Detay: {short_raw}]"
+        )
     if "pdf" in low or "docx" in low or "uzantı" in low or "boş" in low or "güvenlik ihlali" in low:
-        return f"Belge doğrulama hatası: {msg}"
+        return f"Belge doğrulama hatası ({err_type}): {msg}"
     if "image" in low or "pil" in low or "unidentifiedimageerror" in low:
-        return "Görsel yüklenemedi veya dosya biçimi bozuk. Geçerli bir PNG/JPG/WEBP görseli seçin."
-    return f"İşlem sırasında bir hata oluştu ({type(exc).__name__}): {msg}"
+        return f"Görsel yüklenemedi veya dosya biçimi bozuk ({err_type}). Geçerli bir PNG/JPG/WEBP görseli seçin."
+    return f"İşlem sırasında bir hata oluştu ({err_type}): {short_raw or 'Bilinmeyen hata'}"
 
 
 class BilgemPlatform:
@@ -153,11 +170,15 @@ class BilgemPlatform:
         self._cjk_processor_cache: "weakref.WeakKeyDictionary[Any, Optional[Any]]" = weakref.WeakKeyDictionary()
         self._cjk_processor_fallback_cache: Dict[int, Optional[Any]] = {}
         self._gpu_exec_lock = threading.Lock()
+        self._offload_dir = Path(tempfile.gettempdir()) / "bilgem_offload"
+        self.models.register_cleanup_hook(self._clear_cjk_caches)
 
-        # Merkez BİLGE-1B embedding modeli (GPU varsa gerçek model, yoksa CPU fallback)
+        # Merkez BİLGE-1B embedding modeli:
+        # A100-40GB / L4 / T4 profillerinde `embedding_device="cpu"` olduğu için GPU VRAM'ini hiç işgal etmez;
+        # Hızlı Sohbet modunda GPU'da yalnızca aktif LLM bulunur.
         if embedder is not None:
             self.embedder = embedder
-        elif load_real_embedder and self.models.info.cuda_available:
+        elif load_real_embedder and (self.models.info.cuda_available or self.models.profile.embedding_device == "cpu"):
             self.embedder = self.models.load_model(
                 slot="embedding",
                 model_id=self.models.profile.embedding_model_id,
@@ -173,6 +194,47 @@ class BilgemPlatform:
             batch_size=self.models.profile.embed_batch_size,
             output_root=output_root,
         )
+
+    def _clear_cjk_caches(self) -> None:
+        """Model boşaltılırken GPU'daki CJK yasaklı token tensör referanslarını serbest bırakır."""
+        try:
+            self._cjk_processor_cache.clear()
+        except Exception:
+            pass
+        try:
+            self._cjk_processor_fallback_cache.clear()
+        except Exception:
+            pass
+
+    def set_memory_profile(self, profile_mode: str, preload: bool = False) -> Dict[str, Any]:
+        """
+        Bellek profilini değiştirir: önce `unload_active_model()` ile aktif ağır modeli bellekten
+        gerçekten kaldırır, profili günceller ve `preload=True` ise yeni modeli hemen yükler.
+        """
+        res = self.models.set_memory_profile(profile_mode, unload_current=True)
+        if preload and self.models.info.cuda_available and self._llm_stream_override is None:
+            eff_key = res["active_profile"]
+            target_id = res["target_model_id"]
+            if eff_key != "cpu_fallback" and target_id:
+                self.models.switch_model(
+                    target_slot="llm",
+                    model_id=target_id,
+                    loader_fn=self._load_qwen_llm,
+                )
+                rt = self.models.get_runtime_status()
+                res.update(
+                    {
+                        "status": rt["status"],
+                        "active_profile": rt["active_profile"],
+                        "active_profile_label": rt["active_profile_label"],
+                        "active_engine": rt["active_engine"],
+                        "fallback_reason": rt["fallback_reason"],
+                        "vram_used_gb": rt["vram_used_gb"],
+                        "vram_free_gb": rt["vram_free_gb"],
+                        "vram_total_gb": rt["vram_total_gb"],
+                    }
+                )
+        return res
 
     # ------------------------------------------------------------------
     # GERÇEK MODEL YÜKLEYİCİLER (COLAB L4 / A100 / H100 / T4)
@@ -257,22 +319,28 @@ class BilgemPlatform:
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
 
+        mem_before = self.models.get_current_vram()
         token = self._resolve_hf_token()
         dtype = self._torch_dtype(profile)
         tok = AutoTokenizer.from_pretrained(model_id, token=token)
         if tok.pad_token_id is None and tok.eos_token_id is not None:
             tok.pad_token = tok.eos_token
 
-        # A100-80GB / H100 (VRAM >= 40 GB): 4-bit yerine doğrudan native torch.bfloat16 + SDPA
+        # 32B/14B/8B/3B tüm GPU katmanlarında 4-bit NF4 zorunlu; KV cache için >= 5-6 GB tavan koruması
         use_4bit = bool(getattr(profile, "llm_load_in_4bit", True)) or ("bnb-4bit" in model_id.lower())
         is_prequantized = "bnb-4bit" in model_id.lower()
+        max_mem = self.models.compute_vram_max_memory()
+        self._offload_dir.mkdir(parents=True, exist_ok=True)
 
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
             "low_cpu_mem_usage": True,
             "torch_dtype": torch.bfloat16 if dtype == torch.bfloat16 else dtype,
+            "offload_folder": str(self._offload_dir),
             "token": token,
         }
+        if max_mem is not None:
+            kwargs["max_memory"] = max_mem
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
 
@@ -281,11 +349,17 @@ class BilgemPlatform:
 
         try:
             model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
-        except ValueError as exc:
-            # Ön-nicemlenmiş bnb-4bit repo config çakışması yaşanırsa belleği temizleyip device_map={"": 0} ile tekrar yükle
-            if "quantization_config" in str(exc).lower():
+        except (ValueError, TypeError) as exc:
+            err_low = str(exc).lower()
+            # Ön-nicemlenmiş bnb-4bit repo config çakışması veya dict device_map + max_memory uyumsuzluğu
+            if "quantization_config" in err_low or "max_memory" in err_low or "offload_folder" in err_low:
                 self.models._release_cuda_memory()
-                kwargs.pop("quantization_config", None)
+                if "quantization_config" in err_low:
+                    kwargs.pop("quantization_config", None)
+                if "max_memory" in err_low:
+                    kwargs.pop("max_memory", None)
+                if "offload_folder" in err_low:
+                    kwargs.pop("offload_folder", None)
                 kwargs["torch_dtype"] = dtype
                 model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
             else:
@@ -298,11 +372,23 @@ class BilgemPlatform:
         model.eval()
         # GPU-native CJK yasaklı token tensörünü model yüklenirken TEK SEFERDE oluştur
         self._build_cjk_suppress_processor(tok, model=model)
+        mem_after = self.models.get_current_vram()
+        logger.info(
+            "[LLM] %s yüklendi (4-bit=%s, dtype=%s, max_memory=%s) | VRAM: %.2f -> %.2f/%.2f GB (boş: %.2f GB)",
+            model_id,
+            getattr(model, "is_loaded_in_4bit", use_4bit),
+            dtype,
+            max_mem,
+            mem_before["used_gb"],
+            mem_after["used_gb"],
+            mem_after["total_gb"],
+            mem_after["free_gb"],
+        )
         self.telemetry.record(
             "load_llm",
             (time.perf_counter() - t0) * 1000.0,
-            vram_used_gb=self.hw.get_gpu_memory()["used_gb"],
-            extra={"model_id": model_id, "native_bf16": not use_4bit},
+            vram_used_gb=mem_after["used_gb"],
+            extra={"model_id": model_id, "native_bf16": not use_4bit, "max_memory": max_mem},
         )
         return tok, model
 
@@ -706,21 +792,39 @@ class BilgemPlatform:
         if expert_slot == "tr_llm":
             loader = self._load_tr_specialist_llm
             fallback_llm = "unsloth/Qwen3-8B-bnb-4bit"
+            fallback_chain = None
         else:
             loader = self._load_qwen_llm
-            if expert_model_id in ("unsloth/Qwen3-32B-unsloth-bnb-4bit", "Qwen/Qwen3-14B"):
-                fallback_llm = "unsloth/Qwen3-14B-bnb-4bit"
-            elif expert_model_id != "unsloth/Qwen3-8B-bnb-4bit":
-                fallback_llm = "unsloth/Qwen3-8B-bnb-4bit"
-            else:
-                fallback_llm = None
+            # Yükleme öncesinde gerçek boş VRAM'e göre uygun profili doğrula (zaten yüklüyse dokunma)
+            if self.models.get_loaded_artifact("llm") is None:
+                eff_key, resolved_id, fb_notice = self.models.resolve_profile_for_vram()
+                if eff_key == "cpu_fallback":
+                    fallback_msg = (
+                        f"GPU boş belleği yeterli değil ({fb_notice or 'düşük VRAM'}). "
+                        "Ayarlar'dan Ultra Hafif profili seçin veya GPU belleğini temizleyin."
+                    )
+                    ttft_ms = (time.perf_counter() - t_start) * 1000.0
+                    yield fallback_msg
+                    return {"ttft_ms": round(ttft_ms, 2), "tokens_per_sec": 0.0, "duration_ms": round(ttft_ms, 2), "cancelled": False}
+                if resolved_id and resolved_id != expert_model_id and not gen_cfg.get("force_exact_model"):
+                    expert_model_id = resolved_id
+                    if fb_notice:
+                        with self.models._state_lock:
+                            self.models._active_profile_key = eff_key
+                            self.models._fallback_reason = fb_notice
+                            self.models._apply_profile_spec_unlocked(eff_key, resolved_id)
+            fallback_chain = self.models.get_fallback_candidates(expert_model_id)
+            fallback_llm = fallback_chain[1] if len(fallback_chain) > 1 else None
 
         tok, model = self.models.switch_model(
             target_slot=expert_slot,
             model_id=expert_model_id,
             loader_fn=loader,
             fallback_model_id=fallback_llm,
+            fallback_chain=fallback_chain,
         )
+        # Fallback olduysa gerçek yüklenen model kimliğini kullan
+        actual_model_id = self.models.get_loaded_model_id(expert_slot) or expert_model_id
         self.models.mark_in_use(expert_slot)
         inputs = None
         gen_kwargs: Dict[str, Any] = {}
@@ -728,7 +832,7 @@ class BilgemPlatform:
         th: Optional[threading.Thread] = None
         try:
             enable_think = bool(gen_cfg.get("enable_thinking", False)) and (expert_slot != "tr_llm")
-            is_thinking_arch = any(k in expert_model_id.lower() for k in ("qwen3", "trendyol-llm-8b-t1"))
+            is_thinking_arch = any(k in actual_model_id.lower() for k in ("qwen3", "trendyol-llm-8b-t1"))
             try:
                 prompt = tok.apply_chat_template(
                     messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_think
@@ -808,7 +912,12 @@ class BilgemPlatform:
                             model.generate(**gen_kwargs)
                     except Exception as exc:
                         gen_errors.append(exc)
-                        logger.error("LLM generate hatası: %s", exc)
+                        logger.error(
+                            "LLM generate hatası [%s]: %s\n%s",
+                            type(exc).__name__,
+                            exc,
+                            traceback.format_exc(),
+                        )
                     finally:
                         try:
                             streamer.end()
@@ -930,7 +1039,10 @@ class BilgemPlatform:
         finally:
             self.models.unmark_in_use("vlm")
             del inputs, out
-            self.models._release_cuda_memory()
+            if not self.models.profile.allow_concurrent_models:
+                self.models.unload_model("vlm")
+            else:
+                self.models._release_cuda_memory()
 
     def _prepare_image_prompts(self, prompt_tr: str) -> Tuple[str, str]:
         """
@@ -1040,10 +1152,10 @@ class BilgemPlatform:
 
     def _release_heavy_models_for_image_gen(self) -> None:
         """
-        CUDA OOM Koruması: A100/H100 (35 GB+) dışındaki GPU'larda (L4, T4),
+        CUDA OOM Koruması: Yalnızca A100-80GB / H100 (60 GB+) dışındaki tüm GPU'larda (A100-40GB, L4, T4),
         SDXL yüklenmeden hemen önce aktif LLM ve VLM modellerini bellekten tamamen kaldırır.
         """
-        if self.models.profile.allow_concurrent_models and self.models.info.total_vram_gb >= 35.0:
+        if self.models.profile.allow_concurrent_models and self.models.info.total_vram_gb >= 60.0:
             return
         self.models.unload_model("llm")
         self.models.unload_model("tr_llm")
@@ -1132,7 +1244,10 @@ class BilgemPlatform:
             self.models.unmark_in_use("image_gen")
             pipe_kwargs.clear()
             del img
-            self.models._release_cuda_memory()
+            if not self.models.profile.allow_concurrent_models:
+                self.models.unload_model("image_gen")
+            else:
+                self.models._release_cuda_memory()
 
     # ------------------------------------------------------------------
     # ANA SOHBET VE STREAMING ORKESTRASYONU
@@ -1471,9 +1586,13 @@ class BilgemPlatform:
                     int(self.models.profile.max_new_tokens_cap),
                 )
 
-            # 10 mesajdan eski turları BİLGE-1B anlamsal belleğe senkronize et ve >= 0.45 olan 2–3 parçayı geri çağır
+            # 10 mesajdan eski turları BİLGE-1B anlamsal belleğe senkronize et; Hızlı Sohbet'te arşiv yoksa recall atla
             session.memory.sync_overflow(session.history)
-            recalled_memories = session.memory.recall(msg, top_k=3, min_similarity=0.45)
+            recalled_memories = (
+                session.memory.recall(msg, top_k=3, min_similarity=0.45)
+                if (session.memory.archive_count() > 0)
+                else []
+            )
             live_dt_header = self.datetime_tool.get_live_prompt_header()
 
             model_label = "BİLGEM TR Uzman" if expert_slot == "tr_llm" else "BİLGEM Çekirdek"
@@ -1501,13 +1620,21 @@ class BilgemPlatform:
             else:
                 user_content = msg
 
-            # Kısa süreli pencere: son 10 mesaj (user/assistant çiftleri) + 4096 girdi tokenı VRAM koruması
+            # Hızlı Sohbet'te KV cache şişmesini önlemek için daha sıkı geçmiş (son 4 mesaj, 1536 girdi tokenı)
             short_term_msgs = session.memory.get_short_term_window(session.history)
+            if is_fast_path and not all_sources:
+                short_term_msgs = short_term_msgs[-4:]
+                msg_char_cap = 500
+                input_budget = min(1536, int(self.models.profile.max_context_tokens))
+            else:
+                msg_char_cap = 900
+                input_budget = min(MAX_SAFE_INPUT_TOKENS, int(self.models.profile.max_context_tokens))
+
             raw_llm_messages: List[Dict[str, str]] = [{"role": "system", "content": sys_prompt}]
             for prev in short_term_msgs:
-                raw_llm_messages.append({"role": prev["role"], "content": prev["content"][:900]})
+                raw_llm_messages.append({"role": prev["role"], "content": prev["content"][:msg_char_cap]})
             raw_llm_messages.append({"role": "user", "content": user_content})
-            llm_messages = _trim_messages_to_token_budget(raw_llm_messages, max_tokens=MAX_SAFE_INPUT_TOKENS)
+            llm_messages = _trim_messages_to_token_budget(raw_llm_messages, max_tokens=input_budget)
 
             eff_temp = (
                 max(0.0, min(1.2, float(temperature)))
@@ -1530,8 +1657,9 @@ class BilgemPlatform:
                 and self.models.info.cuda_available
                 and self.models.get_loaded_artifact(expert_slot) is None
             ):
+                rt_pre = self.models.get_runtime_status()
                 yield {
-                    "status": "BİLGEM Çekirdek GPU belleğine yükleniyor, lütfen bekleyin...",
+                    "status": f"{rt_pre['active_engine']} GPU belleğine yükleniyor, lütfen bekleyin...",
                     "text": "",
                     "answer": "",
                     "thinking": "",
@@ -1545,72 +1673,137 @@ class BilgemPlatform:
                     "metrics": {},
                 }
 
+            # Inference sırasında CUDA OOM oluşursa en fazla 1 kez alt bellek profiline otomatik düşerek yeniden dene
             raw_acc = ""
-            gen = self._stream_llm_tokens(llm_messages, gen_cfg, session.cancel_event)
             stream_metrics: Dict[str, Any] = {}
             think_started_at: Optional[float] = None
             think_ended_at: Optional[float] = None
-            try:
-                while True:
-                    piece = next(gen)
-                    clean_piece = strip_cjk_characters(piece)
-                    if not clean_piece:
-                        continue
-                    raw_acc += clean_piece
-                    live_think = ""
-                    live_ans = ""
-                    think_open = False
-                    if enable_thinking:
-                        live_think, live_ans, think_open = extract_thinking_and_answer(raw_acc)
-                        live_ans = clean_meta_labels(live_ans)
-                        # Düşünme bloğu hâlâ açıksa iç notlar ASLA ana yanıt balonuna taşmamalı
-                        if think_open:
-                            live_ans = ""
-                        if (live_think or think_open) and think_started_at is None:
-                            think_started_at = time.perf_counter()
-                        if think_started_at is not None and not think_open and think_ended_at is None and live_think:
-                            think_ended_at = time.perf_counter()
-                        if think_open and live_think:
-                            live_out = format_thinking_details(live_think, in_progress=True)
-                        elif live_think and live_ans:
-                            live_out = f"{format_thinking_details(live_think, in_progress=False)}\n\n{live_ans}"
-                        elif live_think:
-                            live_out = format_thinking_details(live_think, in_progress=False)
-                        else:
-                            live_out = live_ans
-                    else:
-                        if "<think" in raw_acc.lower() or "</think>" in raw_acc.lower():
-                            live_ans = clean_meta_labels(strip_internal_reasoning(raw_acc))
-                        else:
-                            live_ans = clean_meta_labels(raw_acc)
-                        live_out = live_ans
+            fallback_notice_turn: Optional[str] = None
 
-                    live_think_sec = (
-                        round(((think_ended_at or time.perf_counter()) - think_started_at), 1)
-                        if think_started_at is not None
-                        else 0.0
-                    )
-                    if live_out or live_think:
-                        yield {
-                            "text": live_out,
-                            "answer": live_ans,
-                            "thinking": live_think,
-                            "thinking_open": think_open,
-                            "thinking_duration_sec": live_think_sec,
-                            "sources": [],
-                            "ground_check": None,
-                            "image_path": None,
-                            "decision": dec_dict,
-                            "done": False,
-                            "metrics": {},
-                        }
-            except StopIteration as stop:
-                stream_metrics = stop.value or {}
-            finally:
+            for attempt in range(2):
+                raw_acc = ""
+                stream_metrics = {}
+                think_started_at = None
+                think_ended_at = None
+                oom_retry_needed = False
+                oom_err_type = ""
+                oom_err_msg = ""
+
+                gen = self._stream_llm_tokens(llm_messages, gen_cfg, session.cancel_event)
                 try:
-                    gen.close()
-                except Exception:
-                    pass
+                    while True:
+                        piece = next(gen)
+                        clean_piece = strip_cjk_characters(piece)
+                        if not clean_piece:
+                            continue
+                        raw_acc += clean_piece
+                        live_think = ""
+                        live_ans = ""
+                        think_open = False
+                        if enable_thinking:
+                            live_think, live_ans, think_open = extract_thinking_and_answer(raw_acc)
+                            live_ans = clean_meta_labels(live_ans)
+                            if think_open:
+                                live_ans = ""
+                            if (live_think or think_open) and think_started_at is None:
+                                think_started_at = time.perf_counter()
+                            if think_started_at is not None and not think_open and think_ended_at is None and live_think:
+                                think_ended_at = time.perf_counter()
+                            if think_open and live_think:
+                                live_out = format_thinking_details(live_think, in_progress=True)
+                            elif live_think and live_ans:
+                                live_out = f"{format_thinking_details(live_think, in_progress=False)}\n\n{live_ans}"
+                            elif live_think:
+                                live_out = format_thinking_details(live_think, in_progress=False)
+                            else:
+                                live_out = live_ans
+                        else:
+                            if "<think" in raw_acc.lower() or "</think>" in raw_acc.lower():
+                                live_ans = clean_meta_labels(strip_internal_reasoning(raw_acc))
+                            else:
+                                live_ans = clean_meta_labels(raw_acc)
+                            live_out = live_ans
+
+                        live_think_sec = (
+                            round(((think_ended_at or time.perf_counter()) - think_started_at), 1)
+                            if think_started_at is not None
+                            else 0.0
+                        )
+                        if live_out or live_think:
+                            yield {
+                                "text": live_out,
+                                "answer": live_ans,
+                                "thinking": live_think,
+                                "thinking_open": think_open,
+                                "thinking_duration_sec": live_think_sec,
+                                "sources": [],
+                                "ground_check": None,
+                                "image_path": None,
+                                "decision": dec_dict,
+                                "done": False,
+                                "metrics": {},
+                            }
+                except StopIteration as stop:
+                    stream_metrics = stop.value or {}
+                except Exception as exc:
+                    if attempt == 0 and is_oom_or_offload_error(exc) and not session.cancel_event.is_set():
+                        oom_retry_needed = True
+                        oom_err_type = type(exc).__name__
+                        oom_err_msg = str(exc)
+                        logger.error(
+                            "Inference CUDA OOM/Offload yakalandı [%s]: %s\n%s",
+                            oom_err_type,
+                            oom_err_msg,
+                            traceback.format_exc(),
+                        )
+                        try:
+                            traceback.clear_frames(exc.__traceback__)
+                        except Exception:
+                            pass
+                    else:
+                        raise
+                finally:
+                    try:
+                        gen.close()
+                    except Exception:
+                        pass
+
+                if not oom_retry_needed:
+                    break
+
+                # except bloğu DIŞINDA: aktif modeli gerçekten boşalt + bir alt bellek profiline geç + 1 kez yeniden dene
+                self.models.unload_active_model(include_embedding=False, reason=f"Inference {oom_err_type}")
+                step = self.models.step_down_profile(reason=oom_err_type)
+                if step is None or step["profile_key"] == "cpu_fallback":
+                    raise RuntimeError(
+                        f"Inference sırasında GPU belleği doldu ({oom_err_type}: {oom_err_msg[:200]}). "
+                        "En hafif profile ulaşıldı; sonsuz yeniden deneme engellendi."
+                    )
+
+                fallback_notice_turn = step["notice"]
+                expert_slot = "llm"
+                expert_model_id = step["model_id"]
+                gen_cfg["expert_slot"] = "llm"
+                gen_cfg["expert_model_id"] = expert_model_id
+                gen_cfg["max_new_tokens"] = min(int(gen_cfg["max_new_tokens"]), int(self.models.profile.max_new_tokens_cap))
+                llm_messages = _trim_messages_to_token_budget(
+                    llm_messages,
+                    max_tokens=min(input_budget, max(1024, int(self.models.profile.max_context_tokens) // 2)),
+                )
+                yield {
+                    "status": f"{step['notice']} — yanıt yeniden üretiliyor...",
+                    "text": "",
+                    "answer": "",
+                    "thinking": "",
+                    "thinking_open": False,
+                    "thinking_duration_sec": 0.0,
+                    "sources": [],
+                    "ground_check": None,
+                    "image_path": None,
+                    "decision": dec_dict,
+                    "done": False,
+                    "metrics": {"fallback_reason": step["notice"]},
+                }
 
             thinking_block = ""
             final_think_txt = ""
@@ -1689,10 +1882,17 @@ class BilgemPlatform:
             final_text = f"{prefix}{clean_answer}{ast_note}{web_note}{ground_block}{sources_block}"
             session.record_turn(msg, clean_answer)
 
+            rt_post = self.models.get_runtime_status()
             total_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
             stream_metrics["total_turn_ms"] = total_ms
             stream_metrics["thinking_duration_sec"] = final_think_sec
             stream_metrics["expert_slot"] = expert_slot
+            stream_metrics["active_profile"] = rt_post["active_profile"]
+            stream_metrics["active_profile_label"] = rt_post["active_profile_label"]
+            stream_metrics["active_engine"] = rt_post["active_engine"]
+            stream_metrics["fallback_reason"] = fallback_notice_turn or rt_post.get("fallback_reason")
+            stream_metrics["vram_used_gb"] = rt_post["vram_used_gb"]
+            stream_metrics["vram_total_gb"] = rt_post["vram_total_gb"]
             stream_metrics["memory"] = {
                 "short_term_messages": len(session.memory.get_short_term_window(session.history)),
                 "archived_turns": session.memory.archive_count(),
@@ -1714,7 +1914,22 @@ class BilgemPlatform:
             }
 
         except Exception as exc:
-            logger.exception("stream_turn hatası: %s", exc)
-            yield {"text": map_user_friendly_error(exc), "image_path": None, "decision": None, "done": True, "metrics": {"error": str(exc)}}
+            err_type = type(exc).__name__
+            tb_text = traceback.format_exc()
+            logger.error("stream_turn hatası [%s]: %s\n%s", err_type, exc, tb_text)
+            self.models._set_runtime_state(
+                "error",
+                detail=f"Üretim hatası ({err_type})",
+                error=f"{err_type}: {exc}",
+                error_type=err_type,
+            )
+            yield {
+                "text": map_user_friendly_error(exc),
+                "answer": map_user_friendly_error(exc),
+                "image_path": None,
+                "decision": None,
+                "done": True,
+                "metrics": {"error": str(exc), "error_type": err_type},
+            }
         finally:
             session.gen_lock.release()

@@ -307,6 +307,39 @@
       <!-- Sekme 2: Yanıt & Kişiselleştirme -->
       <section class="settings-panel" data-panel="personalize" hidden>
         <div class="setting-section">
+          <h3 class="setting-heading">Bellek Profili / Model Motoru</h3>
+          <div class="setting-block vram-card">
+            <div class="setting-row-top">
+              <span class="setting-label">Aktif Bellek Profili</span>
+              <span id="profile-active-badge" class="mono-badge">Otomatik</span>
+            </div>
+            <div class="profile-grid" id="memory-profile-group" role="radiogroup" aria-label="Bellek Profili Seçici">
+              <button type="button" class="profile-card active" data-profile-choice="auto">
+                <span class="profile-title">Otomatik (VRAM'e Göre)</span>
+                <span class="profile-hint">Boş VRAM'e göre en güvenli motor</span>
+              </button>
+              <button type="button" class="profile-card" data-profile-choice="pro_32b">
+                <span class="profile-title">Pro (32B · 4-bit)</span>
+                <span class="profile-hint">~19–24 GB VRAM · A100 40/80 GB</span>
+              </button>
+              <button type="button" class="profile-card" data-profile-choice="balanced_14b">
+                <span class="profile-title">Dengeli (14B · 4-bit)</span>
+                <span class="profile-hint">~10–13 GB VRAM · L4 / A100</span>
+              </button>
+              <button type="button" class="profile-card" data-profile-choice="fast_8b">
+                <span class="profile-title">Hızlı / Düşük Bellek (8B · 4-bit)</span>
+                <span class="profile-hint">~6–8 GB VRAM · T4 / Düşük Bellek</span>
+              </button>
+              <button type="button" class="profile-card" data-profile-choice="ultra_light">
+                <span class="profile-title">Ultra Hafif (3B · 4-bit)</span>
+                <span class="profile-hint">~2.4–4 GB VRAM · Acil / &lt; 6 GB</span>
+              </button>
+            </div>
+            <div id="profile-fallback-note" class="setting-desc" hidden></div>
+          </div>
+        </div>
+
+        <div class="setting-section">
           <h3 class="setting-heading">Özel Talimatlar (Custom Instructions)</h3>
           <div class="setting-block">
             <label class="setting-label" for="pref-custom-instructions">Kalıcı Kullanıcı Tercihleri</label>
