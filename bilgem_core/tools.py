@@ -161,25 +161,32 @@ class MathEngine:
                 }
 
         # 2) Basit tek bilinmeyenli doğrusal denklem (SymPy — örn. "2x + 6 = 14" veya "3*x - 9 = 0")
+        # Üs alma (`**`) ve aşırı uzun ifadeler DoS koruması gereği reddedilir.
         if sp is not None and "=" in text and re.search(r"\bx\b|\d+x", low):
             eq_m = re.search(r"([0-9xX\.\s\+\-\*\/\(\)]+=[0-9xX\.\s\+\-\*\/\(\)]+)", text)
             if eq_m:
                 raw_eq = eq_m.group(1).replace(" ", "")
-                norm_eq = re.sub(r"(\d)([xX])", r"\1*\2", raw_eq)
-                lhs_s, rhs_s = norm_eq.split("=", 1)
-                if re.fullmatch(r"[0-9xX\.\+\-\*\/\(\)]+", lhs_s) and re.fullmatch(r"[0-9xX\.\+\-\*\/\(\)]+", rhs_s):
-                    try:
-                        x = sp.Symbol("x")
-                        sol = sp.solve(sp.Eq(sp.sympify(lhs_s, locals={"x": x}), sp.sympify(rhs_s, locals={"x": x})), x)
-                        if sol:
-                            return {
-                                "expression": raw_eq,
-                                "result": [float(s.evalf()) if s.is_real else str(s) for s in sol],
-                                "engine": "SymPy",
-                                "verified": True,
-                            }
-                    except Exception as exc:
-                        logger.debug("SymPy denklem çözümü başarısız: %s", exc)
+                if len(raw_eq) <= 80 and "**" not in raw_eq:
+                    norm_eq = re.sub(r"(\d)([xX])", r"\1*\2", raw_eq)
+                    lhs_s, rhs_s = norm_eq.split("=", 1)
+                    if (
+                        "**" not in lhs_s
+                        and "**" not in rhs_s
+                        and re.fullmatch(r"[0-9xX\.\+\-\*\/\(\)]+", lhs_s)
+                        and re.fullmatch(r"[0-9xX\.\+\-\*\/\(\)]+", rhs_s)
+                    ):
+                        try:
+                            x = sp.Symbol("x")
+                            sol = sp.solve(sp.Eq(sp.sympify(lhs_s, locals={"x": x}), sp.sympify(rhs_s, locals={"x": x})), x)
+                            if sol:
+                                return {
+                                    "expression": raw_eq,
+                                    "result": [float(s.evalf()) if s.is_real else str(s) for s in sol],
+                                    "engine": "SymPy",
+                                    "verified": True,
+                                }
+                        except Exception as exc:
+                            logger.debug("SymPy denklem çözümü başarısız: %s", exc)
 
         # 3) Standart AST aritmetik + SymPy çapraz doğrulama
         expr = self._extract_expression(text)
@@ -453,6 +460,24 @@ class WebResearchTool:
                     errors.append(f"{label} erişim hatası: {type(exc).__name__}")
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
+
+        # Prompt injection taraması: web snippet'lerini kontrol et ve tehlikeli kayıtları işaretle
+        try:
+            from bilgem_core.rag import detect_prompt_injection as _detect_pi
+        except Exception:
+            _detect_pi = None
+        if _detect_pi is not None:
+            for item in results:
+                txt = str(item.get("text") or "")
+                item["has_injection_warning"] = bool(_detect_pi(txt))
+                if item["has_injection_warning"]:
+                    logger.warning("Web sonucunda prompt injection kalıbı işaretlendi: %s", item.get("source"))
+
+        # Güvenilir alan adlarına öncelik vererek sırala
+        results.sort(
+            key=lambda it: (not bool(it.get("has_injection_warning", False)), float(it.get("reliability", 0.65))),
+            reverse=True,
+        )
 
         return {
             "online": len(results) > 0,

@@ -113,7 +113,7 @@ def criterion_2_fastapi_and_smooth_sse() -> str:
 
         assert client.get("/").status_code == 200
         rh = client.get("/api/health")
-        assert rh.status_code == 200 and rh.json()["status"] == "ok"
+        assert rh.status_code == 200 and rh.json()["status"] == "ready" and rh.json()["ok"] is True
 
         sid = client.post("/api/session").json()["session_id"]
 

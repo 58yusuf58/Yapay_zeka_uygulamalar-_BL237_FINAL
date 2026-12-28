@@ -21,8 +21,8 @@ SIFIR MOCK KURALI:
        - 27 görülmemiş Türkçe cümle (9 sınıf × 3 örnek) üzerinde pure_semantic=True doğruluk,
          Macro-F1, karışıklık özeti, yanlış sınıflanan örneklerin tam listesi ve ortalama ms.
   C) Canlı LLM / VLM / Görsel Üretim & VRAM Profili:
-       - T4 / L4 / A100 üzerinde başlangıç VRAM'i (T4'te yalnızca Bilge-1B ~2.4 GB) ve her çalışma
-         modunun gerçek TTFT (ms), toplam süre (sn), token/sn ve tepe VRAM (GB) ölçümleri.
+       - L4 (önerilen) / A100 / T4 üzerinde üretim `HardwareProfile` politikasıyla (`embedding_device` dahil)
+         başlangıç VRAM'i ve her çalışma modunun gerçek TTFT (ms), toplam süre (sn), token/sn ve tepe VRAM (GB) ölçümleri.
 """
 
 from __future__ import annotations
@@ -548,16 +548,21 @@ def require_real_cuda_and_bilge() -> Tuple[Any, Dict[str, Any]]:
         ) from exc
 
     token = _resolve_hf_token()
-    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    prof = HardwareManager().get_hardware_profile()
+    emb_dev = prof.embedding_device if torch.cuda.is_available() else "cpu"
+    dtype = (torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if emb_dev == "cuda" else torch.float32
+    revision = (os.getenv("BILGEM_EMBEDDING_REVISION") or "").strip() or None
+    st_kwargs: Dict[str, Any] = {
+        "trust_remote_code": True,
+        "model_kwargs": {"torch_dtype": dtype},
+        "device": emb_dev,
+        "token": token,
+    }
+    if revision:
+        st_kwargs["revision"] = revision
     t0 = time.perf_counter()
     try:
-        embedder = SentenceTransformer(
-            "BILGEM-AI/Bilge-embedding-1B",
-            trust_remote_code=True,
-            model_kwargs={"torch_dtype": dtype},
-            device="cuda",
-            token=token,
-        )
+        embedder = SentenceTransformer("BILGEM-AI/Bilge-embedding-1B", **st_kwargs)
     except Exception as exc:
         raise RuntimeError(
             "[SIFIR MOCK KURALI] `SentenceTransformer('BILGEM-AI/Bilge-embedding-1B')` yüklenemedi "
@@ -946,7 +951,7 @@ def run_live_gpu_profile_benchmark(embedder: Any) -> Dict[str, Any]:
         plat.models._loaded["embedding"] = {
             "model_id": "BILGEM-AI/Bilge-embedding-1B",
             "artifact": embedder,
-            "estimated_gb": 2.4,
+            "estimated_gb": 0.0 if plat.models.profile.embedding_device == "cpu" else 2.4,
             "loaded_at": time.time(),
         }
 
@@ -1020,16 +1025,25 @@ def run_live_gpu_profile_benchmark(embedder: Any) -> Dict[str, Any]:
                     image_path=str(sample_img),
                 )
             )
-        mode_runs.append(
-            _measure_stream_mode(
-                plat,
-                sid,
-                "Görsel Üretme (SDXL)",
-                "Gün batımında İstanbul Boğazı manzarası, gerçekçi fotoğraf",
-                manual_mode="Görsel Üretme",
-                reasoning_choice="Low",
+        if plat.models.profile.image_gen_supported and plat.models.profile.image_gen_model_id:
+            mode_runs.append(
+                _measure_stream_mode(
+                    plat,
+                    sid,
+                    "Görsel Üretme (SDXL)",
+                    "Gün batımında İstanbul Boğazı manzarası, gerçekçi fotoğraf",
+                    manual_mode="Görsel Üretme",
+                    reasoning_choice="Low",
+                )
             )
-        )
+        else:
+            mode_runs.append(
+                {
+                    "mode": "Görsel Üretme (SDXL)",
+                    "status": "skipped_unsupported",
+                    "reason": f"{plat.models.profile.tier} profilinde Görsel Üret desteklenmez (en az NVIDIA L4 24 GB gerekir).",
+                }
+            )
 
         # Kapanışta ağır modelleri temizle
         plat.models.clear_vram(keep=("embedding",), force=True)

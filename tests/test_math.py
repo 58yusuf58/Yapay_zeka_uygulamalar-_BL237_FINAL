@@ -23,10 +23,12 @@ def test_12_safe_ast_and_sympy_math_blocks_injection():
     r4 = engine.solve("2x + 6 = 14 denklemini çöz")
     assert r4 is not None and r4["result"] == [4.0]
 
-    # Saat aralığı veya kod enjeksiyonu kesinlikle reddedilmeli
+    # Saat aralığı, kod enjeksiyonu ve SymPy üs/uzunluk DoS girişimleri reddedilmeli
     assert engine.solve("Sunucu bakımı 03:00-04:00 arası yapılacak") is None
     assert engine.solve("__import__('os').system('dir')") is None
     assert engine.solve("eval('2+2')") is None
+    assert engine.solve("9**9**9 + x = 1") is None
+    assert engine.solve("x**999999 = 1") is None
 
 
 def test_13_datetime_europe_istanbul_and_date_arithmetic():

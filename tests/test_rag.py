@@ -52,7 +52,19 @@ def test_09_multiformat_rag_indexing_with_page_numbers():
     assert r_pdf["pages"] == 2 and r_pdf["chunks_added"] >= 2
     assert r_docx["chunks_added"] >= 1
     assert r_txt["chunks_added"] >= 1 and r_md["chunks_added"] >= 1 and r_csv["chunks_added"] >= 1
+    assert any("\n" in c.text for c in rag.chunks if c.source == "giderler.csv")
     assert len(rag.list_sources()) == 5
+
+    # DOCX tablo içeriği çıkarımı ve thread-safe remove_source doğrulaması
+    doc_tbl = DocxDocument()
+    tbl = doc_tbl.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text, tbl.cell(0, 1).text = "Kalem", "Bütçe"
+    tbl.cell(1, 0).text, tbl.cell(1, 1).text = "Sunucu", "70.500 TL"
+    tbuf = io.BytesIO()
+    doc_tbl.save(tbuf)
+    r_tbl = rag.add_file_bytes("tablo.docx", tbuf.getvalue())
+    assert r_tbl["chunks_added"] >= 1 and any("70.500 TL" in c.text for c in rag.chunks if c.source == "tablo.docx")
+    assert rag.remove_source("tablo.docx") >= 1
 
 
 def test_10_hybrid_semantic_and_bm25_search_with_reranking():

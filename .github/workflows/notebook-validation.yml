@@ -57,6 +57,11 @@ jobs:
         run: |
           pytest -v tests/test_router.py tests/test_rag.py tests/test_ground_check.py tests/test_memory.py tests/test_hardware.py tests/test_math.py tests/test_ui.py tests/test_server.py
 
+      - name: Run full audit & stress test suites (CPU/Mock)
+        run: |
+          python tests/run_full_audit.py
+          python tests/stress_test.py
+
       - name: Scan for secrets, tokens, and local paths
         run: |
           python - <<'PY'
@@ -67,11 +72,15 @@ jobs:
               r"hf_[A-Za-z0-9]{10,}",
               r"sk-[A-Za-z0-9]{15,}",
               r"ghp_[A-Za-z0-9]{20,}",
+              r"github_pat_[A-Za-z0-9_]{15,}",
               r"AIza[0-9A-Za-z\-_]{20,}",
               r"AKIA[0-9A-Z]{16}",
               r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY",
               r"HF_TOKEN\s*=\s*hf_",
               r"[A-Za-z]:\\Users\\",
+              r"(?:/Users/|/home/)[A-Za-z0-9._-]{2,}",
+              r"[A-Za-z0-9._%+-]+@(?:gmail|hotmail|outlook|yahoo|icloud)\.com",
+              r"[a-z0-9-]{4,}\.trycloudflare\.com",
           ]
           skip_dirs = {".git", ".venv", "__pycache__", ".pytest_cache"}
           skip_ext = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".pyc"}

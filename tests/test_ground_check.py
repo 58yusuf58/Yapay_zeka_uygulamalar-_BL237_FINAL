@@ -55,3 +55,9 @@ def test_11_ground_check_supported_vs_hallucinated_claims():
     assert "Kaynak desteği:" in formatted
     assert "Desteklenen iddialar:" in formatted
     assert "kalibre edilmiş kesin doğruluk olasılığı değildir" in formatted
+
+    # Olumsuzlama çelişkisi uyarısı ve ondalık sayı doğrulaması
+    neg_answer = "4857 sayılı İş Kanunu'na göre 1 yıldan 5 yıla kadar çalışan işçinin yıllık ücretli izin süresi 14 gün değildir."
+    rep_neg = checker.verify(neg_answer, sources)
+    assert rep_neg.negation_warnings >= 1
+    assert "Olumsuzlama uyarısı:" in checker.format_report_block(rep_neg)

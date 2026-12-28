@@ -42,7 +42,6 @@ from bilgem_core.modes import (
     build_system_prompt,
     build_visual_prompts_fallback,
     clean_meta_labels,
-    enrich_image_prompt,
     extract_thinking_and_answer,
     format_thinking_details,
     parse_visual_director_output,
@@ -287,13 +286,16 @@ class BilgemPlatform:
         dev = profile.embedding_device if torch.cuda.is_available() else "cpu"
         dtype = self._torch_dtype(profile) if dev == "cuda" else torch.float32
         token = self._resolve_hf_token()
-        emb = SentenceTransformer(
-            model_id,
-            trust_remote_code=True,
-            model_kwargs={"torch_dtype": dtype},
-            device=dev,
-            token=token,
-        )
+        revision = (os.getenv("BILGEM_EMBEDDING_REVISION") or "").strip() or None
+        st_kwargs: Dict[str, Any] = {
+            "trust_remote_code": True,
+            "model_kwargs": {"torch_dtype": dtype},
+            "device": dev,
+            "token": token,
+        }
+        if revision:
+            st_kwargs["revision"] = revision
+        emb = SentenceTransformer(model_id, **st_kwargs)
         self.telemetry.record("load_embedding", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return emb
 
@@ -327,20 +329,18 @@ class BilgemPlatform:
         if tok.pad_token_id is None and tok.eos_token_id is not None:
             tok.pad_token = tok.eos_token
 
-        # 32B/14B/8B/3B tüm GPU katmanlarında gerçek 4-bit NF4 zorunlu; KV cache için >= 5-6 GB tavan koruması
+        # 32B/14B/8B/3B tüm GPU katmanlarında gerçek 4-bit NF4 + doğrudan GPU 0 eşlemesi (`device_map={"": 0}`).
+        # Not: `device_map={"": 0}` sabit GPU yerleşimi olduğu için `max_memory`/`offload_folder` verilmez;
+        # gerçek bellek koruması yükleme öncesi `can_load_model()` ve yükleme sonrası KV-cache headroom kontrolüyle uygulanır.
         use_4bit = bool(getattr(profile, "llm_load_in_4bit", True)) or ("bnb-4bit" in model_id.lower())
-        max_mem = self.models.compute_vram_max_memory()
-        self._offload_dir.mkdir(parents=True, exist_ok=True)
+        vram_budget = self.models.compute_vram_max_memory()
 
         kwargs: Dict[str, Any] = {
             "device_map": self._gpu_device_map(),
             "low_cpu_mem_usage": True,
             "torch_dtype": torch.bfloat16 if dtype == torch.bfloat16 else dtype,
-            "offload_folder": str(self._offload_dir),
             "token": token,
         }
-        if max_mem is not None:
-            kwargs["max_memory"] = max_mem
         if profile.use_sdpa:
             kwargs["attn_implementation"] = "sdpa"
         if use_4bit:
@@ -350,15 +350,10 @@ class BilgemPlatform:
             model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
         except (ValueError, TypeError) as exc:
             err_low = str(exc).lower()
-            # Ön-nicemlenmiş bnb-4bit repo config çakışması veya dict device_map + max_memory uyumsuzluğu
-            if "quantization_config" in err_low or "max_memory" in err_low or "offload_folder" in err_low:
+            # Ön-nicemlenmiş bnb-4bit repolarında çift quantization_config çakışması varsa repo config'ini kullan
+            if "quantization_config" in err_low and "bnb-4bit" in model_id.lower():
                 self.models._release_cuda_memory()
-                if "quantization_config" in err_low and "bnb-4bit" in model_id.lower():
-                    kwargs.pop("quantization_config", None)
-                if "max_memory" in err_low:
-                    kwargs.pop("max_memory", None)
-                if "offload_folder" in err_low:
-                    kwargs.pop("offload_folder", None)
+                kwargs.pop("quantization_config", None)
                 kwargs["torch_dtype"] = dtype
                 model = AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
             else:
@@ -385,11 +380,12 @@ class BilgemPlatform:
             self.models._release_cuda_memory()
         mem_after = self.models.get_current_vram()
         logger.info(
-            "[LLM] %s yüklendi (4-bit=%s, dtype=%s, max_memory=%s) | öncesi [%s] -> sonrası [%s]",
+            "[LLM] %s yüklendi (4-bit=%s, dtype=%s, device_map=%s, hedef_bütçe=%s) | öncesi [%s] -> sonrası [%s]",
             model_id,
             getattr(model, "is_loaded_in_4bit", use_4bit),
             dtype,
-            max_mem,
+            kwargs["device_map"],
+            vram_budget,
             format_vram_snapshot(mem_before),
             format_vram_snapshot(mem_after),
         )
@@ -397,7 +393,7 @@ class BilgemPlatform:
             "load_llm",
             (time.perf_counter() - t0) * 1000.0,
             vram_used_gb=mem_after["used_gb"],
-            extra={"model_id": model_id, "native_bf16": not use_4bit, "max_memory": max_mem},
+            extra={"model_id": model_id, "native_bf16": not use_4bit, "vram_budget": vram_budget},
         )
         return tok, model
 
@@ -491,12 +487,14 @@ class BilgemPlatform:
                     continue
                 if vocab_limit is not None and tid >= vocab_limit:
                     continue
-                # Saf ASCII token'lar asla CJK karakterine çözümlenmez — ~%55-60 hız kazanımı
+                # Saf ASCII ve tek karakterli CJK dışı token'ları atla (byte-BPE çok baytlı CJK token'ları korunur)
                 if isinstance(token_str, str):
                     if token_str.isascii():
                         continue
                     if scan_re.search(token_str):
                         bad_ids.append(tid)
+                        continue
+                    if len(token_str) == 1 and ord(token_str) < 0x3000:
                         continue
                 try:
                     decoded = conv_fn([token_str])
@@ -554,7 +552,7 @@ class BilgemPlatform:
         Çok-Uzmanlı (Multi-Expert) yönlendirme:
           - A100_80GB_ULTRA üzerinde `tr_specialist_model_id` (`Trendyol/Trendyol-LLM-8B-T1`) tanımlıysa:
             * Kişisel/tuzak sorular, Hızlı Sohbet, günlük sohbet ve Low düşünme -> `("tr_llm", Trendyol-LLM-8B-T1)`
-            * Kodlama, Araştırma, Belge İnceleme, Medium/High düşünme -> `("llm", Qwen3-32B-unsloth-bnb-4bit)`
+            * Kodlama, Araştırma, Belge İnceleme, Medium/High düşünme -> `("llm", unsloth/Qwen3-32B-bnb-4bit)`
           - Diğer donanım profillerinde tek birincil `"llm"` slotu kullanılır.
         """
         prof = self.models.profile
@@ -609,16 +607,19 @@ class BilgemPlatform:
             except Exception as exc:
                 status["tr_llm"] = f"error: {exc}"
 
-        # 3) Görsel Analiz Uzmanı (Qwen2-VL-7B 4-bit, 768x768)
-        try:
-            self.models.load_model(
-                slot="vlm",
-                model_id=prof.vlm_model_id,
-                loader_fn=self._load_vlm,
-            )
-            status["vlm"] = "warm"
-        except Exception as exc:
-            status["vlm"] = f"error: {exc}"
+        # 3) Görsel Analiz Uzmanı (Qwen2-VL-7B 4-bit, yalnızca desteklenen profillerde)
+        if prof.vlm_supported and prof.vlm_model_id:
+            try:
+                self.models.load_model(
+                    slot="vlm",
+                    model_id=prof.vlm_model_id,
+                    loader_fn=self._load_vlm,
+                )
+                status["vlm"] = "warm"
+            except Exception as exc:
+                status["vlm"] = f"error: {exc}"
+        else:
+            status["vlm"] = "disabled_for_tier"
 
         # 4) Görsel Üretim Uzmanı (SDXL, yalnızca desteklenen profillerde)
         if prof.image_gen_supported and prof.image_gen_model_id:
@@ -1036,6 +1037,21 @@ class BilgemPlatform:
             return self._vlm_override(image_path, question)
         if not self.models.info.cuda_available:
             return "BİLGEM Görsel İnceleme motoru için CUDA GPU gereklidir; CPU ortamında model yüklenmedi."
+        if not self.models.profile.vlm_supported or not self.models.profile.vlm_model_id:
+            return (
+                f"**Görsel İncele** özelliği mevcut düşük bellek profilinde (`{self.models.profile.display_name}`) "
+                "desteklenmez; görsel analiz motoru için en az **NVIDIA L4 (24 GB — Önerilen)** veya yeterli boş VRAM'li T4/A100 gereklidir."
+            )
+
+        # T4_ECO gibi tekil ağır model profillerinde VLM öncesi aktif ağır modelleri boşaltıp gerçek boş VRAM'i doğrula
+        if not self.models.profile.allow_concurrent_models:
+            self.models.clear_vram(keep=("embedding", "vlm"), force=True)
+        vlm_ok, vlm_reason = self.models.can_load_model(self.models.profile.vlm_model_id)
+        if not vlm_ok and self.models.get_loaded_artifact("vlm") is None:
+            return (
+                f"**Görsel İncele** için GPU belleği yetersiz ({vlm_reason}). "
+                "Ayarlar'dan VRAM'i temizleyin veya çalışma zamanını **NVIDIA L4 (24 GB — Önerilen)** olarak değiştirin."
+            )
 
         proc, model = self.models.switch_model(
             target_slot="vlm",
@@ -1347,7 +1363,14 @@ class BilgemPlatform:
             sim_clamped = max(0.0, min(1.0, float(sim)))
             if sim_clamped >= min_similarity:
                 filtered.append((item, sim_clamped))
-        filtered.sort(key=lambda pair: pair[1], reverse=True)
+        # Kosinüs benzerliği (%85) + alan adı güvenilirliği (%15) ile sırala; prompt injection işaretlileri geriye al
+        filtered.sort(
+            key=lambda pair: (
+                not bool(pair[0].get("has_injection_warning", False)),
+                0.85 * pair[1] + 0.15 * float(pair[0].get("reliability", 0.65)),
+            ),
+            reverse=True,
+        )
         return filtered
 
     def stream_turn(
@@ -1660,7 +1683,9 @@ class BilgemPlatform:
                 )
 
             # 10 mesajdan eski turları BİLGE-1B anlamsal belleğe senkronize et; Hızlı Sohbet'te arşiv yoksa recall atla
-            session.memory.sync_overflow(session.history)
+            with session._lock:
+                session.memory.sync_overflow(session.history)
+                short_term_msgs = session.memory.get_short_term_window(session.history)
             recalled_memories = (
                 session.memory.recall(msg, top_k=3, min_similarity=0.45)
                 if (session.memory.archive_count() > 0)
@@ -1694,7 +1719,6 @@ class BilgemPlatform:
                 user_content = msg
 
             # Hızlı Sohbet'te KV cache şişmesini önlemek için daha sıkı geçmiş (son 4 mesaj, 1536 girdi tokenı)
-            short_term_msgs = session.memory.get_short_term_window(session.history)
             if is_fast_path and not all_sources:
                 short_term_msgs = short_term_msgs[-4:]
                 msg_char_cap = 500

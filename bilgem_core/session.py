@@ -199,6 +199,7 @@ class SessionContext:
         output_root: Optional[Path] = None,
     ) -> None:
         self.session_id = session_id
+        self._lock = threading.RLock()
         self.history: List[Dict[str, str]] = []
         self.memory: DualLayerMemory = DualLayerMemory(embedder=embedder, short_term_messages=10)
         self.settings: RAGSettings = RAGSettings()
@@ -227,40 +228,44 @@ class SessionContext:
         return self._temp_dir
 
     def record_turn(self, user_message: str, assistant_message: str) -> None:
-        """Yeni konuşma turunu kaydeder ve 10 mesajı aşan eski turları BİLGE-1B arşivine aktarır."""
-        self.history.append({"role": "user", "content": str(user_message or "")})
-        self.history.append({"role": "assistant", "content": str(assistant_message or "")})
-        self.memory.sync_overflow(self.history)
+        """Yeni konuşma turunu thread-safe biçimde kaydeder ve 10 mesajı aşan turları BİLGE-1B arşivine aktarır."""
+        with self._lock:
+            self.history.append({"role": "user", "content": str(user_message or "")})
+            self.history.append({"role": "assistant", "content": str(assistant_message or "")})
+            self.memory.sync_overflow(self.history)
 
     def reset_chat(self) -> None:
         """Yeni Sohbet: hem kısa süreli pencereyi hem uzun süreli BİLGE-1B anlamsal belleğini sıfırlar."""
         self.cancel_event.set()
-        self.history.clear()
-        self.memory.clear()
+        with self._lock:
+            self.history.clear()
+            self.memory.clear()
 
     def sync_history(self, messages: List[Dict[str, str]]) -> None:
         """
         Sohbet geçişi, Düzenle & Tekrar Gönder veya Yeniden Üret sırasında backend
         oturum geçmişini ve BİLGE-1B uzun süreli belleğini istemci durumuyla eşitler.
         """
-        self.history.clear()
-        self.memory.clear()
-        for m in messages or []:
-            role = str(m.get("role", "")).strip().lower()
-            if role not in ("user", "assistant"):
-                continue
-            content = str(m.get("content", ""))
-            self.history.append({"role": role, "content": content})
-        self.memory.sync_overflow(self.history)
+        with self._lock:
+            self.history.clear()
+            self.memory.clear()
+            for m in messages or []:
+                role = str(m.get("role", "")).strip().lower()
+                if role not in ("user", "assistant"):
+                    continue
+                content = str(m.get("content", ""))
+                self.history.append({"role": role, "content": content})
+            self.memory.sync_overflow(self.history)
 
     def cleanup(self) -> None:
         """Oturum sona erdiğinde geçici dosyaları ve bellek referanslarını temizler."""
         self.cancel_event.set()
-        self.history.clear()
-        self.memory.clear()
-        self.rag.clear()
-        self.uploaded_images.clear()
-        self.generated_images.clear()
+        with self._lock:
+            self.history.clear()
+            self.memory.clear()
+            self.rag.clear()
+            self.uploaded_images.clear()
+            self.generated_images.clear()
         if self._temp_dir.exists():
             shutil.rmtree(self._temp_dir, ignore_errors=True)
 

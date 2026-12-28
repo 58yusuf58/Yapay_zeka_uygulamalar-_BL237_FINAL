@@ -115,6 +115,17 @@ def test_fastapi_root_health_and_static_assets(tmp_path: Path):
     r_prof_auto = client.post("/api/profile", json={"profile": "auto", "preload": False})
     assert r_prof_auto.status_code == 200 and r_prof_auto.json()["selected_profile_mode"] == "auto"
 
+    # Geçersiz memory_profile sessizce yutulmamalı, açık HTTP 400 dönmeli
+    r_bad_prof = client.post(
+        "/api/chat",
+        json={"session_id": "s_bad", "message": "selam", "memory_profile": "invalid_xyz"},
+    )
+    assert r_bad_prof.status_code == 400
+
+    # XSS koruması: DOMPurify (SRI) ve yerleşik fallback temizleyici arayüzde mevcut olmalı
+    assert "dompurify" in r_root.text.lower() and 'integrity="sha384-' in r_root.text
+    assert "sanitizeRenderedHtml" in r_js.text
+
     # Arayüz markalaşması testi: HTML, JS, CSS ve /api/health içinde harici model adı sızmamalı
     forbidden_ui_brands = ("qwen", "unsloth", "sdxl", "trendyol")
     combined_ui = "\n".join([r_root.text, r_js.text, r_css.text, json.dumps(h, ensure_ascii=False)]).lower()

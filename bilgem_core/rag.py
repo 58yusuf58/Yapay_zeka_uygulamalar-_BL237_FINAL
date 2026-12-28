@@ -16,6 +16,7 @@ import io
 import logging
 import math
 import re
+import threading
 import time
 import zipfile
 from collections import Counter
@@ -159,9 +160,15 @@ class DocumentProcessor:
         elif suffix == ".docx":
             try:
                 doc = DocxDocument(io.BytesIO(raw_bytes))
-                paras = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-                if paras:
-                    pages.append((1, "\n".join(paras)))
+                blocks = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+                for tbl in doc.tables:
+                    for row in tbl.rows:
+                        cells = [re.sub(r"\s+", " ", c.text or "").strip() for c in row.cells]
+                        row_line = " | ".join(c for c in cells if c)
+                        if row_line:
+                            blocks.append(row_line)
+                if blocks:
+                    pages.append((1, "\n".join(blocks)))
             except Exception as exc:
                 raise ValueError(f"DOCX okunamadı veya bozuk: {exc}") from exc
 
@@ -182,7 +189,9 @@ class DocumentProcessor:
         records: List[ChunkRecord] = []
         seq = 0
         for page_no, raw_text in pages:
-            cleaned = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+            # Satır sonlarını (CSV satırları, Markdown listeleri/tabloları) tamamen tek boşluğa ezmeden normalize et
+            raw_lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+            cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(raw_lines)).strip()
             if not cleaned:
                 continue
             start = 0
@@ -191,6 +200,8 @@ class DocumentProcessor:
                 end = min(start + chunk_size, total)
                 if end < total:
                     boundary = max(
+                        cleaned.rfind("\n\n", start, end),
+                        cleaned.rfind("\n", start, end),
                         cleaned.rfind(". ", start, end),
                         cleaned.rfind("? ", start, end),
                         cleaned.rfind("! ", start, end),
@@ -285,14 +296,27 @@ class HybridRAGPipeline:
         self.batch_size = batch_size
         self.processor = DocumentProcessor()
         self.bm25 = BM25Index()
+        self._lock = threading.RLock()
         self.chunks: List[ChunkRecord] = []
         self._embeddings: Optional[torch.Tensor] = None
         self._dirty: bool = True
 
     def clear(self) -> None:
-        self.chunks.clear()
-        self._embeddings = None
-        self._dirty = True
+        with self._lock:
+            self.chunks.clear()
+            self._embeddings = None
+            self._dirty = True
+
+    def remove_source(self, source_name: str) -> int:
+        """Belirli bir kaynağa ait parçaları thread-safe biçimde siler ve indeksi yeniler."""
+        clean_src = sanitize_filename(source_name)
+        with self._lock:
+            before = len(self.chunks)
+            self.chunks = [c for c in self.chunks if c.source != clean_src]
+            removed = max(0, before - len(self.chunks))
+            self._dirty = True
+            self.rebuild_index()
+            return removed
 
     def add_text(self, text: str, source_name: str = "Kullanıcı Metni", page: int = 1) -> int:
         clean_src = sanitize_filename(source_name) if "." in source_name else source_name.strip()[:120] or "Kullanıcı Metni"
@@ -304,8 +328,9 @@ class HybridRAGPipeline:
         )
         if not new_chunks:
             return 0
-        self.chunks.extend(new_chunks)
-        self._dirty = True
+        with self._lock:
+            self.chunks.extend(new_chunks)
+            self._dirty = True
         return len(new_chunks)
 
     def add_file_bytes(self, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
@@ -320,16 +345,18 @@ class HybridRAGPipeline:
         )
         if not new_chunks:
             raise ValueError(f"'{clean_name}' belgesinden indekslenebilir parça üretilemedi.")
-        self.chunks.extend(new_chunks)
-        self._dirty = True
-        index_ms = self.rebuild_index()
+        with self._lock:
+            self.chunks.extend(new_chunks)
+            self._dirty = True
+            index_ms = self.rebuild_index()
+            total_chunks = len(self.chunks)
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         inj_count = sum(1 for c in new_chunks if c.has_injection_warning)
         return {
             "source": clean_name,
             "pages": len(pages),
             "chunks_added": len(new_chunks),
-            "total_chunks": len(self.chunks),
+            "total_chunks": total_chunks,
             "index_ms": index_ms,
             "total_ms": total_ms,
             "pdf_engine": PDF_ENGINE,
@@ -337,37 +364,40 @@ class HybridRAGPipeline:
         }
 
     def rebuild_index(self) -> float:
-        """Vektör + BM25 indekslerini batch olarak günceller ve süreyi (ms) döner."""
-        if not self.chunks:
-            self._embeddings = None
-            self.bm25.fit([])
+        """Vektör + BM25 indekslerini thread-safe batch olarak günceller ve süreyi (ms) döner."""
+        with self._lock:
+            if not self.chunks:
+                self._embeddings = None
+                self.bm25.fit([])
+                self._dirty = False
+                return 0.0
+            t0 = time.perf_counter()
+            corpus = [f"{c.source} {c.text}" for c in self.chunks]
+            self.bm25.fit(corpus)
+            # Batch embedding — sonuçlar CPU float32 olarak tutulur (0 ek GPU VRAM, OOM korumalı)
+            batches = []
+            with torch.inference_mode():
+                for i in range(0, len(self.chunks), max(1, self.batch_size)):
+                    texts = [c.text for c in self.chunks[i : i + self.batch_size]]
+                    emb = self.embedder.encode_document(
+                        texts, convert_to_tensor=True, normalize_embeddings=True
+                    )
+                    if not isinstance(emb, torch.Tensor):
+                        emb = torch.tensor(emb, dtype=torch.float32)
+                    emb = emb.detach().to("cpu", dtype=torch.float32)
+                    if emb.ndim == 1:
+                        emb = emb.unsqueeze(0)
+                    emb = emb / emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+                    batches.append(emb)
+            self._embeddings = torch.cat(batches, dim=0)
             self._dirty = False
-            return 0.0
-        t0 = time.perf_counter()
-        corpus = [f"{c.source} {c.text}" for c in self.chunks]
-        self.bm25.fit(corpus)
-        # Batch embedding — sonuçlar CPU float32 olarak tutulur (0 ek GPU VRAM, OOM korumalı)
-        batches = []
-        with torch.inference_mode():
-            for i in range(0, len(self.chunks), max(1, self.batch_size)):
-                texts = [c.text for c in self.chunks[i : i + self.batch_size]]
-                emb = self.embedder.encode_document(
-                    texts, convert_to_tensor=True, normalize_embeddings=True
-                )
-                if not isinstance(emb, torch.Tensor):
-                    emb = torch.tensor(emb, dtype=torch.float32)
-                emb = emb.detach().to("cpu", dtype=torch.float32)
-                if emb.ndim == 1:
-                    emb = emb.unsqueeze(0)
-                emb = emb / emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-                batches.append(emb)
-        self._embeddings = torch.cat(batches, dim=0)
-        self._dirty = False
-        return round((time.perf_counter() - t0) * 1000.0, 2)
+            return round((time.perf_counter() - t0) * 1000.0, 2)
 
     def list_sources(self) -> List[Dict[str, Any]]:
         grouped: Dict[str, Dict[str, Any]] = {}
-        for c in self.chunks:
+        with self._lock:
+            chunk_snapshot = list(self.chunks)
+        for c in chunk_snapshot:
             if c.source not in grouped:
                 grouped[c.source] = {"source": c.source, "chunks": 0, "pages": set(), "chars": 0}
             grouped[c.source]["chunks"] += 1
@@ -395,29 +425,33 @@ class HybridRAGPipeline:
         Dönüş: `(SearchResult listesi, arama_süresi_ms)`.
         """
         t0 = time.perf_counter()
-        if not self.chunks or not (query or "").strip():
+        if not (query or "").strip():
             return [], 0.0
-        if self._dirty or self._embeddings is None:
-            self.rebuild_index()
+        with self._lock:
+            if not self.chunks:
+                return [], 0.0
+            if self._dirty or self._embeddings is None:
+                self.rebuild_index()
 
-        eff_k = int(top_k if top_k is not None else self.settings.top_k)
-        eff_th = float(threshold if threshold is not None else self.settings.similarity_threshold)
-        do_rerank = bool(self.settings.enable_reranking if enable_reranking is None else enable_reranking)
+            eff_k = int(top_k if top_k is not None else self.settings.top_k)
+            eff_th = float(threshold if threshold is not None else self.settings.similarity_threshold)
+            do_rerank = bool(self.settings.enable_reranking if enable_reranking is None else enable_reranking)
 
-        with torch.inference_mode():
-            q_emb = self.embedder.encode_query([query.strip()], convert_to_tensor=True, normalize_embeddings=True)
-        if not isinstance(q_emb, torch.Tensor):
-            q_emb = torch.tensor(q_emb, dtype=torch.float32)
-        q_emb = q_emb.detach().to("cpu", dtype=torch.float32)
-        if q_emb.ndim == 1:
-            q_emb = q_emb.unsqueeze(0)
-        q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-        sem_scores = self.embedder.similarity(q_emb, self._embeddings)[0].tolist()
-        bm25_scores = self.bm25.score_all(query)
+            with torch.inference_mode():
+                q_emb = self.embedder.encode_query([query.strip()], convert_to_tensor=True, normalize_embeddings=True)
+            if not isinstance(q_emb, torch.Tensor):
+                q_emb = torch.tensor(q_emb, dtype=torch.float32)
+            q_emb = q_emb.detach().to("cpu", dtype=torch.float32)
+            if q_emb.ndim == 1:
+                q_emb = q_emb.unsqueeze(0)
+            q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+            sem_scores = self.embedder.similarity(q_emb, self._embeddings)[0].tolist()
+            bm25_scores = self.bm25.score_all(query)
+            chunks_snap = list(self.chunks)
         q_toks = set(tokenize_bm25(query))
 
         candidates: List[SearchResult] = []
-        for chunk, sem_s, kw_s in zip(self.chunks, sem_scores, bm25_scores):
+        for chunk, sem_s, kw_s in zip(chunks_snap, sem_scores, bm25_scores):
             sem_c = max(0.0, min(1.0, float(sem_s)))
             kw_c = max(0.0, min(1.0, float(kw_s)))
             hybrid = 0.65 * sem_c + 0.35 * kw_c

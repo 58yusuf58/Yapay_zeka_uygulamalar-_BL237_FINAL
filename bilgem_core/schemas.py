@@ -55,7 +55,8 @@ class HardwareProfile(BaseModel):
     llm_load_in_4bit: bool = True
     tr_specialist_model_id: Optional[str] = None
     tr_specialist_load_in_4bit: bool = False
-    vlm_model_id: str = "Qwen/Qwen2-VL-7B-Instruct"
+    vlm_model_id: Optional[str] = "Qwen/Qwen2-VL-7B-Instruct"
+    vlm_supported: bool = True
     image_gen_model_id: Optional[str] = "stabilityai/sdxl-turbo"
     image_gen_supported: bool = True
     compute_dtype: str = "float16"
@@ -129,6 +130,7 @@ class ClaimVerification(BaseModel):
     lexical_overlap: float = Field(ge=0.0, le=1.0)
     best_source: Optional[str] = None
     best_page: Optional[int] = None
+    negation_warning: bool = False
 
 
 class GroundCheckReport(BaseModel):
@@ -139,6 +141,8 @@ class GroundCheckReport(BaseModel):
     partially_supported_count: int = 0
     unsupported_count: int = 0
     total_claims: int = 0
+    truncated_claims: int = 0
+    negation_warnings: int = 0
     status_label: str = "Kaynak yetersiz"
     needs_regeneration: bool = False
     disclaimer: str = (

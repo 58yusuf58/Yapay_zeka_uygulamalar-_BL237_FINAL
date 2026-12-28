@@ -320,7 +320,7 @@
               </button>
               <button type="button" class="profile-card" data-profile-choice="pro_32b">
                 <span class="profile-title">Pro (32B · 4-bit)</span>
-                <span class="profile-hint">~19–24 GB VRAM · A100 40/80 GB</span>
+                <span class="profile-hint">~19–25 GB VRAM · A100 40/80 GB</span>
               </button>
               <button type="button" class="profile-card" data-profile-choice="balanced_14b">
                 <span class="profile-title">Dengeli (14B · 4-bit)</span>
@@ -488,9 +488,10 @@
   <!-- Toast Bildirimi -->
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <!-- Markdown & Syntax Highlighting (CDN) -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js"></script>
+  <!-- Markdown, XSS Sanitization & Syntax Highlighting (Pinned SRI CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js" integrity="sha384-eEu5CTj3qGvu9PdJuS+YlkNi7d2XxQROAFYOr59zgObtlcux1ae1Il3u7jvdCSWu" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js" integrity="sha384-GdEWAbCjn+ghjX0gLx7/N1hyTVmPAjdC2OvoAA0RyNcAOhqwtT8qnbCxWle2+uJX" crossorigin="anonymous"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

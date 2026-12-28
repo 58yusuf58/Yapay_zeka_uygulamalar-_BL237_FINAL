@@ -12,6 +12,9 @@ BİLGEM AI Pro — FastAPI + Uvicorn + SSE Streaming + Cloudflare Quick Tunnel S
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+import hashlib
+import hmac
 import io
 import json
 import logging
@@ -27,9 +30,16 @@ import time
 import urllib.request
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+try:
+    from dotenv import load_dotenv as _load_dotenv
+
+    _load_dotenv(override=False)
+except Exception:  # pragma: no cover
+    pass
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -48,6 +58,65 @@ logger = logging.getLogger("bilgem.server")
 WEB_DIR = Path(__file__).resolve().parent / "web"
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
+UPLOAD_READ_CHUNK_BYTES = 1024 * 1024  # 1 MB akışlı boyut kontrolü
+
+# Doğrulanmış resmi Cloudflare GitHub Release sürümü ve SHA-256 özeti
+CLOUDFLARED_VERSION = "2026.12.2"
+CLOUDFLARED_LINUX_AMD64_SHA256 = "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
+
+
+class _InMemoryRateLimiter:
+    """Bellek içi hafif kayan pencereli hız sınırlayıcı (endpoint + istemci IP bazlı)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._buckets: Dict[Tuple[str, str], Deque[float]] = {}
+
+    def check(self, bucket: str, client_key: str, max_requests: int, window_sec: float = 60.0) -> bool:
+        now = time.monotonic()
+        cutoff = now - window_sec
+        key = (bucket, client_key)
+        with self._lock:
+            q = self._buckets.get(key)
+            if q is None:
+                if len(self._buckets) > 2048:
+                    self._buckets.clear()
+                q = deque()
+                self._buckets[key] = q
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= max_requests:
+                return False
+            q.append(now)
+            return True
+
+
+def _resolve_allowed_origins() -> List[str]:
+    raw = (os.getenv("BILGEM_ALLOWED_ORIGINS") or "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    return ["http://127.0.0.1:8000", "http://localhost:8000"]
+
+
+def _client_key_from_request(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "local"
+
+
+async def _read_upload_limited(up: UploadFile, max_bytes: int) -> bytes:
+    """Tam gövdeyi RAM'e almadan 1 MB bloklarla okuyup boyut sınırını aşan yüklemeyi anında reddeder."""
+    buf = bytearray()
+    while True:
+        chunk = await up.read(UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            mb = max_bytes / (1024 * 1024)
+            raise ValueError(f"Dosya boyutu {mb:.0f} MB sınırını aşıyor.")
+    return bytes(buf)
 
 COMPACT_MODES: List[Dict[str, str]] = [
     {"id": "Otomatik", "label": "Otomatik", "desc": "BİLGEM AI akıllı yönlendirici"},
@@ -138,13 +207,29 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    allowed_origins = _resolve_allowed_origins()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allowed_origins,
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "X-Bilgem-Token"],
     )
+
+    rate_limiter = _InMemoryRateLimiter()
+
+    def _guard_request(request: Request, bucket: str, max_requests: int, window_sec: float = 60.0) -> None:
+        expected_tok = (os.getenv("BILGEM_ACCESS_TOKEN") or "").strip()
+        if expected_tok:
+            auth_hdr = (request.headers.get("authorization") or "").strip()
+            bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+            provided = (request.headers.get("x-bilgem-token") or "").strip() or bearer
+            if not provided or not hmac.compare_digest(provided, expected_tok):
+                raise HTTPException(status_code=401, detail="Yetkisiz erişim: geçerli BILGEM_ACCESS_TOKEN gereklidir.")
+        if os.getenv("BILGEM_DISABLE_RATE_LIMIT") == "1":
+            return
+        if not rate_limiter.check(bucket, _client_key_from_request(request), max_requests=max_requests, window_sec=window_sec):
+            raise HTTPException(status_code=429, detail="Çok fazla istek gönderildi. Lütfen kısa süre bekleyip tekrar deneyin.")
 
     if WEB_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
@@ -231,7 +316,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }
 
     @app.post("/api/profile")
-    async def api_select_profile(req: ProfileSelectRequest) -> Dict[str, Any]:
+    async def api_select_profile(req: ProfileSelectRequest, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "profile", max_requests=15, window_sec=60.0)
         plat = get_platform()
         try:
             res = await asyncio.to_thread(plat.set_memory_profile, req.profile, bool(req.preload))
@@ -279,7 +365,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
-        session.sync_history([m.model_dump() for m in req.messages])
+        msg_dicts = [m.model_dump() for m in req.messages]
+        await asyncio.to_thread(session.sync_history, msg_dicts)
         return {
             "status": "ok",
             "session_id": sid,
@@ -296,7 +383,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         return {"status": "ok", "session_id": sid, "deleted": deleted}
 
     @app.post("/api/stop")
-    async def api_stop_generation(req: StopRequest) -> Dict[str, Any]:
+    async def api_stop_generation(req: StopRequest, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "stop", max_requests=40, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(req.session_id)
         session = plat.sessions.get_or_create(sid)
@@ -304,7 +392,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         return {"status": "stopping", "session_id": sid}
 
     @app.post("/api/vram/clear")
-    async def api_clear_vram() -> Dict[str, Any]:
+    async def api_clear_vram(request: Request) -> Dict[str, Any]:
+        _guard_request(request, "vram_clear", max_requests=10, window_sec=60.0)
         plat = get_platform()
         res = await asyncio.to_thread(plat.models.unload_active_model, False, "ui_vram_clear")
         rt = plat.models.get_runtime_status()
@@ -320,9 +409,11 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
     @app.post("/api/upload")
     async def api_upload(
+        request: Request,
         files: List[UploadFile] = File(...),
         session_id: str = Form(default="default"),
     ) -> Dict[str, Any]:
+        _guard_request(request, "upload", max_requests=20, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
@@ -338,12 +429,10 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             raw_name = up.filename or "dosya"
             ext = Path(raw_name).suffix.lower()
             try:
-                data = await up.read()
                 if ext in ALLOWED_IMAGE_EXTENSIONS:
+                    data = await _read_upload_limited(up, MAX_IMAGE_BYTES)
                     if not data:
                         raise ValueError("Boş görsel dosyası.")
-                    if len(data) > MAX_IMAGE_BYTES:
-                        raise ValueError("Görsel boyutu 15 MB sınırını aşıyor.")
                     safe_name = sanitize_filename(raw_name)
 
                     def _verify_and_save_image(raw_bytes: bytes, dest: Path) -> None:
@@ -366,8 +455,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                         }
                     )
                 elif ext in ALLOWED_DOC_EXTENSIONS:
-                    if len(data) > MAX_FILE_SIZE_BYTES:
-                        raise ValueError("Belge boyutu 20 MB sınırını aşıyor.")
+                    data = await _read_upload_limited(up, MAX_FILE_SIZE_BYTES)
                     # Ağır PDF/DOCX/BİLGE-1B indekslemeyi ayrı thread'de çalıştır (event loop ve SSE takılmaz)
                     res = await asyncio.to_thread(session.rag.add_file_bytes, raw_name, data)
                     plat.telemetry.record("doc_index", res["total_ms"], extra={"source": res["source"]})
@@ -405,12 +493,10 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
         clean_src = sanitize_filename(source_name)
-        before = len(session.rag.chunks)
-        session.rag.chunks = [c for c in session.rag.chunks if c.source != clean_src]
-        session.rag.rebuild_index()
+        removed_chunks = await asyncio.to_thread(session.rag.remove_source, clean_src)
         return {
             "status": "ok",
-            "removed_chunks": max(0, before - len(session.rag.chunks)),
+            "removed_chunks": removed_chunks,
             "active_sources": session.rag.list_sources(),
         }
 
@@ -428,6 +514,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
     @app.post("/api/chat")
     async def api_chat_stream(req: ChatStreamRequest, request: Request):
+        _guard_request(request, "chat", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(req.session_id)
         session = plat.sessions.get_or_create(sid)
@@ -449,8 +536,9 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
             if req_prof != cur_rt.get("selected_profile_mode"):
                 try:
                     await asyncio.to_thread(plat.set_memory_profile, req_prof, False)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.warning("Geçersiz memory_profile reddedildi (%r): %s", req_prof, exc)
+                    raise HTTPException(status_code=400, detail=str(exc))
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Optional[Tuple[str, Dict[str, Any]]]] = asyncio.Queue()
@@ -504,7 +592,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                         }
                         loop.call_soon_threadsafe(queue.put_nowait, ("done", payload))
                     else:
-                        # Artımlı (delta) SSE çerçevesi: O(N^2) bant genişliği şişmesini ve tünel gecikmesini %99+ azaltır
+                        # Artımlı (delta) SSE çerçevesi: tekrarlı tam metin gönderimini ve tünel gecikmesini önemli ölçüde azaltır
                         chunk_payload: Dict[str, Any] = {
                             "thinking_open": bool(ev.get("thinking_open", False)),
                             "thinking_duration_sec": float(ev.get("thinking_duration_sec", 0.0)),
@@ -631,7 +719,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
                         await asyncio.wait_for(asyncio.shield(producer_future), timeout=2.5)
                     except Exception:
                         pass
-                    plat.models._release_cuda_memory()
+                    await asyncio.to_thread(plat.models._release_cuda_memory)
 
         return StreamingResponse(
             _event_generator(),
@@ -695,18 +783,30 @@ def stop_web_server(port: int = 8000) -> None:
 
 
 def _ensure_cloudflared() -> str:
-    """`cloudflared` kurulu değilse zaman aşımı korumalı ve atomik biçimde indirir."""
+    """`cloudflared` kurulu değilse sabit sürümü indirir ve SHA-256 doğrulaması yaparak atomik kurar."""
     existing = shutil.which("cloudflared")
     if existing:
         return existing
     target = Path("/usr/local/bin/cloudflared")
     if target.is_file():
         return str(target)
-    url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    url = f"https://github.com/cloudflare/cloudflared/releases/download/{CLOUDFLARED_VERSION}/cloudflared-linux-amd64"
     tmp_target = target.with_suffix(".tmp")
     try:
+        hasher = hashlib.sha256()
         with urllib.request.urlopen(url, timeout=30) as resp, tmp_target.open("wb") as out_f:
-            shutil.copyfileobj(resp, out_f)
+            while True:
+                blk = resp.read(1024 * 1024)
+                if not blk:
+                    break
+                hasher.update(blk)
+                out_f.write(blk)
+        actual_sha = hasher.hexdigest().lower()
+        if actual_sha != CLOUDFLARED_LINUX_AMD64_SHA256:
+            raise RuntimeError(
+                f"cloudflared SHA-256 doğrulama hatası: beklenen {CLOUDFLARED_LINUX_AMD64_SHA256[:16]}..., "
+                f"alınan {actual_sha[:16]}..."
+            )
         tmp_target.chmod(0o755)
         tmp_target.replace(target)
     except Exception:

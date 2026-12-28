@@ -410,6 +410,8 @@ class HardwareManager:
                 llm_model_id="Qwen/Qwen2.5-1.5B-Instruct",
                 llm_load_in_4bit=True,
                 tr_specialist_model_id=None,
+                vlm_model_id=None,
+                vlm_supported=False,
                 image_gen_model_id=None,
                 image_gen_supported=False,
                 compute_dtype="float32",
@@ -439,6 +441,7 @@ class HardwareManager:
                 tr_specialist_model_id="Trendyol/Trendyol-LLM-8B-T1",
                 tr_specialist_load_in_4bit=False,
                 vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                vlm_supported=True,
                 image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
                 image_gen_supported=True,
                 compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
@@ -467,6 +470,7 @@ class HardwareManager:
                 llm_load_in_4bit=True,
                 tr_specialist_model_id=None,
                 vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                vlm_supported=True,
                 image_gen_model_id="stabilityai/stable-diffusion-xl-base-1.0",
                 image_gen_supported=True,
                 compute_dtype="bfloat16" if hw.bf16_supported else dtype_str,
@@ -494,6 +498,8 @@ class HardwareManager:
                 llm_model_id="unsloth/Qwen3-14B-bnb-4bit",
                 llm_load_in_4bit=True,
                 tr_specialist_model_id=None,
+                vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                vlm_supported=True,
                 image_gen_model_id="stabilityai/sdxl-turbo",
                 image_gen_supported=True,
                 compute_dtype=dtype_str,
@@ -521,6 +527,8 @@ class HardwareManager:
                 llm_model_id="unsloth/Qwen3-8B-bnb-4bit",
                 llm_load_in_4bit=True,
                 tr_specialist_model_id=None,
+                vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                vlm_supported=True,
                 image_gen_model_id=None,
                 image_gen_supported=False,
                 compute_dtype="float16",
@@ -547,6 +555,8 @@ class HardwareManager:
             llm_model_id="Qwen/Qwen2.5-3B-Instruct",
             llm_load_in_4bit=True,
             tr_specialist_model_id=None,
+            vlm_model_id=None,
+            vlm_supported=False,
             image_gen_model_id=None,
             image_gen_supported=False,
             compute_dtype=dtype_str,
@@ -699,7 +709,12 @@ class ModelManager:
         return self.get_current_vram()["free_gb"]
 
     def compute_vram_max_memory(self, ratio: Optional[float] = None) -> Optional[Dict[Any, str]]:
-        """GPU toplam VRAM'inin %80–85'i kadar güvenli tavan (`max_memory`) hesaplar."""
+        """
+        GPU toplam VRAM'inin %80–85'i kadar hedef VRAM bütçesini raporlar.
+        Not: 4-bit LLM yüklemesinde katmanların yavaş CPU/disk offload'a bölünmesini önlemek için
+        `device_map={"": 0}` kullanılır; gerçek bellek sınırı yükleme öncesi `can_load_model()` ve
+        yükleme sonrası `post_load_min_free_gb` KV-cache boşluk kontrolüyle uygulanır.
+        """
         if not self.info.cuda_available and self._sim_total_vram_gb is None:
             return None
         mem = self.get_current_vram()

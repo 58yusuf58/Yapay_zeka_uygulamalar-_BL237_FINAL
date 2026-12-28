@@ -309,3 +309,9 @@ def test_t4_eco_startup_loads_only_bilge_and_defers_heavy_models():
     assert evs and evs[-1]["done"] is True and evs[-1]["image_path"] is None
     assert "NVIDIA L4" in evs[-1]["answer"] and "T4_ECO" in evs[-1]["answer"]
     assert "image_gen" not in t4_plat.models.get_runtime_status()["loaded_models"]
+
+    # Ultra Hafif (<10 GB VRAM) profilinde VLM (Görsel İncele) devre dışı bırakılmalı
+    ul_info = _sim_hw("NVIDIA GTX 1660", 6.0, 5.2, cuda=True, bf16=False)
+    ul_prof = HardwareManager(ul_info).get_hardware_profile()
+    assert ul_prof.vlm_supported is False and ul_prof.vlm_model_id is None
+    assert ul_prof.image_gen_supported is False and ul_prof.image_gen_model_id is None

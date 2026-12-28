@@ -439,6 +439,51 @@
     });
   }
 
+  function sanitizeRenderedHtml(dirtyHtml) {
+    const html = String(dirtyHtml || "");
+    if (window.DOMPurify && typeof window.DOMPurify.sanitize === "function") {
+      return window.DOMPurify.sanitize(html, {
+        USE_PROFILES: { html: true },
+        FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "textarea", "base", "meta", "link"],
+        FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus", "onblur", "onanimationstart", "srcdoc"],
+      });
+    }
+    // Yerleşik güvenli yedek temizleyici (CDN/DOMPurify erişilemezse)
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const blockedTags = new Set([
+      "script", "style", "iframe", "object", "embed", "form", "input", "textarea",
+      "svg", "math", "base", "meta", "link", "noscript",
+    ]);
+    const walk = (node) => {
+      const children = Array.from(node.childNodes || []);
+      for (const child of children) {
+        if (child.nodeType === 1) {
+          const tag = child.tagName.toLowerCase();
+          if (blockedTags.has(tag)) {
+            child.remove();
+            continue;
+          }
+          for (const attr of Array.from(child.attributes || [])) {
+            const name = attr.name.toLowerCase();
+            const val = String(attr.value || "").trim().toLowerCase();
+            if (name.startsWith("on") || name === "srcdoc") {
+              child.removeAttribute(attr.name);
+            } else if (
+              (name === "href" || name === "src" || name === "xlink:href" || name === "formaction") &&
+              (/^(?:javascript|vbscript):/i.test(val) || /^data:\s*text\/html/i.test(val))
+            ) {
+              child.removeAttribute(attr.name);
+            }
+          }
+          walk(child);
+        }
+      }
+    };
+    walk(tpl.content);
+    return tpl.innerHTML;
+  }
+
   function renderMarkdownInto(container, markdownText, options) {
     const opts = options || {};
     const doHighlight = opts.highlight !== false;
@@ -448,7 +493,7 @@
         window.marked.setOptions({ breaks: true, gfm: true });
         markedConfigured = true;
       }
-      container.innerHTML = window.marked.parse(raw);
+      container.innerHTML = sanitizeRenderedHtml(window.marked.parse(raw));
     } else {
       container.innerHTML = "<p>" + escapeHtml(raw).replace(/\n/g, "<br/>") + "</p>";
     }
