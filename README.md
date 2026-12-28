@@ -38,7 +38,7 @@
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
 <a id="tanıtım-videosu"></a>
-## Tanıtım Videosu
+
 
 <div align="center">
 
