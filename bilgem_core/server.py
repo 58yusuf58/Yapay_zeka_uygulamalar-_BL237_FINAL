@@ -12,7 +12,7 @@ BİLGEM AI Pro — FastAPI + Uvicorn + SSE Streaming + Cloudflare Quick Tunnel S
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from collections import OrderedDict, deque
 import hashlib
 import hmac
 import io
@@ -66,11 +66,21 @@ CLOUDFLARED_LINUX_AMD64_SHA256 = "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0
 
 
 class _InMemoryRateLimiter:
-    """Bellek içi hafif kayan pencereli hız sınırlayıcı (endpoint + istemci IP bazlı)."""
+    """Bellek içi hafif kayan pencereli hız sınırlayıcı (süresi dolan kayıtları budayan LRU korumalı)."""
+
+    MAX_BUCKETS: int = 2048
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._buckets: Dict[Tuple[str, str], Deque[float]] = {}
+        self._buckets: "OrderedDict[Tuple[str, str], Deque[float]]" = OrderedDict()
+
+    def _prune_unlocked(self, now: float, window_sec: float) -> None:
+        cutoff = now - window_sec
+        stale = [k for k, q in self._buckets.items() if (not q or q[-1] < cutoff)]
+        for k in stale:
+            self._buckets.pop(k, None)
+        while len(self._buckets) >= self.MAX_BUCKETS:
+            self._buckets.popitem(last=False)
 
     def check(self, bucket: str, client_key: str, max_requests: int, window_sec: float = 60.0) -> bool:
         now = time.monotonic()
@@ -79,10 +89,12 @@ class _InMemoryRateLimiter:
         with self._lock:
             q = self._buckets.get(key)
             if q is None:
-                if len(self._buckets) > 2048:
-                    self._buckets.clear()
+                if len(self._buckets) >= self.MAX_BUCKETS // 2:
+                    self._prune_unlocked(now, window_sec)
                 q = deque()
                 self._buckets[key] = q
+            else:
+                self._buckets.move_to_end(key)
             while q and q[0] < cutoff:
                 q.popleft()
             if len(q) >= max_requests:
@@ -162,7 +174,7 @@ class SessionSyncMessage(BaseModel):
 
 
 class SessionSyncRequest(BaseModel):
-    messages: List[SessionSyncMessage] = Field(default_factory=list)
+    messages: List[SessionSyncMessage] = Field(default_factory=list, max_length=200)
 
 
 class StopRequest(BaseModel):
@@ -329,14 +341,16 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         return res
 
     @app.post("/api/session")
-    async def api_create_session() -> Dict[str, str]:
+    async def api_create_session(request: Request) -> Dict[str, str]:
+        _guard_request(request, "session", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = plat.sessions.create_session_id()
         plat.sessions.get_or_create(sid)
         return {"session_id": sid}
 
     @app.post("/api/session/{session_id}/clear")
-    async def api_clear_session(session_id: str) -> Dict[str, Any]:
+    async def api_clear_session(session_id: str, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "session_clear", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
@@ -349,7 +363,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }
 
     @app.get("/api/session/{session_id}/memory")
-    async def api_session_memory(session_id: str) -> Dict[str, Any]:
+    async def api_session_memory(session_id: str, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "session_memory", max_requests=120, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
@@ -361,7 +376,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }
 
     @app.post("/api/session/{session_id}/sync")
-    async def api_sync_session(session_id: str, req: SessionSyncRequest) -> Dict[str, Any]:
+    async def api_sync_session(session_id: str, req: SessionSyncRequest, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "session_sync", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
@@ -376,7 +392,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }
 
     @app.delete("/api/session/{session_id}")
-    async def api_delete_session(session_id: str) -> Dict[str, Any]:
+    async def api_delete_session(session_id: str, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "session_delete", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         deleted = plat.sessions.delete_session(sid)
@@ -395,7 +412,7 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
     async def api_clear_vram(request: Request) -> Dict[str, Any]:
         _guard_request(request, "vram_clear", max_requests=10, window_sec=60.0)
         plat = get_platform()
-        res = await asyncio.to_thread(plat.models.unload_active_model, False, "ui_vram_clear")
+        res = await asyncio.to_thread(plat.clear_vram_and_demote, "ui_vram_clear")
         rt = plat.models.get_runtime_status()
         return {
             "status": "ok",
@@ -420,6 +437,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
 
         if not files:
             raise HTTPException(status_code=400, detail="Yüklenecek dosya seçilmedi.")
+        if len(files) > 10:
+            raise HTTPException(status_code=400, detail="Tek istekte en fazla 10 dosya yüklenebilir.")
 
         docs_ok: List[Dict[str, Any]] = []
         imgs_ok: List[Dict[str, Any]] = []
@@ -488,7 +507,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }
 
     @app.delete("/api/session/{session_id}/document/{source_name}")
-    async def api_remove_document(session_id: str, source_name: str) -> Dict[str, Any]:
+    async def api_remove_document(session_id: str, source_name: str, request: Request) -> Dict[str, Any]:
+        _guard_request(request, "doc_delete", max_requests=60, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
@@ -501,7 +521,8 @@ def create_app(platform: Optional[BilgemPlatform] = None) -> FastAPI:
         }
 
     @app.get("/api/artifacts/{session_id}/{filename}")
-    async def api_get_artifact(session_id: str, filename: str):
+    async def api_get_artifact(session_id: str, filename: str, request: Request):
+        _guard_request(request, "artifacts", max_requests=120, window_sec=60.0)
         plat = get_platform()
         sid = _safe_session_id(session_id)
         session = plat.sessions.get_or_create(sid)
@@ -819,10 +840,12 @@ def start_colab_web_server(
     platform: BilgemPlatform,
     port: int = 8000,
     open_tunnel: bool = True,
+    warmup_on_start: bool = False,
 ) -> Dict[str, Any]:
     """
     FastAPI + Uvicorn sunucusunu mevcut `BilgemPlatform` örneğiyle başlatır (çift VRAM kullanmaz)
     ve Cloudflare Quick Tunnel (`https://....trycloudflare.com`) bağlantısını ekranda gösterir.
+    `warmup_on_start=True` ise ana sohbet modeli arka planda belleğe alınır (`/health` bu sırada `"loading"` döner).
     """
     import uvicorn
 
@@ -859,6 +882,20 @@ def start_colab_web_server(
 
     if not ready:
         raise RuntimeError(f"FastAPI sunucusu 127.0.0.1:{port} üzerinde başlatılamadı.")
+
+    if (
+        warmup_on_start
+        and platform.models.info.cuda_available
+        and not platform.models.profile.warm_preload_experts
+        and platform.models.get_loaded_artifact("llm") is None
+    ):
+        def _bg_warmup() -> None:
+            try:
+                platform.warmup_primary_llm(run_cuda_probe=True)
+            except Exception as exc:
+                logger.warning("Başlangıç model ısınması tamamlanamadı (ilk mesajda yeniden denenir): %s", exc)
+
+        threading.Thread(target=_bg_warmup, daemon=True, name="bilgem-startup-warmup").start()
 
     public_url: Optional[str] = None
     if open_tunnel:

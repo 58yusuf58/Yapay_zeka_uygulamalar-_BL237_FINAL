@@ -369,9 +369,12 @@ class HardwareManager:
                 bf16_ok = bool(torch.cuda.is_bf16_supported())
             except Exception:
                 bf16_ok = False
-            torch.backends.cuda.matmul.allow_tf32 = True
-            torch.backends.cudnn.allow_tf32 = True
-            tf32_on = True
+            if cc is None or cc[0] >= 8:
+                torch.backends.cuda.matmul.allow_tf32 = True
+                torch.backends.cudnn.allow_tf32 = True
+                tf32_on = True
+            else:
+                tf32_on = False
 
         return HardwareInfo(
             gpu_name=gpu_name,
@@ -520,11 +523,20 @@ class HardwareManager:
             )
 
         if hw.total_vram_gb >= 10.0:
+            t4_override = (os.getenv("BILGEM_T4_LLM_MODEL") or "").strip()
+            if t4_override.lower() in ("trendyol", "trendyol/trendyol-llm-8b-t1"):
+                t4_llm_id = "Trendyol/Trendyol-LLM-8B-T1"
+                logger.warning(
+                    "[T4] BILGEM_T4_LLM_MODEL=Trendyol/Trendyol-LLM-8B-T1 seçildi: hazır bnb-4bit yerine "
+                    "anlık 4-bit nicemleme yapılır; ücretsiz Colab (~12.7 GB sistem RAM) ortamında RAM baskısı oluşabilir."
+                )
+            else:
+                t4_llm_id = "unsloth/Qwen3-8B-bnb-4bit"
             return HardwareProfile(
                 tier="T4_ECO",
                 display_name=f"T4 Hızlı / Düşük Bellek ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
                 embedding_device="cpu",
-                llm_model_id="unsloth/Qwen3-8B-bnb-4bit",
+                llm_model_id=t4_llm_id,
                 llm_load_in_4bit=True,
                 tr_specialist_model_id=None,
                 vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",

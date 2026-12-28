@@ -233,8 +233,10 @@ _PERSONAL_OR_TRICK_RE = re.compile(
 )
 
 _SHORT_SMALLTALK_RE = re.compile(
-    r"^(merhaba|selam|slm|naber|nbr|nasilsin|nasilsiniz|hey|hi|hello|gunaydin|iyi\s*aksamlar|"
-    r"iyi\s*gunler|tesekkurler|tesekkur\s*ederim|sagol|kendini\s*tanit)([!.,?\s]+(nasilsin|naber|dostum|hocam|bilgem|ai|kanka|canim))*[!.,?\s]*$",
+    r"^(merhaba|selam|slm|naber|nbr|ne\s*haber|nasilsin|nasilsiniz|nasil\s*gidiyor|hey|hi|hello|"
+    r"gunaydin|iyi\s*aksamlar|iyi\s*gunler|tesekkurler|tesekkur\s*ederim|sagol|eyvallah|eyw|"
+    r"tamam|tm|ok|okey|anladim|olur|harika|super|guzel|gorusuruz|hosca\s*kal|bay\s*bay|kendini\s*tanit)"
+    r"([!.,?\s]+(nasilsin|naber|dostum|hocam|bilgem|ai|kanka|canim|tesekkurler|sagol))*[!.,?\s]*$",
     flags=re.IGNORECASE,
 )
 
@@ -329,9 +331,11 @@ class BilgeIntentRouter:
         if not isinstance(q_emb, torch.Tensor):
             q_emb = torch.tensor(q_emb, dtype=torch.float32)
         q_emb = q_emb.detach().to("cpu", dtype=torch.float32)
+        if q_emb.ndim == 1:
+            q_emb = q_emb.unsqueeze(0)
         q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-        centroid_sims = self.embedder.similarity(q_emb, self._proto_matrix)[0].tolist()
-        all_sims = self.embedder.similarity(q_emb, self._all_proto_matrix)[0].tolist()
+        centroid_sims = (q_emb @ self._proto_matrix.T)[0].tolist()
+        all_sims = (q_emb @ self._all_proto_matrix.T)[0].tolist()
 
         scores: Dict[IntentLabel, float] = {}
         for lbl, c_sim in zip(self.labels, centroid_sims):
@@ -402,7 +406,7 @@ class BilgeIntentRouter:
                 "datetime_utility",
             )
             and (
-                intent in ("web_research", "research_analysis")
+                intent == "web_research"
                 or "web_research" in secondary
                 or live_web_trigger
             )
@@ -503,7 +507,19 @@ class BilgeIntentRouter:
             )
 
         # 1) Yapısal Durum: Kullanıcının arayüzde elle seçtiği mod her zaman önceliklidir
+        #    (Hızlı Sohbet'te kesin AST+SymPy aritmetik/cebir soruları LLM halüsinasyonuna bırakılmadan yakalanır)
         if manual_mode and manual_mode in MANUAL_MODE_TO_INTENT:
+            if manual_mode in ("Hızlı Sohbet", "Sohbet") and msg and self.math_engine.solve(msg) is not None:
+                return self._build_decision(
+                    intent="mathematical_reasoning",
+                    confidence=1.0,
+                    secondary=[],
+                    reasoning_choice=reasoning_choice,
+                    use_web=False,
+                    overridden_by_mode=manual_mode,
+                    routing_ms=(time.perf_counter() - t0) * 1000.0,
+                    rationale="Hızlı Sohbet içinde deterministik AST+SymPy matematik ifadesi doğrulandı.",
+                )
             forced_intent = MANUAL_MODE_TO_INTENT[manual_mode]
             return self._build_decision(
                 intent=forced_intent,

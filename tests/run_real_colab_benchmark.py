@@ -600,9 +600,10 @@ def _evaluate_ranking_method(
     low_score_threshold: float = 0.45,
 ) -> Dict[str, Any]:
     # Tek bir ısınma çağrısı (ilk kernel/cache maliyetini ölçüm dışı tutar)
-    _ = rank_fn(queries[0]["query"])
-    if sync_cuda:
-        _cuda_sync()
+    if queries:
+        _ = rank_fn(queries[0]["query"])
+        if sync_cuda:
+            _cuda_sync()
 
     r1_hits = 0
     r3_hits = 0
@@ -675,7 +676,7 @@ def _evaluate_ranking_method(
                 }
             )
 
-    n = len(queries)
+    n = max(1, len(queries))
     cat_summary = {
         cat: {
             "count": int(v["n"]),
@@ -687,7 +688,7 @@ def _evaluate_ranking_method(
     }
     return {
         "method": name,
-        "total_queries": n,
+        "total_queries": len(queries),
         "recall_at_1": round(r1_hits / n, 4),
         "recall_at_3": round(r3_hits / n, 4),
         "mrr": round(rr_sum / n, 4),
@@ -850,12 +851,12 @@ def run_pure_router_benchmark(embedder: Any) -> Dict[str, Any]:
             "f1": round(f1, 4),
         }
 
-    n = len(UNSEEN_ROUTER_QUERIES)
+    n = max(1, len(UNSEEN_ROUTER_QUERIES))
     acc = correct / n
     return {
         "pure_semantic": True,
         "regex_boost_enabled": False,
-        "total": n,
+        "total": len(UNSEEN_ROUTER_QUERIES),
         "correct": correct,
         "accuracy": round(acc, 4),
         "macro_precision": round(sum(precisions) / max(1, len(precisions)), 4),
@@ -1042,6 +1043,10 @@ def run_live_gpu_profile_benchmark(embedder: Any) -> Dict[str, Any]:
                     "mode": "Görsel Üretme (SDXL)",
                     "status": "skipped_unsupported",
                     "reason": f"{plat.models.profile.tier} profilinde Görsel Üret desteklenmez (en az NVIDIA L4 24 GB gerekir).",
+                    "total_sec": 0.0,
+                    "vram_before_gb": _gpu_mem_snapshot()["used_gb"],
+                    "vram_after_gb": _gpu_mem_snapshot()["used_gb"],
+                    "peak_allocated_vram_gb": 0.0,
                 }
             )
 
@@ -1183,10 +1188,18 @@ def render_markdown_report(payload: Dict[str, Any]) -> str:
         for mr in live["modes"]:
             ttft = f"{mr['ttft_ms']:.1f}" if mr.get("ttft_ms") is not None else "-"
             tps = f"{mr['tokens_per_sec']:.2f}" if mr.get("tokens_per_sec") is not None else "-"
-            status_txt = "OK" if mr["status"] == "ok" else f"HATA: {mr.get('error', '')[:40]}"
+            if mr["status"] == "ok":
+                status_txt = "OK"
+            elif mr["status"] == "skipped_unsupported":
+                status_txt = "ATLANDI (L4+)"
+            else:
+                status_txt = f"HATA: {mr.get('error', '')[:40]}"
+            tot_s = float(mr.get("total_sec", 0.0))
+            v_bef = float(mr.get("vram_before_gb", 0.0))
+            v_pk = float(mr.get("peak_allocated_vram_gb", 0.0))
             lines.append(
-                f"| {mr['mode']} | `{status_txt}` | `{ttft}` | `{mr['total_sec']:.2f}` | "
-                f"`{tps}` | `{mr['vram_before_gb']:.2f}` | `{mr['peak_allocated_vram_gb']:.2f}` |"
+                f"| {mr['mode']} | `{status_txt}` | `{ttft}` | `{tot_s:.2f}` | "
+                f"`{tps}` | `{v_bef:.2f}` | `{v_pk:.2f}` |"
             )
 
     lines.append("")
@@ -1225,8 +1238,8 @@ def run_benchmark(output_dir: Path, skip_heavy: bool = False) -> Dict[str, Any]:
         part_c = run_live_gpu_profile_benchmark(embedder)
         for m in part_c["modes"]:
             print(
-                f"  {m['mode']:<42} | {m['status']:<5} | TTFT={m.get('ttft_ms')} ms | "
-                f"Süre={m['total_sec']} sn | tok/s={m.get('tokens_per_sec')} | TepeVRAM={m['peak_allocated_vram_gb']} GB"
+                f"  {m['mode']:<42} | {m['status']:<19} | TTFT={m.get('ttft_ms')} ms | "
+                f"Süre={m.get('total_sec', 0.0)} sn | tok/s={m.get('tokens_per_sec')} | TepeVRAM={m.get('peak_allocated_vram_gb', 0.0)} GB"
             )
 
     payload: Dict[str, Any] = {

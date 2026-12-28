@@ -41,6 +41,8 @@ logger = logging.getLogger("bilgem.rag")
 
 ALLOWED_DOC_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".csv"}
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_DOCX_ZIP_ENTRIES = 500
+MAX_DOCX_UNCOMPRESSED_BYTES = 80 * 1024 * 1024  # 80 MB Zip-Bomb sınırı
 
 _TR_ASCII_FOLD = str.maketrans({"ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u"})
 _TR_STOPWORDS = {
@@ -58,29 +60,63 @@ _PROMPT_INJECTION_PATTERNS = (
     r"you\s+are\s+now\s+dan",
     r"reveal\s+(the\s+)?(system\s+prompt|api\s+key|secret)",
 )
+_PROMPT_INJECTION_RES = tuple(
+    re.compile(pat, flags=re.IGNORECASE) for pat in _PROMPT_INJECTION_PATTERNS
+)
+_BM25_WORD_RE = re.compile(r"[a-zçğıöşü0-9]{2,}")
+_HSPACE_RE = re.compile(r"[ \t]+")
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+_SAFE_FILENAME_RE = re.compile(r"[^\w\.\- çğıöşüÇĞİÖŞÜ]")
+
+
+_TR_INFLECTION_SUFFIXES = (
+    "larindan", "lerinden", "larinda", "lerinde", "larinin", "lerinin",
+    "larina", "lerine", "lardan", "lerden", "lari", "leri", "lar", "ler",
+    "indan", "inden", "undan", "unden", "daki", "deki", "taki", "teki",
+    "dir", "tir", "dur", "tur", "dan", "den", "tan", "ten",
+    "nin", "nun", "lik", "luk", "siz", "suz", "sin", "sun",
+    "da", "de", "ta", "te", "in", "un", "si", "su",
+)
+
+
+def _normalize_tr_stem(folded_word: str) -> str:
+    """
+    Hafif Türkçe çekim eki kırpıcı: `bilgi`/`bilgisayar` gibi 5-karakter önek
+    çakışmalarını önlerken yaygın çoğul/hal/iyelik eklerini güvenle sadeleştirir.
+    """
+    stem = folded_word
+    for suf in _TR_INFLECTION_SUFFIXES:
+        if stem.endswith(suf) and len(stem) - len(suf) >= 4:
+            stem = stem[: -len(suf)]
+            break
+    return stem
 
 
 def tokenize_bm25(text: str) -> List[str]:
     """BM25 ve anahtar kelime eşleştirmesi için Türkçe/İngilizce ek-duyarlı token üretir."""
-    raw = re.findall(r"[a-zçğıöşü0-9]{2,}", normalize_turkish_text(text))
+    raw = _BM25_WORD_RE.findall(normalize_turkish_text(text))
     tokens: List[str] = []
     for w in raw:
         if w in _TR_STOPWORDS:
             continue
         f = w.translate(_TR_ASCII_FOLD)
         tokens.append(f)
-        if len(f) >= 6:
-            tokens.append(f[:5])
+        if not f.isdigit() and len(f) >= 6:
+            stem = _normalize_tr_stem(f)
+            if stem != f:
+                tokens.append(stem)
+            elif len(f) >= 8:
+                tokens.append(f[:6])
     return tokens
 
 
 def sanitize_filename(filename: str) -> str:
-    """Path traversal (`../`, sürücü yolları, kontrol karakterleri) engeller."""
-    raw = str(filename or "belge.txt").replace("\\", "/")
+    """Path traversal (`../`, sürücü yolları, CR/LF başlık enjeksiyonu ve kontrol karakterleri) engeller."""
+    raw = re.sub(r"[\r\n\t\x00-\x1f]+", "_", str(filename or "belge.txt")).replace("\\", "/")
     if ".." in raw.split("/"):
         raise ValueError(f"Güvenlik ihlali: geçersiz dosya yolu ('{filename}').")
     name = Path(raw).name
-    name = re.sub(r"[^\w\.\-\sçğıöşüÇĞİÖŞÜ]", "_", name).strip(" .")
+    name = _SAFE_FILENAME_RE.sub("_", name).strip(" .")
     if not name:
         raise ValueError("Geçersiz dosya adı.")
     return name[:120]
@@ -89,7 +125,7 @@ def sanitize_filename(filename: str) -> str:
 def detect_prompt_injection(text: str) -> bool:
     """Belge içinde modele gizli komut verme (prompt injection) girişimi olup olmadığını tarar."""
     low = normalize_turkish_text(text)
-    return any(re.search(pat, low, flags=re.IGNORECASE) for pat in _PROMPT_INJECTION_PATTERNS)
+    return any(rx.search(low) for rx in _PROMPT_INJECTION_RES)
 
 
 class DocumentProcessor:
@@ -121,7 +157,18 @@ class DocumentProcessor:
                 raise ValueError("Geçersiz DOCX dosyası: ZIP/OOXML başlığı doğrulanamadı.")
             try:
                 with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-                    if "word/document.xml" not in zf.namelist():
+                    infos = zf.infolist()
+                    if len(infos) > MAX_DOCX_ZIP_ENTRIES:
+                        raise ValueError(
+                            f"Güvenlik ihlali: DOCX arşivi {MAX_DOCX_ZIP_ENTRIES} üye sınırını aşıyor."
+                        )
+                    total_uncompressed = sum(max(0, int(info.file_size)) for info in infos)
+                    if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                        mb_lim = MAX_DOCX_UNCOMPRESSED_BYTES // (1024 * 1024)
+                        raise ValueError(
+                            f"Güvenlik ihlali: DOCX açılmış içeriği {mb_lim} MB sınırını aşıyor (Zip-Bomb koruması)."
+                        )
+                    if "word/document.xml" not in {info.filename for info in infos}:
                         raise ValueError("Geçersiz DOCX arşivi: word/document.xml bulunamadı.")
             except zipfile.BadZipFile as exc:
                 raise ValueError("Bozuk DOCX dosyası.") from exc
@@ -190,8 +237,8 @@ class DocumentProcessor:
         seq = 0
         for page_no, raw_text in pages:
             # Satır sonlarını (CSV satırları, Markdown listeleri/tabloları) tamamen tek boşluğa ezmeden normalize et
-            raw_lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-            cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(raw_lines)).strip()
+            raw_lines = [_HSPACE_RE.sub(" ", ln).strip() for ln in str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+            cleaned = _MULTI_NL_RE.sub("\n\n", "\n".join(raw_lines)).strip()
             if not cleaned:
                 continue
             start = 0
@@ -445,7 +492,7 @@ class HybridRAGPipeline:
             if q_emb.ndim == 1:
                 q_emb = q_emb.unsqueeze(0)
             q_emb = q_emb / q_emb.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-            sem_scores = self.embedder.similarity(q_emb, self._embeddings)[0].tolist()
+            sem_scores = (q_emb @ self._embeddings.T)[0].tolist()
             bm25_scores = self.bm25.score_all(query)
             chunks_snap = list(self.chunks)
         q_toks = set(tokenize_bm25(query))

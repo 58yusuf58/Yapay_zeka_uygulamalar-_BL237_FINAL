@@ -445,16 +445,29 @@
       return window.DOMPurify.sanitize(html, {
         USE_PROFILES: { html: true },
         FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "textarea", "base", "meta", "link"],
-        FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus", "onblur", "onanimationstart", "srcdoc"],
+        FORBID_ATTR: ["style", "onerror", "onload", "onclick", "onmouseover", "onfocus", "onblur", "onanimationstart", "srcdoc"],
       });
     }
-    // Yerleşik güvenli yedek temizleyici (CDN/DOMPurify erişilemezse)
+    // Yerleşik güvenli yedek temizleyici (CDN/DOMPurify erişilemezse: sıkı etiket + URL beyaz listesi)
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
     const blockedTags = new Set([
       "script", "style", "iframe", "object", "embed", "form", "input", "textarea",
-      "svg", "math", "base", "meta", "link", "noscript",
+      "svg", "math", "base", "meta", "link", "noscript", "template",
     ]);
+    const urlAttrs = new Set(["href", "src", "xlink:href", "formaction", "action", "poster", "background"]);
+    const blockedAttrs = new Set(["style", "srcdoc", "srcset", "dynsrc", "lowsrc"]);
+    const isSafeUrl = (raw) => {
+      const compact = String(raw || "").replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+      if (!compact) return true;
+      return (
+        compact.startsWith("https://") ||
+        compact.startsWith("http://") ||
+        compact.startsWith("mailto:") ||
+        compact.startsWith("/") ||
+        compact.startsWith("#")
+      );
+    };
     const walk = (node) => {
       const children = Array.from(node.childNodes || []);
       for (const child of children) {
@@ -466,13 +479,9 @@
           }
           for (const attr of Array.from(child.attributes || [])) {
             const name = attr.name.toLowerCase();
-            const val = String(attr.value || "").trim().toLowerCase();
-            if (name.startsWith("on") || name === "srcdoc") {
+            if (name.startsWith("on") || blockedAttrs.has(name)) {
               child.removeAttribute(attr.name);
-            } else if (
-              (name === "href" || name === "src" || name === "xlink:href" || name === "formaction") &&
-              (/^(?:javascript|vbscript):/i.test(val) || /^data:\s*text\/html/i.test(val))
-            ) {
+            } else if (urlAttrs.has(name) && !isSafeUrl(attr.value)) {
               child.removeAttribute(attr.name);
             }
           }

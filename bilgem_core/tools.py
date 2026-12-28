@@ -68,15 +68,17 @@ _SAFE_AST_OPS = {
 class MathEngine:
     """AST beyaz listesi ve SymPy ile doğrulanmış güvenli matematik değerlendiricisi."""
 
+    MAX_INPUT_CHARS: int = 512
+
     @staticmethod
     def _extract_expression(text: str) -> Optional[str]:
-        if not text or not text.strip():
+        if not text or not text.strip() or len(text) > MathEngine.MAX_INPUT_CHARS:
             return None
         low = tr_lower(text)
         if any(bad in low for bad in _FORBIDDEN_MATH_TOKENS):
             return None
 
-        s = low.replace(",", ".")
+        s = low.replace(",", ".").replace("×", "*").replace("÷", "/").replace("−", "-").replace("–", "-")
         has_math_word = bool(
             re.search(r"\b(çarpı|kere|bölü|artı|eksi|üssü|üstü|hesapla|kaç eder|kaçtır|karekök|sqrt|denklem)\b", s)
         )
@@ -141,7 +143,7 @@ class MathEngine:
         Matematik ifadesini AST ile çözer ve mevcutsa SymPy ile çapraz doğrular.
         Ayrıca 'karekök 144' veya '2x + 6 = 14' gibi temel sembolik soruları SymPy ile çözer.
         """
-        if not text or not text.strip():
+        if not text or not text.strip() or len(text) > self.MAX_INPUT_CHARS:
             return None
         low = tr_lower(text)
         if any(bad in low for bad in _FORBIDDEN_MATH_TOKENS):

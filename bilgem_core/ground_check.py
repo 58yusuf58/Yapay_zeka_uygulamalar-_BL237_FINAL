@@ -21,6 +21,20 @@ from bilgem_core.schemas import ClaimVerification, GroundCheckReport, SearchResu
 
 
 _NUMBER_TOKEN_RE = re.compile(r"\b\d+(?:[.,]\d+)*\b")
+_THOUSANDS_INT_RE = re.compile(r"\d{1,3}(?:\.\d{3})+")
+_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
+_DETAILS_TAG_RE = re.compile(r"<details[\s\S]*?</details>", flags=re.IGNORECASE)
+_MD_HEADING_RE = re.compile(r"^#{1,6}\s+.*$", flags=re.MULTILINE)
+_MD_INLINE_RE = re.compile(r"\*\*|\*|`|\[(\d+)\]")
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_CLAIM_PREFIX_RE = re.compile(r"^[\-\•\s]+|^\d+[\)\.]\s+")
+_TR_ABBREV_DOT_RE = re.compile(
+    r"\b(Dr|Prof|Doç|Yrd|Av|Uzm|Arş|Gör|s|sf|vb|vs|vd|bkz|örn|mad|md|no|sy|yy|st|m|km|cm|kg|tl)\.(?=\s)",
+    flags=re.IGNORECASE,
+)
+_TR_ORDINAL_DOT_RE = re.compile(r"\b(\d+)\.(?=\s+[a-zçğıöşü])")
+_DOT_PLACEHOLDER = "\u2024"
+_MAX_GROUND_ANSWER_CHARS = 24000
 _TR_NEGATION_RE = re.compile(
     r"\b(değil(?:dir)?|degil(?:dir)?|yok(?:tur)?|yasak(?:tır|tir)?|hariç(?:tir)?|haric(?:tir)?|"
     r"olmaz|olamaz|bulunmaz|verilmez|edilmez|hiçbir|hicbir)\b",
@@ -34,7 +48,7 @@ def _extract_normalized_numbers(text: str) -> set[str]:
     for raw in _NUMBER_TOKEN_RE.findall(text or ""):
         nums.add(raw.replace(",", "."))
         # Binlik noktalı tam sayıları da eşleştir (örn. 70.500 <-> 70500)
-        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
+        if _THOUSANDS_INT_RE.fullmatch(raw):
             nums.add(raw.replace(".", ""))
     return nums
 
@@ -57,15 +71,19 @@ class BilgeGroundChecker:
     @staticmethod
     def _extract_all_claims(answer_text: str) -> List[str]:
         """Yanıttan tüm doğrulanabilir cümle/madde iddialarını ayıklar."""
-        plain = re.sub(r"```[\s\S]*?```", " ", str(answer_text or ""))
-        plain = re.sub(r"<details[\s\S]*?</details>", " ", plain, flags=re.IGNORECASE)
-        plain = re.sub(r"^#{1,6}\s+.*$", " ", plain, flags=re.MULTILINE)
-        plain = re.sub(r"\*\*|\*|`|\[(\d+)\]", "", plain)
+        plain = _CODE_FENCE_RE.sub(" ", str(answer_text or "")[:_MAX_GROUND_ANSWER_CHARS])
+        plain = _DETAILS_TAG_RE.sub(" ", plain)
+        plain = _MD_HEADING_RE.sub(" ", plain)
+        plain = _MD_INLINE_RE.sub("", plain)
+        # Türkçe kısaltmalarda (Dr., s., vb.) ve sıra sayılarında (53. madde) hatalı cümle bölmesini önle
+        protected = _TR_ABBREV_DOT_RE.sub(lambda m: f"{m.group(1)}{_DOT_PLACEHOLDER}", plain)
+        protected = _TR_ORDINAL_DOT_RE.sub(lambda m: f"{m.group(1)}{_DOT_PLACEHOLDER}", protected)
 
-        raw_parts = re.split(r"(?<=[.!?])\s+|\n+", plain)
+        raw_parts = _SENT_SPLIT_RE.split(protected)
         claims: List[str] = []
         for part in raw_parts:
-            c = re.sub(r"^[\-\•\d\.\)\s]+", "", part).strip()
+            restored = part.replace(_DOT_PLACEHOLDER, ".")
+            c = _CLAIM_PREFIX_RE.sub("", restored).strip()
             if len(c) < 20:
                 continue
             low = c.lower()
@@ -102,7 +120,19 @@ class BilgeGroundChecker:
         with torch.inference_mode():
             c_embs = self.embedder.encode_query(claims, convert_to_tensor=True, normalize_embeddings=True)
             s_embs = self.embedder.encode_document(src_texts, convert_to_tensor=True, normalize_embeddings=True)
-            sim_matrix = self.embedder.similarity(c_embs, s_embs).tolist()
+        if not isinstance(c_embs, torch.Tensor):
+            c_embs = torch.tensor(c_embs, dtype=torch.float32)
+        if not isinstance(s_embs, torch.Tensor):
+            s_embs = torch.tensor(s_embs, dtype=torch.float32)
+        c_embs = c_embs.detach().to("cpu", dtype=torch.float32)
+        s_embs = s_embs.detach().to("cpu", dtype=torch.float32)
+        if c_embs.ndim == 1:
+            c_embs = c_embs.unsqueeze(0)
+        if s_embs.ndim == 1:
+            s_embs = s_embs.unsqueeze(0)
+        c_embs = c_embs / c_embs.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+        s_embs = s_embs / s_embs.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+        sim_matrix = (c_embs @ s_embs.T).tolist()
 
         src_tok_sets = [set(tokenize_bm25(t)) for t in src_texts]
         src_num_sets = [_extract_normalized_numbers(t) for t in src_texts]
