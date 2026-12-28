@@ -40,7 +40,7 @@
     <rect x="0" y="0" width="170" height="30" rx="15" fill="#161B22" stroke="#2DD4BF" stroke-opacity="0.38" stroke-width="1"/>
     <circle cx="18" cy="15" r="4" fill="#2DD4BF"/>
     <circle cx="18" cy="15" r="7.5" fill="#2DD4BF" fill-opacity="0.20"/>
-    <text x="32" y="19.5" fill="#C9D1D9" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">BL237 · v4.0 Pro</text>
+    <text x="32" y="19.5" fill="#C9D1D9" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">v4.0 Pro</text>
   </g>
 
   <!-- Left geometric monogram -->
@@ -70,6 +70,6 @@
     <text x="362" y="16" fill="#C9D1D9" text-anchor="middle">BİLGE-Ground Check</text>
 
     <rect x="444" y="0" width="150" height="24" rx="12" fill="#161B22" stroke="#30363D"/>
-    <text x="519" y="16" fill="#C9D1D9" text-anchor="middle">T4 / L4 / A100 Oto-Profil</text>
+    <text x="519" y="16" fill="#C9D1D9" text-anchor="middle">L4 / A100 / T4 Oto-Profil</text>
   </g>
 </svg>

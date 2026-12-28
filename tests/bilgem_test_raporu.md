@@ -1,9 +1,9 @@
 # BİLGEM AI v4.0 Pro — Test, Güvenlik Doğrulaması ve Bilimsel Değerlendirme Raporu
 
-Bu belge, **BİLGEM AI v4.0 Pro** (`bilgem_core` v5.4.0) projesinde **iki birbirinden tamamen ayrı doğrulama katmanını** şeffaf biçimde ayırır:
+Bu belge, **BİLGEM AI v4.0 Pro** (`bilgem_core`) projesinde **iki birbirinden tamamen ayrı doğrulama katmanını** şeffaf biçimde ayırır:
 
 1. **Yazılım Birim & Güvenlik Testleri (Mock / CI — Model Başarısı Değildir):** Yerel CPU ve GitHub Actions üzerinde deterministik mock/override bileşenleriyle çalışan yazılım sözleşmesi, FastAPI SSE, güvenlik, dosya doğrulama, VRAM yaşam döngüsü ve bellek sızıntısı testleri.
-2. **Gerçek GPU Bilimsel Değerlendirme & Kıyaslama (Sıfır Mock — Colab T4 / L4 / A100):** Fiziksel CUDA GPU üzerinde gerçek `BILGEM-AI/Bilge-embedding-1B`, canlı LLM, VLM ve SDXL ağırlıklarıyla çalışan bilimsel retrieval kıyaslaması, sıfır-regex saf router doğruluğu ve gerçek TTFT / token/sn / VRAM profili (`tests/run_real_colab_benchmark.py`).
+2. **Gerçek GPU Bilimsel Değerlendirme & Kıyaslama (Sıfır Mock — Önerilen: Colab L4 / Opsiyonel: A100):** Fiziksel CUDA GPU üzerinde gerçek `BILGEM-AI/Bilge-embedding-1B`, canlı LLM, VLM ve SDXL ağırlıklarıyla çalışan bilimsel retrieval kıyaslaması, sıfır-regex saf router doğruluğu ve gerçek TTFT / token/sn / VRAM profili (`tests/run_real_colab_benchmark.py`). *(Not: NVIDIA T4 yalnızca hafif metin/bağlantı testleri içindir; T4 üzerinde Görsel Üret / SDXL desteklenmez.)*
 
 > **Bilimsel Dürüstlük İlkesi:** Bu raporda hiçbir CPU / Blake2b (`LocalBilgeEmbedder`) veya `llm_stream_override` mock ölçümü gerçek `Bilge-embedding-1B` başarısı veya gerçek LLM yanıt hızı gibi **sunulmaz**. Gerçek model doğruluğu ve gerçek GPU gecikme/VRAM ölçümleri yalnızca CUDA GPU üzerinde `tests/run_real_colab_benchmark.py` çalıştırıldığında üretilir.
 
@@ -22,7 +22,7 @@ Aşağıdaki otomatik test paketleri **CPU-only CI / yerel geliştirme ortamınd
 
 | Test Paketi | Ortam | Sonuç | Doğrulanan Yazılım & Güvenlik Kapsamı |
 | :--- | :---: | :---: | :--- |
-| **`pytest -v tests/`** | CPU / Mock CI | **33 / 33 PASS** | Saf kosinüs router sözleşmesi & sıfır regex-boost denetimi, yapısal yönlendirme (manuel mod, yüklenen görsel, AST+SymPy matematik, belge), `run_real_colab_benchmark.py` Sıfır Mock kapısı, Hibrit RAG (PDF/DOCX/TXT/MD/CSV + magic-byte + path traversal + prompt injection), BİLGE-Ground Check formülü, Çift Katmanlı Hafıza & LRU, Donanım Auto-Tiering + T4 On-Demand başlangıç & OOM fallback simülasyonu, AST+SymPy & `Europe/Istanbul` saat, FastAPI HTTP/SSE + 60 FPS rAF + GPU CJK maskesi, dinamik görsel yönetmen şeması, Notebook JSON/AST. |
+| **`pytest -v tests/`** | CPU / Mock CI | **35 Test** | Saf kosinüs router sözleşmesi & sıfır regex-boost denetimi, yapısal yönlendirme, `run_real_colab_benchmark.py` Sıfır Mock kapısı, Hibrit RAG (PDF/DOCX/TXT/MD/CSV + magic-byte + path traversal + prompt injection), BİLGE-Ground Check formülü, Çift Katmanlı Hafıza & LRU, Donanım Auto-Tiering + otomatik fallback merdiveni + bloklanmayan `/health` ve `/api/profile`, AST+SymPy & `Europe/Istanbul` saat, FastAPI HTTP/SSE + 60 FPS rAF + GPU CJK maskesi, dinamik görsel yönetmen şeması, Notebook JSON/AST. |
 | **[`tests/run_full_audit.py`](run_full_audit.py)** | CPU / Mock CI | **8 / 8 PASS** | Tüm `.py` dosyaları + notebook hücreleri AST & temiz çıktı (`outputs: []`, `execution_count: null`), FastAPI SSE başlıkları (`X-Accel-Buffering: no`, `Cache-Control: no-cache`) & DOM `...` temizliği, Multi-Expert profil & `expandable_segments:True` & `device_map={"": 0}`, sabit karakter sözlüğü olmadan dinamik görsel yönetmen + `guidance_scale > 0`, Türkçe `<think>` & kapalı `<details>`, 0 CJK / 0 meta etiketi, kişisel soru web koruması, saf BİLGEM AI markası & JS `node --check`. |
 | **[`tests/stress_test.py`](stress_test.py)** | CPU / Mock CI | **5 / 5 PASS** | 24 ardışık tur (`48` mesaj) + 10-mesaj penceresi & `<= 4096` token sınırı; 6 mod kesintisiz geçişi + L4 VRAM swap simülasyonu; sabit karakter sözlüğü olmadan dinamik LLM görsel yönetmen JSON/metin şeması & genel cinsiyet/stil negatif-prompt kilidi; boş/dev metin (`45.000` krk), bozuk PNG/EXE, eşzamanlı 2 istek race-condition kilidi, Abort + kilit serbest kalması, CJK/meta sıfır sızıntı; `tracemalloc` bellek sabitliği (`< 5 MB` artış, `0` hayalet klasör). |
 
@@ -45,11 +45,11 @@ Aşağıdaki otomatik test paketleri **CPU-only CI / yerel geliştirme ortamınd
 | **S11** | **Dinamik Görsel Yönetmen Şeması & Negatif Prompt** | Sabit karakter sözlüğü (`_CHARACTER_VISUAL_PROFILES`) yoktur; aktif LLM JSON/metin çıktısı ayrıştırılır, genel cinsiyet/stil negatif-prompt kilidi ve `%100` Türkçe UI koruması doğrulanır. | **PASS** |
 | **S12** | **Görsel Yükleme & İnceleme Akışı (`VLM` Sözleşmesi)** | PNG/JPG/WEBP doğrulaması, bozuk başlık reddi (`400`), `/api/artifacts/...` sunumu ve `has_image=True` yapısal yönlendirmesi doğrulanır. | **PASS** |
 | **S13** | **GPU-Native CJK Engeli & Meta-Etiket Koruması** | `_SuppressCJKLogitsProcessor` CJK token logitlerini `-inf` yapar; akış filtresi `[\u4e00-\u9fff]` ve iç meta etiketlerini sıfırlar. | **PASS** |
-| **S14** | **Donanım Auto-Tiering, T4 On-Demand & OOM Kurtarma** | `A100_80GB_ULTRA`, `A100_40GB`, `L4_PRO`, `T4_ECO` (başlangıçta yalnızca `Bilge-1B`) ve `CPU_FALLBACK` seçimi, CUDA OOM / CPU-offload fallback ve `/api/stop` / `/api/vram/clear` doğrulanır. | **PASS** |
+| **S14** | **Donanım Auto-Tiering, CPU Embedding & OOM Fallback** | `A100_80GB_ULTRA`, `A100_40GB`, `L4_PRO` (önerilen), `T4_ECO` (temel sohbet) ve `CPU_FALLBACK` seçimi, `Bilge-1B` CPU izolasyonu, `32B → 14B → 8B → 3B` OOM fallback, `/api/stop`, `/api/profile` ve `/api/vram/clear` doğrulanır. | **PASS** |
 
 ---
 
-## 2. Gerçek GPU Bilimsel Değerlendirme (Colab T4 / L4 / A100 — Sıfır Mock)
+## 2. Gerçek GPU Bilimsel Değerlendirme (Önerilen: Colab L4 / Opsiyonel: A100 — Sıfır Mock)
 
 Gerçek `BILGEM-AI/Bilge-embedding-1B` başarısı, retrieval üstünlüğü, sıfır-regex yönlendirme doğruluğu ve canlı LLM / VLM / SDXL hız/VRAM profilleri yalnızca fiziksel CUDA GPU üzerinde **[`tests/run_real_colab_benchmark.py`](run_real_colab_benchmark.py)** ile ölçülür.
 
@@ -57,16 +57,16 @@ Gerçek `BILGEM-AI/Bilge-embedding-1B` başarısı, retrieval üstünlüğü, s�
 - **Kapsam:**
   - **Bölüm A — Bilimsel Retrieval Kıyaslaması (24 Türkçe Belge × 24 Görülmemiş Sorgu):** `Ctrl+F` vs. `TF-IDF` (Scikit-learn) vs. `BM25` vs. **Saf `Bilge-embedding-1B`** vs. **Hibrit RAG (`BM25 + Bilge-1B`)** (`Recall@1`, `Recall@3`, `MRR`, ortalama `ms`, kategori kırılımı ve hatalı/düşük skorlu vakaların tam listesi).
   - **Bölüm B — Saf `Bilge-1B` Niyet Yönlendirme (`pure_semantic=True`, Sıfır Regex Boost):** 27 görülmemiş Türkçe cümle (9 sınıf × 3 örnek) üzerinde gerçek `Accuracy`, `Macro-F1`, karışıklık özeti, yanlış sınıflanan tüm örnekler ve ortalama `ms`.
-  - **Bölüm C — Canlı LLM / VLM / SDXL & VRAM Profili:** Seçili GPU (`T4` / `L4` / `A100`) üzerinde başlangıç VRAM'i ve her modun gerçek ilk yanıt süresi (`TTFT ms`), toplam süresi (`sn`), `token/sn` hızı ve tepe VRAM (`GB`) değeri.
+  - **Bölüm C — Canlı LLM / VLM / SDXL & VRAM Profili:** Seçili GPU (**önerilen: L4**; opsiyonel: **A100**) üzerinde başlangıç VRAM'i ve her modun gerçek ilk yanıt süresi (`TTFT ms`), toplam süresi (`sn`), `token/sn` hızı ve tepe VRAM (`GB`) değeri. *(T4 yalnızca `--skip-heavy` ile hafif retrieval/router ölçümü için uygundur; SDXL desteklenmez.)*
 - **Üretilen Gerçek Çıktılar (Colab GPU çalıştırması sonrası):**
   - `tests/real_gpu_benchmark_results.json`
   - `tests/real_gpu_benchmark_report.md`
 
 ```bash
-# Google Colab (T4 / L4 / A100) üzerinde çalıştırma:
+# Google Colab (Önerilen: L4 / Opsiyonel: A100) üzerinde çalıştırma:
 python tests/run_real_colab_benchmark.py --output-dir tests
 
-# Yalnızca Bölüm A (Retrieval) + Bölüm B (Saf Router) hızlı ölçümü için:
+# Yalnızca Bölüm A (Retrieval) + Bölüm B (Saf Router) hızlı ölçümü için (T4 uyumlu):
 python tests/run_real_colab_benchmark.py --output-dir tests --skip-heavy
 ```
 
@@ -78,9 +78,9 @@ python tests/run_real_colab_benchmark.py --output-dir tests --skip-heavy
 
 | # | Karşılaşılan Sorun | Kök Neden | Uygulanan Teknik Çözüm |
 | :-: | :--- | :--- | :--- |
-| **1** | **CUDA Out-of-Memory (OOM) & Zombi VRAM Sızıntısı** | L4 (24 GB) ve T4 (16 GB) GPU'larda `device_map="auto"` katmanları CPU/diske dağıtıyor, iptal/hata sonrası tensörler bellekte kalarak CUDA parçalanmasına yol açıyordu. | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` ve `device_map={"": 0}` zorunlu kılındı. T4'te başlangıçta yalnızca `Bilge-embedding-1B` (~2.4 GB) yüklenir; ağır modeller tekil/on-demand yüklenip geçişlerde `del` + `gc.collect()` + `torch.cuda.empty_cache()` + `torch.cuda.ipc_collect()` ile serbest bırakılır. |
-| **2** | **SDXL `Half / Float` (`dtype`) Uyumsuzluğu** | `StableDiffusionXLPipeline` bileşenlerinin farklı veri tiplerinde kalması `expected scalar type Half but found Float` hatası veriyordu. | `_image_pipeline_dtype()` A100/L4 için `torch.bfloat16`, T4 için `torch.float16 (variant="fp16")`, CPU için `torch.float32` seçer; `pipe.to("cuda", dtype=img_dtype)` ile tüm alt bileşenler eşitlenir ve `enable_vae_slicing()` + `enable_attention_slicing()` açılır. |
-| **3** | **SDXL Negative Prompt Etkisizliği & Sabit Sözlük Ezberi** | `guidance_scale=0.0` ile negatif prompt devre dışı kalıyordu; ayrıca sabit karakter sözlüğü dinamik genelleme yerine ezber üretiyordu. | Sabit `_CHARACTER_VISUAL_PROFILES` sözlüğü tamamen kaldırıldı. A100'de `guidance_scale=6.5` (`DPMSolverMultistepScheduler`), L4/T4'te `guidance_scale=1.5` ile negatif prompt aktif edildi; istem zenginleştirme aktif LLM görsel yönetmenine + genel cinsiyet/stil negatif-prompt korumasına bırakıldı. |
+| **1** | **CUDA Out-of-Memory (OOM) & Zombi VRAM Sızıntısı** | A100-40GB / L4 / T4 GPU'larda yardımcı modellerle eşzamanlı yükleme, traceback referans sızıntısı ve yüksek su izi tamponları VRAM'i tüketiyordu. | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, `device_map={"": 0}`, `Bilge-embedding-1B` CPU izolasyonu, tekil ağır model politikası, `unload_active_model()` + `remove_hook_from_submodules` + `ipc_collect()` ve otomatik `32B → 14B → 8B → 3B` fallback uygulandı. |
+| **2** | **SDXL `Half / Float` (`dtype`) Uyumsuzluğu** | `StableDiffusionXLPipeline` bileşenlerinin farklı veri tiplerinde kalması `expected scalar type Half but found Float` hatası veriyordu. | `_image_pipeline_dtype()` L4/A100 için `torch.bfloat16` seçer; `pipe.to("cuda", dtype=img_dtype)` ile tüm alt bileşenler eşitlenir ve `enable_vae_slicing()` + `enable_attention_slicing()` açılır. *(Görsel üretme için en az L4 gerekir; T4'te desteklenmez.)* |
+| **3** | **SDXL Negative Prompt Etkisizliği & Sabit Sözlük Ezberi** | `guidance_scale=0.0` ile negatif prompt devre dışı kalıyordu; ayrıca sabit karakter sözlüğü dinamik genelleme yerine ezber üretiyordu. | Sabit `_CHARACTER_VISUAL_PROFILES` sözlüğü tamamen kaldırıldı. A100'de `guidance_scale=6.5` (`DPMSolverMultistepScheduler`), L4'te `guidance_scale=1.5` ile negatif prompt aktif edildi; istem zenginleştirme aktif LLM görsel yönetmenine bırakıldı. |
 | **4** | **Router Regex Skor Şişirmesi & Mock/Gerçek Karışıklığı** | Test cümlelerine özel regex skor eklemeleri (`+0.75/+1.0`) CPU/Blake2b mock üzerinde yapay `%100` sonuç üretiyordu. | `_detect_signals()` ve tüm test-spesifik regex kelimeleri kaldırıldı. Yönlendirme saf `Bilge-embedding-1B` kosinüs benzerliğine ve yalnızca yapısal/deterministik durumlara (manuel mod, yüklenen görsel, AST+SymPy matematik) indirgendi; gerçek GPU kıyaslaması Sıfır Mock kuralıyla ayrıldı. |
 | **5** | **Çince (CJK) Karakter & İç Meta-Etiket Sızıntısı** | Çok dilli modeller Türkçe üretimde zaman zaman `[\u4e00-\u9fff]` karakterleri veya bağlam etiketleri üretebiliyordu. | Model yüklenirken GPU-native `_SuppressCJKLogitsProcessor` (`scores[:, banned_ids] = -inf`) ve akış katmanında `strip_cjk_characters()` + `clean_meta_labels()` eklendi. |
 | **6** | **SSE Akış Takılması, DOM Titremesi & `...` Kalıntısı** | Senkron üretim event loop'unu blokluyor, proxy tamponlaması akışı geciktiriyor ve her token'da `hljs.highlightAll()` titreme yapıyordu. | `loop.run_in_executor` + `asyncio.Queue` non-blocking SSE, `X-Accel-Buffering: no`, `requestAnimationFrame` (`35 ms`) batching ve akış bitiminde tek sefer `hljs.highlightElement` uygulandı. |

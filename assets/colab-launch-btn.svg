@@ -22,7 +22,7 @@
   </g>
 
   <text x="82" y="34" fill="#141210" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="18.5" font-weight="800" letter-spacing="-0.2">Google Colab'da Tek Tıkla Başlat</text>
-  <text x="82" y="54" fill="#2A1E16" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="600">Ücretsiz T4 GPU (15 GB) · Kurulum Gerektirmez · Canlı Web Arayüzü</text>
+  <text x="82" y="54" fill="#2A1E16" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="600">Önerilen: NVIDIA L4 (24 GB) · Kurulum Gerektirmez · Canlı Web Arayüzü</text>
 
   <!-- Right arrow pill -->
   <g transform="translate(462, 20)">
