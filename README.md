@@ -26,7 +26,7 @@
 </p>
 
 <p>
-  <a href="#tanıtım-videosu"><strong>Tanıtım Videosu</strong></a> &nbsp;•&nbsp;
+
   <a href="#özellikler"><strong>Özellikler</strong></a> &nbsp;•&nbsp;
   <a href="#mimari"><strong>Mimari</strong></a> &nbsp;•&nbsp;
   <a href="#kurulum"><strong>Kurulum</strong></a> &nbsp;•&nbsp;
@@ -42,8 +42,8 @@
 
 <div align="center">
 
-<a href="https://www.youtube.com/watch?v=uC-PhKHMYAw">
-  <img src="assets/video_kapak.png" alt="BİLGEM AI — BL237 Tanıtım Videosu" width="780" />
+
+
 </a>
 
 <br /><br />
