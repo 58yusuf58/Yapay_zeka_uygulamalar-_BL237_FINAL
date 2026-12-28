@@ -48,9 +48,7 @@
 
 <br /><br />
 
-<a href="https://www.youtube.com/watch?v=uC-PhKHMYAw">
-  <img src="assets/badges/youtube.svg" alt="YouTube'da İzle" />
-</a>
+
 
 <br />
 
