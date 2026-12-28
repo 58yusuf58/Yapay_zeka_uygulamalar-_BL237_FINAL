@@ -819,12 +819,10 @@ def start_colab_web_server(
     platform: BilgemPlatform,
     port: int = 8000,
     open_tunnel: bool = True,
-    warmup_on_start: bool = False,
 ) -> Dict[str, Any]:
     """
-    FastAPI + Uvicorn sunucusunu mevcut `BilgemPlatform` örneğiyle başlatır (çift VRAM kullanmaz),
-    isteğe bağlı olarak aktif LLM'i arka planda önceden ısıtır (`warmup_on_start=True`, `/health`
-    bu sırada bloklanmadan `"loading"` döner) ve Cloudflare Quick Tunnel bağlantısını açar.
+    FastAPI + Uvicorn sunucusunu mevcut `BilgemPlatform` örneğiyle başlatır (çift VRAM kullanmaz)
+    ve Cloudflare Quick Tunnel (`https://....trycloudflare.com`) bağlantısını ekranda gösterir.
     """
     import uvicorn
 
@@ -861,16 +859,6 @@ def start_colab_web_server(
 
     if not ready:
         raise RuntimeError(f"FastAPI sunucusu 127.0.0.1:{port} üzerinde başlatılamadı.")
-
-    if warmup_on_start and platform.models.info.cuda_available:
-        def _bg_warmup() -> None:
-            try:
-                res = platform.warmup_active_llm()
-                logger.info("[Warmup] Başlatma ısınması tamamlandı: %s", res)
-            except Exception as exc:
-                logger.warning("[Warmup] Arka plan ısınma uyarısı (%s): %s", type(exc).__name__, exc)
-
-        threading.Thread(target=_bg_warmup, daemon=True, name="bilgem-llm-warmup").start()
 
     public_url: Optional[str] = None
     if open_tunnel:

@@ -61,12 +61,12 @@ OPERATING_MODES: Dict[str, Dict[str, Any]] = {
     "Görsel Üretme": {
         "id": "image_gen",
         "short_label": "Görsel Üret",
-        "description": "Türkçe istemi zenginleştirip BİLGEM Görsel Üretim Motoru ile görsel üretir (NVIDIA L4 ve üzeri).",
+        "description": "Türkçe istemi zenginleştirip BİLGEM Görsel Üretim Motoru ile yüksek kaliteli görsel üretir.",
     },
     "Görsel İnceleme": {
         "id": "image_vision",
         "short_label": "Görsel İncele",
-        "description": "BİLGEM Görsel Analiz Motoru ile OCR, nesne ve sahne açıklaması üretir (NVIDIA L4 ve üzeri).",
+        "description": "BİLGEM Görsel Analiz Motoru ile OCR, nesne, sahne ve görsel ilişki açıklaması üretir.",
     },
 }
 
@@ -606,3 +606,8 @@ def parse_visual_director_output(raw_text: str, original_prompt: str) -> Dict[st
         return fallback
 
     return _apply_visual_locks(pos, neg, original_prompt)
+
+
+def enrich_image_prompt(turkish_prompt: str) -> str:
+    """Türkçe görsel üretim istemini SDXL için açıklayıcı görsel kalite ifadeleriyle zenginleştirir."""
+    return build_visual_prompts_fallback(turkish_prompt)["positive_prompt"]

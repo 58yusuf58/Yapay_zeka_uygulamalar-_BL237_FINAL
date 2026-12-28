@@ -60,17 +60,11 @@ def test_15_hardware_profiles_l4_a100_h100_t4_and_cpu_fallback():
     assert p_l4.image_gen_supported is True and p_l4.image_gen_model_id == "stabilityai/sdxl-turbo"
     assert p_l4.image_gen_resolution == (768, 768) and p_l4.image_gen_steps == 4 and p_l4.image_gen_guidance == 1.5
 
-    # T4 Eco (10-19.5 GB): Varsayılan Tam BİLGEM (Kivilcim-Bilge-9B GGUF Q4) + FP16 Bilge-1B (boş VRAM >= 13.1 GB) + Görsel/VLM kapalı
-    assert p_t4.tier == "T4_ECO" and p_t4.llm_model_id == "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF"
-    assert p_t4.llm_backend == "llama_cpp" and p_t4.llm_gguf_filename == "Kivilcim-Bilge-9B-Instruct-TR-Q4_K_M.gguf"
-    assert p_t4.embedding_device == "cuda" and p_t4.vlm_supported is False and p_t4.vlm_model_id is None
-    assert p_t4.image_gen_supported is False and p_t4.image_gen_model_id is None
+    # T4 Eco (< 19.5 GB): Qwen3-8B 4-bit + Embedding CPU'da + Görsel Üret devre dışı (L4+ gerekir)
+    assert p_t4.tier == "T4_ECO" and p_t4.embedding_device == "cpu" and p_t4.llm_model_id == "unsloth/Qwen3-8B-bnb-4bit" and p_t4.llm_load_in_4bit is True
+    assert p_t4.vlm_max_resolution == (512, 512) and p_t4.image_gen_supported is False and p_t4.image_gen_model_id is None
 
-    # T4'te boş VRAM daraldığında (< 13.1 GB) Bilge-1B otomatik CPU yedeğine geçmeli
-    p_t4_tight = HardwareManager(_sim_hw("Tesla T4", 14.7, 11.0, bf16=False)).get_hardware_profile()
-    assert p_t4_tight.tier == "T4_ECO" and p_t4_tight.embedding_device == "cpu"
-
-    assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu" and p_cpu.image_gen_supported is False and p_cpu.image_gen_model_id is None and p_cpu.vlm_supported is False
+    assert p_cpu.tier == "CPU_FALLBACK" and p_cpu.embedding_device == "cpu" and p_cpu.image_gen_supported is False and p_cpu.image_gen_model_id is None
 
 
 def test_a100_80gb_multi_expert_routing_and_warm_budget():
@@ -306,7 +300,7 @@ def test_t4_eco_startup_loads_only_bilge_and_defers_heavy_models():
     assert pos and neg
     assert list(t4_plat.models.get_runtime_status()["loaded_models"].keys()) == ["embedding"]
 
-    # T4_ECO profilinde hem Görsel Üret hem Görsel İncele (VLM) çalışma zamanında engellenmeli ve temiz uyarı dönmeli
+    # T4_ECO profilinde Görsel Üret çalışma zamanında engellenmeli ve temiz uyarı dönmeli
     sid = t4_plat.sessions.create_session_id()
     sess = t4_plat.sessions.get_or_create(sid)
     with pytest.raises(RuntimeError, match="L4"):
@@ -315,19 +309,6 @@ def test_t4_eco_startup_loads_only_bilge_and_defers_heavy_models():
     assert evs and evs[-1]["done"] is True and evs[-1]["image_path"] is None
     assert "NVIDIA L4" in evs[-1]["answer"] and "T4_ECO" in evs[-1]["answer"]
     assert "image_gen" not in t4_plat.models.get_runtime_status()["loaded_models"]
-
-    evs_vlm = list(t4_plat.stream_turn(sid, "Bu görseli incele", manual_mode="Görsel İncele", use_web=False))
-    assert evs_vlm and evs_vlm[-1]["done"] is True and "NVIDIA L4" in evs_vlm[-1]["answer"] and "T4_ECO" in evs_vlm[-1]["answer"]
-
-    # Preset A (Bilge-9B GGUF) yüklenemezse (örn. llama-cpp-python yoksa) Preset B (Qwen3-8B 4-bit) yedeğine düşmeli
-    def _gguf_missing_loader(mid, prof):
-        if mid.endswith("-GGUF"):
-            raise ImportError("llama_cpp wheel missing")
-        return ("tok", f"fallback:{mid}")
-
-    fb_art = t4_plat.models.load_model("llm", "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF", _gguf_missing_loader)
-    assert fb_art == ("tok", "fallback:unsloth/Qwen3-8B-bnb-4bit")
-    assert t4_plat.models.get_runtime_status()["loaded_models"]["llm"] == "unsloth/Qwen3-8B-bnb-4bit"
 
     # Ultra Hafif (<10 GB VRAM) profilinde VLM (Görsel İncele) devre dışı bırakılmalı
     ul_info = _sim_hw("NVIDIA GTX 1660", 6.0, 5.2, cuda=True, bf16=False)

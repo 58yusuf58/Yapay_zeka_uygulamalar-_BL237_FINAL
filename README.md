@@ -35,40 +35,44 @@
 
 ## Proje Ne Yapar?
 
-**BİLGEM AI** (`bilgem_core` **v5.5.0**), 5 karar katmanının tamamında zorunlu `BILGEM-AI/Bilge-embedding-1B` embedding modelini kullanan, FastAPI tabanlı açık kaynaklı Türkçe yapay zekâ uygulamasıdır. **Bilge ile geliştirilmiştir** ([`bilge.gov.tr/license`](https://bilge.gov.tr/license)).
-
-> **Mevcut Odak (Aşama 1 — NVIDIA T4 · ~15 GB VRAM):** Hızlı açılan, kararlı ve yüksek doğruluklu temel Türkçe sohbet + hafif RAG sürümü (`Bilge-embedding-1B` FP16 + `Bilge-9B-Instruct Q4_K_M` / `Qwen3-8B 4-bit` yedek). `L4` ve `A100` profilleri kodda korunmuştur ve sonraki doğrulama aşamalarında test edilecektir.
+**BİLGEM AI**, `BILGEM-AI/Bilge-embedding-1B` embedding modelini kullanan, FastAPI tabanlı, Türkçe sohbet, belge arama (RAG), kod doğrulama, görsel inceleme ve görsel üretme özelliklerini tek web arayüzünde sunan açık kaynaklı bir yapay zekâ uygulamasıdır.
 
 <a id="kurulum"></a>
 ## Kurulum ve Çalıştırma
 
-### Google Colab (Aşama 1 — NVIDIA T4)
+### Google Colab
+
+**Önerilen GPU: NVIDIA L4 (24 GB).**
+**NVIDIA A100 (40 GB / 80 GB)** opsiyonel yüksek performans seçeneğidir. **NVIDIA T4 (15 GB)** yalnızca temel deneme ve düşük bellek testleri içindir.
 
 1. [`bilgem_v1.ipynb`](bilgem_v1.ipynb) defterini üstteki **Colab'da Aç** düğmesiyle açın.
-2. **Çalışma zamanı → Çalışma zamanı türünü değiştir** menüsünden **NVIDIA T4 (15 GB)** seçin *(sonraki aşamalar / çok-modlu görsel modlar için: **NVIDIA L4 24 GB** veya **A100 40/80 GB**)*.
+2. **Çalışma zamanı → Çalışma zamanı türünü değiştir** menüsünden **NVIDIA L4 (24 GB) — Önerilen** seçin *(opsiyonel yüksek performans: A100 40/80 GB; yalnızca temel sohbet testi: T4)*.
 3. Colab **Secrets** bölümüne `HF_TOKEN` ekleyin (`BILGEM-AI/Bilge-embedding-1B` kısıtlı erişimli olduğu için Hugging Face model sayfasından erişim izni onaylanmalıdır).
-4. **Çalışma zamanı → Tümünü çalıştır** başlatın; `WARMUP_ON_START = True` ile aktif T4 modeli sunucu açılırken arka planda ısınır ve üretilen `https://....trycloudflare.com` adresinden web arayüzüne erişilir.
+4. **Çalışma zamanı → Tümünü çalıştır** başlatın; kurulum sonunda açılan `https://....trycloudflare.com` adresinden web arayüzüne erişin.
 
-### T4 (~15 GB VRAM) Aktif Yapılandırma ve Sınırları
+### T4 (~15 GB / ~14.6 GB VRAM) Sınırları
 
-- **Zorunlu Embedding (`BILGEM-AI/Bilge-embedding-1B`):** T4'te boş VRAM yeterliyse (`>= 13.1 GB` başlangıç boşluğu) **GPU FP16 (~2.3 GB)**, boş bellek darsa otomatik **CPU `float32`** yedeğinde 5 karar katmanında çalışır.
-- **Çift Seçenekli T4 Sohbet LLM (`T4_LLM_PRESET`):**
-  - **Preset A (`bilge_9b_q4`, varsayılan — Tam BİLGEM):** `merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF` (`Kivilcim-Bilge-9B-Instruct-TR-Q4_K_M.gguf`, `5.15 GiB`, lisans `bilge-community-1.0`, ChatML, `repeat_penalty=1.0`, `temperature=0.6`, `llama-cpp-python` hazır CUDA wheel).
-  - **Preset B (`qwen3_8b_4bit`, güvenli yedek & A/B tabanı):** `unsloth/Qwen3-8B-bnb-4bit` (`Hızlı Sohbet`'te `<think>` kapalı). Preset A yüklenemezse çökmeden otomatik Preset B'ye geçilir.
-- **T4'te Kapalı Özellikler:** **Görsel Üret** (`SDXL`) ve **Görsel İncele** (`Qwen2-VL-7B`) T4 profilinde kapalıdır; çağrıldığında çökme yerine net Türkçe `L4+` uyarısı döner.
-- **12 Soruluk T4 Doğruluk & Hız Kıyaslaması:** Colab'da `RUN_T4_BILGEM_BENCHMARK = True` veya `python tests/t4_bilgem_benchmark.py --preset both` ile Preset A ve Preset B aynı 12 soruda karşılaştırılabilir.
+**T4'te yapılabilenler (temel işler):**
+- Kısa ve temel Türkçe sohbet / metin soru-cevap (`unsloth/Qwen3-8B-bnb-4bit` 4-bit düşük bellek profili ile)
+- Web arayüzü, Cloudflare tünel bağlantısı ve `BILGEM-AI/Bilge-embedding-1B` yönlendirme testi
+- Küçük ve hafif metin/belge arama (RAG) denemeleri
+- *Not:* İlk soğuk yükleme ve ilk yanıt uzundur (canlı testte ~230 sn civarı gözlemlenmiştir). Yanıt kalitesi L4 ve A100'e göre düşüktür.
+
+**T4'te yapılamayanlar / önerilmeyenler:**
+- **Görsel üretme (`Görsel Üret` / SDXL):** T4'te desteklenmez / kullanılamaz. Görsel üretmek için en az **NVIDIA L4 (24 GB)** gerekir.
+- Ağır çok-modlu analiz, yüksek çözünürlüklü görsel inceleme/OCR, büyük çok sayfalı belge analizleri ve `14B` / `32B` modeller için yetersizdir.
 
 <a id="donanım-profilleri"></a>
 ### Donanım Profilleri
 
-`HardwareManager` ([`bilgem_core/hardware.py`](bilgem_core/hardware.py)), gerçek boş VRAM'i `torch.cuda.mem_get_info` ile ölçer ve yetersiz bellekte otomatik alt profile geçer ([docs/HARDWARE.md](docs/HARDWARE.md)):
+`HardwareManager` ([`bilgem_core/hardware.py`](bilgem_core/hardware.py)), gerçek boş VRAM'i `torch.cuda.mem_get_info` ile ölçer ve yetersiz bellekte otomatik olarak daha hafif bir profile geçer ([docs/HARDWARE.md](docs/HARDWARE.md)):
 
-| Profil | Donanım &amp; VRAM | Birincil LLM | Durum &amp; Desteklenen Kullanım |
+| Profil | Donanım &amp; VRAM | Birincil LLM (4-bit NF4) | Desteklenen Kullanım |
 | :--- | :--- | :--- | :--- |
-| **`T4_ECO` (Aşama 1 Aktif)** | NVIDIA T4 (15 GB) | `Kivilcim-Bilge-9B-Instruct-TR-Q4_K_M.gguf` *(yedek: `Qwen3-8B-bnb-4bit`)* | **Aktif odak:** Türkçe sohbet, kodlama, hafif RAG (`Bilge-1B` FP16/CPU). **Görsel Üret ve Görsel İncele kapalıdır (`L4+`).** |
-| **`L4_PRO` (Sonraki Aşama)** | NVIDIA L4 (24 GB) | `unsloth/Qwen3-14B-bnb-4bit` | Dengeli 14B sohbet, belge (RAG), görsel inceleme (`Qwen2-VL-7B`) ve `SDXL-Turbo` görsel üretme. |
-| **`A100_40GB` (Sonraki Aşama)** | NVIDIA A100 (40 GB) | `unsloth/Qwen3-32B-bnb-4bit` | Yüksek performanslı 32B metin/kodlama (~19–25 GB VRAM, sığmazsa 14B/8B fallback) ve `SDXL-Base 1.0`. |
-| **`A100_80GB_ULTRA` (Sonraki Aşama)** | NVIDIA A100 (80 GB) / H100 | `unsloth/Qwen3-32B-bnb-4bit` + `Trendyol/Trendyol-LLM-8B-T1` | Tüm uzman modeller eşzamanlı sıcak VRAM'de tutulur. |
+| **`L4_PRO` (Önerilen)** | NVIDIA L4 (24 GB) | `unsloth/Qwen3-14B-bnb-4bit` | Dengeli Türkçe sohbet, kodlama, belge (RAG), görsel inceleme (`Qwen2-VL-7B`) ve `SDXL-Turbo` görsel üretme. |
+| **`A100_40GB`** | NVIDIA A100 (40 GB) | `unsloth/Qwen3-32B-bnb-4bit` | Opsiyonel yüksek performans; 32B metin/kodlama (~19–25 GB VRAM, sığmazsa otomatik 14B/8B geçişi) ve `SDXL-Base 1.0`. |
+| **`A100_80GB_ULTRA`** | NVIDIA A100 (80 GB) / H100 | `unsloth/Qwen3-32B-bnb-4bit` + `Trendyol/Trendyol-LLM-8B-T1` | En üst seviye; tüm uzman modeller eşzamanlı bellekte tutulur. |
+| **`T4_ECO`** | NVIDIA T4 (15 GB) | `unsloth/Qwen3-8B-bnb-4bit` | **Görsel üretim desteklenmez; yalnızca temel metin/sohbet ve hafif test.** İlk yanıt ~230 sn sürebilir, kalite düşüktür. |
 | **`CPU_FALLBACK`** | GPU yok veya `< 3.5 GB` | Ağır LLM yüklenmez | Yerel geliştirme, web arayüzü, RAG, yönlendirici ve testler CPU'da çalışır. |
 
 <details>
@@ -103,8 +107,8 @@ uvicorn bilgem_core.server:app --host 127.0.0.1 --port 8000
 
 - **Sohbet ve Yönlendirme (`bilgem_core/router.py`, `session.py`, `engine.py`):** `Bilge-embedding-1B` ile 9 sınıflı niyet yönlendirme, delta SSE akışı, CJK karakter filtresi ve çift katmanlı sohbet hafızası.
 - **Belge Analizi ve Kod Kontrolü (`bilgem_core/rag.py`, `ground_check.py`, `modes.py`):** `PDF`, `DOCX`, `TXT`, `MD`, `CSV` üzerinde hibrit arama (%65 semantik + %35 Okapi BM25), sayfa atfı, Ground Check doğrulaması ve Python AST sözdizimi kontrolü.
-- **Görsel İnceleme / OCR (`bilgem_core/server.py`, `engine.py`):** `PNG`, `JPG`, `WEBP` görsellerde `Qwen/Qwen2-VL-7B-Instruct` ile içerik ve OCR analizi *(T4'te kapalıdır; en az L4 gerekir)*.
-- **Görsel Üretme (`bilgem_core/modes.py`, `engine.py`):** `stabilityai/sdxl-turbo` (L4) veya `stabilityai/stable-diffusion-xl-base-1.0` (A100) ile PNG üretimi *(T4'te kapalıdır; en az L4 gerekir)*.
+- **Görsel İnceleme / OCR (`bilgem_core/server.py`, `engine.py`):** `PNG`, `JPG`, `WEBP` görsellerde `Qwen/Qwen2-VL-7B-Instruct` ile içerik ve OCR analizi *(L4 / A100 önerilir)*.
+- **Görsel Üretme (`bilgem_core/modes.py`, `engine.py`):** `stabilityai/sdxl-turbo` (L4) veya `stabilityai/stable-diffusion-xl-base-1.0` (A100) ile PNG üretimi *(T4'te desteklenmez; en az L4 gerekir)*.
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%" /></p>
 
@@ -175,9 +179,8 @@ Belgeler: **[Mimari](docs/ARCHITECTURE.md)** · **[Donanım & VRAM](docs/HARDWAR
 
 <div align="center">
   <img src="assets/bilgem-logo.svg" alt="BİLGEM AI" width="28" /><br />
-  <strong>BİLGEM AI · Core 5.5.0</strong><br />
+  <strong>BİLGEM AI</strong><br />
   <sub>
-    Bilge ile geliştirilmiştir (<a href="https://bilge.gov.tr/license">bilge.gov.tr/license</a>) &nbsp;·&nbsp;
     <a href="https://github.com/58yusuf58/Yapay_zeka_uygulamalar-_BL237_FINAL">GitHub Deposu</a> &nbsp;·&nbsp;
     <a href="LICENSE">Apache License 2.0</a> &nbsp;·&nbsp;
     <a href="docs/SECURITY.md">Güvenlik Politikası</a> &nbsp;·&nbsp;

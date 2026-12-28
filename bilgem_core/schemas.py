@@ -53,9 +53,6 @@ class HardwareProfile(BaseModel):
     embedding_device: str = "cuda"
     llm_model_id: str
     llm_load_in_4bit: bool = True
-    llm_backend: Literal["transformers", "llama_cpp"] = "transformers"
-    llm_gguf_filename: Optional[str] = None
-    t4_llm_preset: str = "bilge_9b_q4"
     tr_specialist_model_id: Optional[str] = None
     tr_specialist_load_in_4bit: bool = False
     vlm_model_id: Optional[str] = "Qwen/Qwen2-VL-7B-Instruct"

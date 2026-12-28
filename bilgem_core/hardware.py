@@ -58,9 +58,6 @@ _ensure_console_logging()
 # Repoda doğrulanmış açık kaynaklı Hugging Face model kimlikleri beyaz listesi
 TRUSTED_MODEL_IDS = {
     "BILGEM-AI/Bilge-embedding-1B",
-    "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF",
-    "DenizDius/Bilge-9B-Talimat-GGUF",
-    "aydndglr/aydn-Bilge-9B-Instruct-TR-GGUF",
     "unsloth/Qwen3-32B-bnb-4bit",
     "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "Trendyol/Trendyol-LLM-8B-T1",
@@ -77,55 +74,9 @@ TRUSTED_MODEL_IDS = {
     "stabilityai/stable-diffusion-xl-base-1.0",
 }
 
-# Doğrulanmış T4 sohbet LLM preset'leri (Preset A: Tam BİLGEM GGUF Q4_K_M | Preset B: Qwen3-8B 4-bit yedek)
-T4_LLM_PRESETS: Dict[str, Dict[str, Any]] = {
-    "bilge_9b_q4": {
-        "key": "bilge_9b_q4",
-        "backend": "llama_cpp",
-        "model_id": "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF",
-        "gguf_filename": "Kivilcim-Bilge-9B-Instruct-TR-Q4_K_M.gguf",
-        "license": "bilge-community-1.0",
-        "estimated_vram_gb": 5.8,
-        "repetition_penalty": 1.0,
-        "temperature": 0.6,
-        "top_p": 0.9,
-        "default_n_ctx": 4096,
-        "engine_label": "BİLGEM Çekirdek T4 · Bilge-9B (Q4)",
-    },
-    "qwen3_8b_4bit": {
-        "key": "qwen3_8b_4bit",
-        "backend": "transformers",
-        "model_id": "unsloth/Qwen3-8B-bnb-4bit",
-        "gguf_filename": None,
-        "license": "apache-2.0",
-        "estimated_vram_gb": 5.8,
-        "repetition_penalty": 1.07,
-        "temperature": 0.55,
-        "top_p": 0.9,
-        "default_n_ctx": 4096,
-        "engine_label": "BİLGEM Çekirdek Hızlı · 8B (4-bit)",
-    },
-}
-
-GGUF_FILENAMES: Dict[str, str] = {
-    "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF": "Kivilcim-Bilge-9B-Instruct-TR-Q4_K_M.gguf",
-    "DenizDius/Bilge-9B-Talimat-GGUF": "Bilge-9B-Talimat-Q4_K_M.gguf",
-    "aydndglr/aydn-Bilge-9B-Instruct-TR-GGUF": "aydn-Bilge-9B-Instruct-TR-Q4_K_M.gguf",
-}
-
-
-def resolve_t4_llm_preset(preset_name: Optional[str] = None) -> Dict[str, Any]:
-    """`T4_LLM_PRESET` ortam değişkenine veya argümana göre doğrulanmış T4 preset sözlüğünü döndürür."""
-    raw = (preset_name or os.getenv("T4_LLM_PRESET") or "bilge_9b_q4").strip().lower()
-    return T4_LLM_PRESETS.get(raw, T4_LLM_PRESETS["bilge_9b_q4"])
-
-
 # Model bazlı gerçekçi GPU ağırlık ayak izi tahmini (GB — KV cache / aktivasyon hariç)
 MODEL_MEMORY_ESTIMATES_GB: Dict[str, float] = {
-    "BILGEM-AI/Bilge-embedding-1B": 2.3,
-    "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF": 5.8,
-    "DenizDius/Bilge-9B-Talimat-GGUF": 5.8,
-    "aydndglr/aydn-Bilge-9B-Instruct-TR-GGUF": 5.8,
+    "BILGEM-AI/Bilge-embedding-1B": 2.4,
     "unsloth/Qwen3-32B-bnb-4bit": 20.5,
     "unsloth/Qwen3-32B-unsloth-bnb-4bit": 22.5,
     "Trendyol/Trendyol-LLM-8B-T1": 16.0,
@@ -254,9 +205,6 @@ MODEL_ID_TO_PROFILE_KEY: Dict[str, str] = {
     "Qwen/Qwen3-14B": "balanced_14b",
     "Qwen/Qwen2.5-14B-Instruct": "balanced_14b",
     "unsloth/Qwen3-8B-bnb-4bit": "fast_8b",
-    "merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF": "fast_8b",
-    "DenizDius/Bilge-9B-Talimat-GGUF": "fast_8b",
-    "aydndglr/aydn-Bilge-9B-Instruct-TR-GGUF": "fast_8b",
     "Trendyol/Trendyol-LLM-8B-T1": "fast_8b",
     "Qwen/Qwen2.5-7B-Instruct": "fast_8b",
     "ytu-ce-cosmos/Turkish-Llama-8b-DPO-v0.1": "fast_8b",
@@ -572,30 +520,20 @@ class HardwareManager:
             )
 
         if hw.total_vram_gb >= 10.0:
-            preset = resolve_t4_llm_preset()
-            try:
-                t4_ctx = max(4096, min(8192, int(os.getenv("BILGEM_T4_N_CTX") or preset["default_n_ctx"])))
-            except ValueError:
-                t4_ctx = int(preset["default_n_ctx"])
-            # T4'te LLM (~5.8 GB) + Bilge-1B FP16 (~2.3 GB) = ~8.1 GB; >= 5.0 GB boş pay kalıyorsa GPU FP16 kullan
-            emb_dev = "cuda" if hw.free_vram_gb >= 13.1 else "cpu"
             return HardwareProfile(
                 tier="T4_ECO",
-                display_name=f"T4 BİLGEM ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
-                embedding_device=emb_dev,
-                llm_model_id=preset["model_id"],
+                display_name=f"T4 Hızlı / Düşük Bellek ({hw.total_vram_gb:.1f} GB · {hw.gpu_name})",
+                embedding_device="cpu",
+                llm_model_id="unsloth/Qwen3-8B-bnb-4bit",
                 llm_load_in_4bit=True,
-                llm_backend=preset["backend"],
-                llm_gguf_filename=preset["gguf_filename"],
-                t4_llm_preset=preset["key"],
                 tr_specialist_model_id=None,
-                vlm_model_id=None,
-                vlm_supported=False,
+                vlm_model_id="Qwen/Qwen2-VL-7B-Instruct",
+                vlm_supported=True,
                 image_gen_model_id=None,
                 image_gen_supported=False,
                 compute_dtype="float16",
                 use_sdpa=True,
-                max_context_tokens=t4_ctx,
+                max_context_tokens=4096,
                 max_new_tokens_cap=1536,
                 embed_batch_size=32,
                 vlm_max_resolution=(512, 512),
@@ -865,17 +803,12 @@ class ModelManager:
                 return cand_key, spec["model_id"], reason
 
             if free_gb >= float(spec["min_free_vram_gb"]):
-                chosen_id = (
-                    self.profile.llm_model_id
-                    if (cand_key == "fast_8b" and self.profile.tier == "T4_ECO" and self.profile.llm_model_id in TRUSTED_MODEL_IDS)
-                    else spec["model_id"]
-                )
                 reason = (
                     f"{orig_label} VRAM'e sığmadı (boş {free_gb:.1f} GB) → {spec['label']} profiline geçildi"
                     if idx > start_idx
                     else None
                 )
-                return cand_key, chosen_id, reason
+                return cand_key, spec["model_id"], reason
 
             if cand_key == "ultra_light" and free_gb >= 1.8:
                 emerg_id = spec.get("emergency_model_id", "Qwen/Qwen2.5-1.5B-Instruct")
@@ -921,12 +854,6 @@ class ModelManager:
             self.profile.llm_model_id = model_id
         elif spec.get("model_id"):
             self.profile.llm_model_id = spec["model_id"]
-        if self.profile.llm_model_id in GGUF_FILENAMES:
-            self.profile.llm_backend = "llama_cpp"
-            self.profile.llm_gguf_filename = GGUF_FILENAMES[self.profile.llm_model_id]
-        else:
-            self.profile.llm_backend = "transformers"
-            self.profile.llm_gguf_filename = None
         self.profile.llm_load_in_4bit = True
         self.profile.max_context_tokens = int(spec["max_context_tokens"])
         self.profile.max_new_tokens_cap = int(spec["max_new_tokens_cap"])
@@ -1075,12 +1002,6 @@ class ModelManager:
         for obj in items:
             if obj is None:
                 continue
-            try:
-                # llama-cpp-python Llama nesnesi için CUDA bağlamını derhal kapat
-                if hasattr(obj, "close") and callable(obj.close) and not isinstance(obj, torch.nn.Module):
-                    obj.close()
-            except Exception:
-                pass
             try:
                 if _rm_hooks is not None and isinstance(obj, torch.nn.Module):
                     _rm_hooks(obj, recurse=True)
@@ -1351,17 +1272,13 @@ class ModelManager:
 
                 try:
                     artifact = loader_fn(cand_id, self.profile)
-                except (RuntimeError, ValueError, ImportError, OSError) as exc:
-                    is_gguf_fallback = (
-                        cand_id in GGUF_FILENAMES
-                        and cand_idx + 1 < len(candidates)
-                    )
-                    if is_oom_or_offload_error(exc) or is_gguf_fallback:
+                except (RuntimeError, ValueError) as exc:
+                    if is_oom_or_offload_error(exc):
                         oom_happened = True
                         oom_err_type = type(exc).__name__
                         oom_err_msg = str(exc)
                         logger.error(
-                            "[VRAM] Model yükleme kurtarma (%s) [%s]: %s | VRAM=[%s]\n%s",
+                            "[VRAM] Model yükleme OOM/Offload (%s) [%s]: %s | VRAM=[%s]\n%s",
                             cand_id,
                             oom_err_type,
                             oom_err_msg,
@@ -1567,10 +1484,6 @@ class ModelManager:
             return "BİLGEM Çekirdek"
         if tier == "A100_80GB_ULTRA" and prof_key == "pro_32b":
             return "BİLGEM Çekirdek Ultra · 32B + TR Uzman"
-        with self._state_lock:
-            cur_llm = (self._loaded.get("llm") or {}).get("model_id") or self.profile.llm_model_id
-        if cur_llm in GGUF_FILENAMES:
-            return T4_LLM_PRESETS["bilge_9b_q4"]["engine_label"]
         spec = MEMORY_PROFILES.get(prof_key)
         return str(spec["engine_label"]) if spec else "BİLGEM Çekirdek"
 

@@ -14,6 +14,7 @@ import logging
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 import traceback
@@ -28,9 +29,7 @@ from PIL import Image
 
 from bilgem_core.ground_check import BilgeGroundChecker
 from bilgem_core.hardware import (
-    GGUF_FILENAMES,
     MEMORY_PROFILES,
-    T4_LLM_PRESETS,
     HardwareManager,
     ModelManager,
     format_vram_snapshot,
@@ -171,11 +170,12 @@ class BilgemPlatform:
         self._cjk_processor_cache: "weakref.WeakKeyDictionary[Any, Optional[Any]]" = weakref.WeakKeyDictionary()
         self._cjk_processor_fallback_cache: Dict[int, Optional[Any]] = {}
         self._gpu_exec_lock = threading.Lock()
+        self._offload_dir = Path(tempfile.gettempdir()) / "bilgem_offload"
         self.models.register_cleanup_hook(self._clear_cjk_caches)
 
-        # Merkez BİLGE-1B embedding modeli (5 karar katmanında ZORUNLU):
-        # - T4_ECO'da boş VRAM yeterliyse GPU FP16 (~2.3 GB), yetmezse otomatik CPU float32 yedeği.
-        # - A100-40GB / L4 profillerinde CPU; A100-80GB'de GPU BF16.
+        # Merkez BİLGE-1B embedding modeli:
+        # A100-40GB / L4 / T4 profillerinde `embedding_device="cpu"` olduğu için GPU VRAM'ini hiç işgal etmez;
+        # Hızlı Sohbet modunda GPU'da yalnızca aktif LLM bulunur.
         if embedder is not None:
             self.embedder = embedder
         elif load_real_embedder and (self.models.info.cuda_available or self.models.profile.embedding_device == "cpu"):
@@ -219,7 +219,7 @@ class BilgemPlatform:
                 self.models.switch_model(
                     target_slot="llm",
                     model_id=target_id,
-                    loader_fn=self._load_llm_auto,
+                    loader_fn=self._load_qwen_llm,
                 )
                 rt = self.models.get_runtime_status()
                 res.update(
@@ -284,150 +284,20 @@ class BilgemPlatform:
 
         t0 = time.perf_counter()
         dev = profile.embedding_device if torch.cuda.is_available() else "cpu"
-        # T4_ECO'da GPU FP16 öncesi gerçek boş VRAM kontrolü: LLM (~5.8 GB) + Bilge-1B (~2.3 GB)
-        # yüklendikten sonra en az >= 5.0 GB boş pay kalmıyorsa otomatik CPU float32'ye düş.
-        if dev == "cuda" and torch.cuda.is_available() and profile.tier == "T4_ECO":
-            mem = self.models.get_current_vram()
-            llm_already_loaded = self.models.get_loaded_artifact("llm") is not None
-            needed_free = (2.3 + 5.0) if llm_already_loaded else (5.8 + 2.3 + 5.0)
-            if mem["free_gb"] < needed_free:
-                logger.warning(
-                    "[VRAM] T4 Bilge-1B GPU FP16 için yeterli boş pay yok (boş %.2f GB < hedef %.1f GB); "
-                    "otomatik CPU float32 yedeğine geçiliyor.",
-                    mem["free_gb"],
-                    needed_free,
-                )
-                dev = "cpu"
-                profile.embedding_device = "cpu"
-
-        dtype = (
-            (torch.float16 if (profile.tier == "T4_ECO" or not self.models.info.bf16_supported) else torch.bfloat16)
-            if dev == "cuda"
-            else torch.float32
-        )
+        dtype = self._torch_dtype(profile) if dev == "cuda" else torch.float32
         token = self._resolve_hf_token()
         revision = (os.getenv("BILGEM_EMBEDDING_REVISION") or "").strip() or None
-
-        def _build_st(target_dev: str, target_dtype: torch.dtype) -> Any:
-            st_kwargs: Dict[str, Any] = {
-                "trust_remote_code": True,
-                "model_kwargs": {"torch_dtype": target_dtype},
-                "device": target_dev,
-                "token": token,
-            }
-            if revision:
-                st_kwargs["revision"] = revision
-            return SentenceTransformer(model_id, **st_kwargs)
-
-        try:
-            emb = _build_st(dev, dtype)
-        except Exception as exc:
-            if dev == "cuda" and is_oom_or_offload_error(exc):
-                logger.warning(
-                    "[VRAM] Bilge-embedding-1B GPU yüklemesi OOM verdi (%s); CPU float32 yedeğine geçiliyor.",
-                    type(exc).__name__,
-                )
-                self.models._release_cuda_memory()
-                dev = "cpu"
-                dtype = torch.float32
-                profile.embedding_device = "cpu"
-                emb = _build_st("cpu", torch.float32)
-            else:
-                raise
-
-        mem_after = self.models.get_current_vram()
-        logger.info(
-            "[Embedding] %s yüklendi (cihaz=%s, dtype=%s, %.1f sn) | VRAM=[%s]",
-            model_id,
-            dev,
-            dtype,
-            time.perf_counter() - t0,
-            format_vram_snapshot(mem_after),
-        )
-        self.telemetry.record(
-            "load_embedding",
-            (time.perf_counter() - t0) * 1000.0,
-            vram_used_gb=mem_after["used_gb"],
-            extra={"device": dev, "dtype": str(dtype)},
-        )
+        st_kwargs: Dict[str, Any] = {
+            "trust_remote_code": True,
+            "model_kwargs": {"torch_dtype": dtype},
+            "device": dev,
+            "token": token,
+        }
+        if revision:
+            st_kwargs["revision"] = revision
+        emb = SentenceTransformer(model_id, **st_kwargs)
+        self.telemetry.record("load_embedding", (time.perf_counter() - t0) * 1000.0, vram_used_gb=self.hw.get_gpu_memory()["used_gb"])
         return emb
-
-    @staticmethod
-    def _format_chatml_prompt(messages: List[Dict[str, str]]) -> str:
-        """Bilge-9B-Instruct GGUF modelleri için kesin ChatML (`<|im_start|>` / `<|im_end|>`) şablonu."""
-        parts: List[str] = []
-        for m in messages:
-            role = str(m.get("role") or "user").strip()
-            content = str(m.get("content") or "")
-            parts.append(f"<|im_start|>{role}\n{content}<|im_end|>\n")
-        parts.append("<|im_start|>assistant\n")
-        return "".join(parts)
-
-    def _load_gguf_llm(self, model_id: str, profile: HardwareProfile) -> Tuple[str, Any]:
-        """Hazır Q4_K_M GGUF Bilge-9B-Instruct modelini `llama-cpp-python` CUDA ile yükler."""
-        try:
-            from llama_cpp import Llama
-        except Exception as exc:
-            raise ImportError(
-                f"llama-cpp-python kurulu değil veya CUDA yüklenemedi ({type(exc).__name__}: {exc}). "
-                "Hazır CUDA wheel kurun veya Qwen3-8B 4-bit yedeğini kullanın."
-            ) from exc
-
-        from huggingface_hub import hf_hub_download
-
-        t0 = time.perf_counter()
-        mem_before = self.models.get_current_vram()
-        token = self._resolve_hf_token()
-        gguf_file = profile.llm_gguf_filename or GGUF_FILENAMES.get(model_id)
-        if not gguf_file:
-            raise ValueError(f"GGUF dosya adı tanımlı değil: {model_id}")
-
-        local_path = hf_hub_download(repo_id=model_id, filename=gguf_file, token=token)
-        n_ctx = max(4096, min(8192, int(getattr(profile, "max_context_tokens", 4096))))
-        n_gpu_layers = -1 if torch.cuda.is_available() else 0
-
-        try:
-            llm = Llama(
-                model_path=local_path,
-                n_gpu_layers=n_gpu_layers,
-                n_ctx=n_ctx,
-                n_batch=512,
-                flash_attn=bool(torch.cuda.is_available()),
-                verbose=False,
-            )
-        except TypeError:
-            llm = Llama(
-                model_path=local_path,
-                n_gpu_layers=n_gpu_layers,
-                n_ctx=n_ctx,
-                n_batch=512,
-                verbose=False,
-            )
-
-        mem_after = self.models.get_current_vram()
-        logger.info(
-            "[LLM-GGUF] %s (%s) yüklendi (n_gpu_layers=%d, n_ctx=%d, %.1f sn) | öncesi [%s] -> sonrası [%s]",
-            model_id,
-            gguf_file,
-            n_gpu_layers,
-            n_ctx,
-            time.perf_counter() - t0,
-            format_vram_snapshot(mem_before),
-            format_vram_snapshot(mem_after),
-        )
-        self.telemetry.record(
-            "load_llm",
-            (time.perf_counter() - t0) * 1000.0,
-            vram_used_gb=mem_after["used_gb"],
-            extra={"model_id": model_id, "backend": "llama_cpp", "gguf_filename": gguf_file, "n_ctx": n_ctx},
-        )
-        return ("gguf", llm)
-
-    def _load_llm_auto(self, model_id: str, profile: HardwareProfile) -> Tuple[Any, Any]:
-        """Model kimliğine göre GGUF (`llama-cpp-python`) veya `transformers` 4-bit yükleyiciyi seçer."""
-        if model_id in GGUF_FILENAMES or (profile.llm_backend == "llama_cpp" and model_id.lower().endswith("-gguf")):
-            return self._load_gguf_llm(model_id, profile)
-        return self._load_qwen_llm(model_id, profile)
 
     @staticmethod
     def _sync_bnb_compute_dtype(model: Any, dtype: torch.dtype) -> None:
@@ -767,38 +637,6 @@ class BilgemPlatform:
 
         return status
 
-    def warmup_active_llm(self) -> Dict[str, Any]:
-        """
-        Başlatma ısınması (`WARMUP_ON_START=True`): Sunucu ayağa kalkarken aktif T4/L4/A100 LLM'i
-        önceden yükleyerek ilk kullanıcı mesajındaki soğuk indirme/yükleme beklemesini önler.
-        `/health` bu sırada bloklanmadan `"loading"` durumunu bildirir.
-        """
-        if not self.models.info.cuda_available or self._llm_stream_override is not None:
-            return {"status": "skipped (cpu_or_override)"}
-        t0 = time.perf_counter()
-        eff_key, target_id, fb_notice = self.models.resolve_profile_for_vram()
-        if eff_key == "cpu_fallback" or not target_id:
-            return {"status": "skipped", "reason": fb_notice or "cpu_fallback"}
-        fallback_chain = self.models.get_fallback_candidates(target_id)
-        fallback_llm = fallback_chain[1] if len(fallback_chain) > 1 else None
-        self.models.switch_model(
-            target_slot="llm",
-            model_id=target_id,
-            loader_fn=self._load_llm_auto,
-            fallback_model_id=fallback_llm,
-            fallback_chain=fallback_chain,
-        )
-        rt = self.models.get_runtime_status()
-        return {
-            "status": "warm",
-            "elapsed_sec": round(time.perf_counter() - t0, 2),
-            "active_model_id": rt["active_model_id"],
-            "active_engine": rt["active_engine"],
-            "vram_used_gb": rt["vram_used_gb"],
-            "vram_free_gb": rt["vram_free_gb"],
-            "fallback_reason": rt["fallback_reason"],
-        }
-
     def _load_vlm(self, model_id: str, profile: HardwareProfile) -> Tuple[Any, Any]:
         from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
 
@@ -969,7 +807,7 @@ class BilgemPlatform:
             fallback_llm = "unsloth/Qwen3-8B-bnb-4bit"
             fallback_chain = None
         else:
-            loader = self._load_llm_auto
+            loader = self._load_qwen_llm
             # Yükleme öncesinde gerçek boş VRAM'e göre uygun profili doğrula (zaten yüklüyse dokunma)
             if self.models.get_loaded_artifact("llm") is None:
                 eff_key, resolved_id, fb_notice = self.models.resolve_profile_for_vram()
@@ -1000,62 +838,6 @@ class BilgemPlatform:
         )
         # Fallback olduysa gerçek yüklenen model kimliğini kullan
         actual_model_id = self.models.get_loaded_model_id(expert_slot) or expert_model_id
-
-        # GGUF (`llama-cpp-python`) akış adaptörü: Bilge-9B-Instruct için repeat_penalty=1.0 kilidi + ChatML + SSE/Abort
-        if tok == "gguf":
-            llm_obj = model
-            self.models.mark_in_use(expert_slot)
-            try:
-                chatml_prompt = self._format_chatml_prompt(messages)
-                max_new = min(int(gen_cfg.get("max_new_tokens", 256)), int(self.models.profile.max_new_tokens_cap))
-                temp_val = max(0.0, min(1.2, float(gen_cfg.get("temperature", 0.6))))
-                top_p_val = float(gen_cfg.get("top_p", 0.9))
-                # KRİTİK DOĞRULUK KİLİDİ: Bilge-9B GGUF için repeat_penalty kesinlikle 1.0 tutulur
-                repeat_pen = 1.0 if ("bilge-9b" in actual_model_id.lower()) else float(gen_cfg.get("repetition_penalty", 1.0))
-
-                with self._gpu_exec_lock:
-                    stream_it = llm_obj.create_completion(
-                        prompt=chatml_prompt,
-                        max_tokens=max_new,
-                        temperature=temp_val,
-                        top_p=top_p_val,
-                        repeat_penalty=repeat_pen,
-                        stop=["<|im_end|>", "<|endoftext|>"],
-                        stream=True,
-                    )
-                    for chunk in stream_it:
-                        if cancel_event.is_set():
-                            break
-                        choices = chunk.get("choices") if isinstance(chunk, dict) else None
-                        piece = (choices[0].get("text") if choices else "") or ""
-                        if piece:
-                            piece = strip_cjk_characters(piece)
-                            if not piece:
-                                continue
-                            if ttft_ms is None:
-                                ttft_ms = (time.perf_counter() - t_start) * 1000.0
-                            token_count += 1
-                            yield piece
-            finally:
-                self.models.unmark_in_use(expert_slot)
-                llm_obj = None
-
-            elapsed = max(1e-6, time.perf_counter() - t_start)
-            metrics = {
-                "ttft_ms": round(ttft_ms or 0.0, 2),
-                "tokens_per_sec": round(token_count / elapsed, 2),
-                "duration_ms": round(elapsed * 1000.0, 2),
-                "cancelled": cancel_event.is_set(),
-            }
-            self.telemetry.record(
-                "llm_stream",
-                metrics["duration_ms"],
-                ttft_ms=metrics["ttft_ms"],
-                tokens_per_sec=metrics["tokens_per_sec"],
-                vram_used_gb=self.hw.get_gpu_memory()["used_gb"],
-            )
-            return metrics
-
         self.models.mark_in_use(expert_slot)
         inputs = None
         gen_kwargs: Dict[str, Any] = {}
@@ -1257,8 +1039,8 @@ class BilgemPlatform:
             return "BİLGEM Görsel İnceleme motoru için CUDA GPU gereklidir; CPU ortamında model yüklenmedi."
         if not self.models.profile.vlm_supported or not self.models.profile.vlm_model_id:
             return (
-                f"Bu özellik `{self.models.profile.tier}` profilinde kapalıdır; **Görsel İncele** için "
-                "en az **NVIDIA L4 (24 GB)** ve üzeri GPU gerekir."
+                f"**Görsel İncele** özelliği mevcut düşük bellek profilinde (`{self.models.profile.display_name}`) "
+                "desteklenmez; görsel analiz motoru için en az **NVIDIA L4 (24 GB — Önerilen)** veya yeterli boş VRAM'li T4/A100 gereklidir."
             )
 
         # T4_ECO gibi tekil ağır model profillerinde VLM öncesi aktif ağır modelleri boşaltıp gerçek boş VRAM'i doğrula
@@ -1687,41 +1469,8 @@ class BilgemPlatform:
                 }
                 return
 
-            # 3) Görsel İnceleme (Qwen2-VL-7B — L4 ve üzeri)
+            # 3) Görsel İnceleme (Qwen2-VL-7B)
             if decision.requires_vision:
-                if self._vlm_override is None and (
-                    not self.models.info.cuda_available
-                    or not self.models.profile.vlm_supported
-                    or not self.models.profile.vlm_model_id
-                ):
-                    summary = build_analysis_summary(decision)
-                    if not self.models.info.cuda_available:
-                        clean_body = (
-                            "**Görsel İncele** özelliği için en az **NVIDIA L4 (24 GB)** CUDA GPU gereklidir; "
-                            "CPU ortamında görsel analiz motoru yüklenmedi."
-                        )
-                    else:
-                        clean_body = (
-                            f"Bu özellik `{self.models.profile.tier}` profilinde kapalıdır; **Görsel İncele** için "
-                            "en az **NVIDIA L4 (24 GB)** ve üzeri GPU gerekir."
-                        )
-                    final_txt = f"{summary}\n\n{clean_body}"
-                    dur_ms = round((time.perf_counter() - t_turn) * 1000.0, 2)
-                    session.record_turn(msg or "Görseli incele", final_txt)
-                    yield {
-                        "text": final_txt,
-                        "answer": clean_body,
-                        "thinking": "",
-                        "thinking_open": False,
-                        "thinking_duration_sec": 0.0,
-                        "sources": [],
-                        "ground_check": None,
-                        "image_path": None,
-                        "decision": dec_dict,
-                        "done": True,
-                        "metrics": {"duration_ms": dur_ms, "total_turn_ms": dur_ms},
-                    }
-                    return
                 if not image_path:
                     final_txt = "Görsel İnceleme modu için mesaj kutusundaki **📎 Ataş** butonundan bir görsel (PNG/JPG/WEBP) ekleyin."
                     yield {
@@ -1984,22 +1733,17 @@ class BilgemPlatform:
             raw_llm_messages.append({"role": "user", "content": user_content})
             llm_messages = _trim_messages_to_token_budget(raw_llm_messages, max_tokens=input_budget)
 
-            # Bilge-9B GGUF doğruluk kilidi: repetition_penalty=1.0, varsayılan temp=0.6 (kod/belge/mat için 0.25)
-            is_bilge_9b = (expert_model_id in GGUF_FILENAMES) or ("bilge-9b" in (expert_model_id or "").lower())
-            if temperature is not None:
-                eff_temp = max(0.0, min(1.2, float(temperature)))
-            elif is_bilge_9b:
-                eff_temp = 0.25 if decision.intent in ("coding_debugging", "document_analysis", "mathematical_reasoning") else 0.6
-            else:
-                eff_temp = float(r_prof["temperature"])
-            eff_rep_pen = 1.0 if is_bilge_9b else (1.04 if decision.intent == "coding_debugging" else 1.07)
-            eff_top_p = 0.9 if is_bilge_9b else r_prof["top_p"]
+            eff_temp = (
+                max(0.0, min(1.2, float(temperature)))
+                if temperature is not None
+                else float(r_prof["temperature"])
+            )
             gen_cfg = {
-                "enable_thinking": False if is_bilge_9b else enable_thinking,
+                "enable_thinking": enable_thinking,
                 "max_new_tokens": effective_max_tokens,
                 "temperature": eff_temp,
-                "top_p": eff_top_p,
-                "repetition_penalty": eff_rep_pen,
+                "top_p": r_prof["top_p"],
+                "repetition_penalty": 1.04 if decision.intent == "coding_debugging" else 1.07,
                 "expert_slot": expert_slot,
                 "expert_model_id": expert_model_id,
             }
