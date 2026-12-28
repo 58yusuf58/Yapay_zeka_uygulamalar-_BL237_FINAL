@@ -12,7 +12,7 @@
 - **Çözüm:** [huggingface.co/BILGEM-AI/Bilge-embedding-1B](https://huggingface.co/BILGEM-AI/Bilge-embedding-1B) lisansını onaylayın, **Read** yetkili token'ı Colab Secrets'a `HF_TOKEN` olarak ekleyin ve `bl237_auth` hücresini yeniden çalıştırın.
 
 ## 4. İlk Mesajda Bekleme veya Cloudflare Tünel Zaman Aşımı
-- **Çözüm:** Sunucu yükleme boyunca her 10 saniyede canlı JSON durum sinyali (`event: status`) ve her 5 saniyede `: keepalive` gönderir; `/health` bloklanmadan yanıt verir. Yeni açılan `trycloudflare.com` adresinde DNS yayılımı için 3–5 saniye bekleyip sayfayı yenileyin.
+- **Çözüm:** `WARMUP_ON_START = True` ile sunucu modeli ısınıp `/health` durumu `"ready"` olana kadar canlı ilerleme gösterilir; akış boyunca her 10 saniyede `event: status` ve her 5 saniyede `: keepalive` gönderilir. `cloudflared` `--protocol http2` ile art arda 2x HTTPS `200` doğrulamasından geçirilir; DNS gecikirse Colab ortamında otomatik **Sıfır-DNS Colab Proxy** bağlantısı sunulur.
 
 ## 5. Okunamayan / Taranmış PDF Dosyası
 - **Çözüm:** Metin katmanı olan PDF/DOCX/TXT/MD/CSV yükleyin; taranmış sayfa görüntüleri için **Görsel İncele** modunu (`Qwen2-VL-7B` OCR) kullanın.

@@ -26,6 +26,8 @@ flowchart TB
 | `rag.py` | Belge doğrulama (`PDF`, `DOCX`, `TXT`, `MD`, `CSV`), parçalama ve hibrit arama (%65 semantik + %35 Okapi BM25). |
 | `ground_check.py` | Yanıt cümlelerini kaynaklarla %55 anlamsal + %45 sözcüksel örtüşme üzerinden puanlar. |
 | `tools.py` | `eval()` kullanmayan AST+SymPy matematik çözücü, `Europe/Istanbul` saat servisi ve zaman aşımlı web araması. |
+| `reminders.py` | Saf Python stdlib tabanlı, bellek sınırlı (`RLock`) oturum saat dilimi takibi ve sıfır-GPU hatırlatıcı yöneticisi. |
+| `tunnel.py` | File-backed (`PIPE`'sız) `--protocol http2` `cloudflared` tünel doğrulaması, bilgilendirici DoH ve sıfır-DNS Colab Proxy yedeği. |
 | `modes.py` | 7 çalışma modu, `Low`/`Medium`/`High` düşünme profilleri, `<think>` ayrıştırma, CJK temizliği ve Python AST kontrolü. |
 | `session.py` | Son 10 mesaj kısa pencere + CPU `float32` vektör arşivi (`DualLayerMemory`) ve oturum izolasyonu (`SessionManager`). |
 | `engine.py` | 4-bit LLM/VLM/SDXL yükleme, GPU-native CJK maskesi, gerçek token akışı ve OOM kurtarma orkestrasyonu. |

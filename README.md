@@ -132,7 +132,7 @@ Yapay_zeka_uygulamalar-_BL237_FINAL/
 ├── requirements.txt         # Python bağımlılıkları
 ├── CHANGELOG.md             # Sürüm geçmişi
 ├── LICENSE                  # Apache License 2.0
-├── bilgem_core/             # Çekirdek paket (hardware, engine, router, rag, ground_check, modes, session, tools, server, web/)
+├── bilgem_core/             # Çekirdek paket (hardware, engine, router, rag, ground_check, modes, session, tools, reminders, tunnel, server, web/)
 ├── docs/                    # Mimari, donanım, kurulum, güvenlik ve sorun giderme belgeleri
 ├── tests/                   # Birim, denetim, stres ve GPU kıyaslama testleri
 ├── screenshots/             # Uygulama ekran görüntüleri
