@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -173,48 +174,96 @@ def wait_for_local_health_ready(
     )
 
 
+class TunnelVerificationError(RuntimeError):
+    """Tüm tünel denemeleri doğrulamayı geçemediğinde teşhis ve aday süreç bilgisiyle fırlatılır."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = "",
+        log_path: Optional[Path] = None,
+        log_tail: str = "",
+        candidate_proc: Any = None,
+        candidate_url: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason or message
+        self.log_path = log_path
+        self.log_tail = log_tail
+        self.candidate_proc = candidate_proc
+        self.candidate_url = candidate_url
+
+
+def _classify_http_error(exc: BaseException) -> str:
+    """HTTPS doğrulama hatasını DNS / TLS / HTTP / zaman aşımı olarak okunaklı sınıflandırır."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code} ({exc.reason})"
+    reason = getattr(exc, "reason", None)
+    if isinstance(exc, socket.gaierror) or isinstance(reason, socket.gaierror):
+        return f"DNS çözümleme gecikmesi ({reason or exc})"
+    if isinstance(exc, ssl.SSLError) or isinstance(reason, ssl.SSLError):
+        return f"TLS/SSL hatası ({reason or exc})"
+    if isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)):
+        return f"HTTPS zaman aşımı ({reason or exc})"
+    low = str(reason or exc).lower()
+    if any(k in low for k in ("nxdomain", "name or service not known", "nodename nor servname", "getaddrinfo", "temporary failure in name resolution")):
+        return f"DNS çözümleme gecikmesi ({reason or exc})"
+    if "ssl" in low or "tls" in low or "certificate" in low:
+        return f"TLS/SSL hatası ({reason or exc})"
+    return f"{type(exc).__name__}: {reason or exc}"
+
+
 def check_cloudflare_doh(
     host: str,
-    timeout_sec: float = 4.0,
+    timeout_sec: float = 3.0,
     json_fetcher: Callable[[str, float, Optional[Dict[str, str]]], Tuple[int, Dict[str, Any]]] = fetch_json_url,
 ) -> Optional[bool]:
     """
-    Cloudflare DoH (`1.1.1.1/dns-query`) ile `host` A kaydının yayılıp yayılmadığını kontrol eder.
-    DoH erişilemezse yerel DNS'e düşer; ağ engeli varsa yumuşak biçimde `None` (atla) döner.
+    Bilgilendirici DoH / DNS kontrolü (`A`, `AAAA`, `CNAME` destekli; `1.1.1.1` ve `dns.google`).
+    Asla tek başına tüneli reddetmez veya HTTPS `/health` yoklamasını bloklamaz.
     """
-    doh_url = f"https://1.1.1.1/dns-query?name={urllib.parse.quote(host)}&type=A"
-    try:
-        code, data = json_fetcher(
-            doh_url,
-            timeout_sec,
-            {"Accept": "application/dns-json", "User-Agent": "BilgemStartupCheck/1.0"},
-        )
-        if code == 200 and isinstance(data, dict):
-            return int(data.get("Status", -1)) == 0 and bool(data.get("Answer"))
-    except Exception:
-        pass
+    q_host = urllib.parse.quote(host)
+    hdrs = {"Accept": "application/dns-json", "User-Agent": "BilgemStartupCheck/1.0"}
+    endpoints = (
+        f"https://1.1.1.1/dns-query?name={q_host}&type=A",
+        f"https://1.1.1.1/dns-query?name={q_host}&type=AAAA",
+        f"https://1.1.1.1/dns-query?name={q_host}&type=CNAME",
+        f"https://dns.google/resolve?name={q_host}&type=A",
+    )
+    saw_valid_response = False
+    for doh_url in endpoints:
+        try:
+            code, data = json_fetcher(doh_url, timeout_sec, hdrs)
+            if code == 200 and isinstance(data, dict):
+                saw_valid_response = True
+                if int(data.get("Status", -1)) == 0 and bool(data.get("Answer")):
+                    return True
+        except Exception:
+            continue
     try:
         socket.getaddrinfo(host, 443)
         return True
     except OSError:
-        return None
+        return False if saw_valid_response else None
 
 
 def verify_public_health_consecutive(
     public_url: str,
     proc: Any,
     required_ok: int = 2,
-    pause_sec: float = 1.5,
+    pause_sec: float = 2.0,
     edge_settle_sec: float = 2.0,
-    timeout_sec: float = 35.0,
+    timeout_sec: float = 45.0,
     http_status_fn: Callable[[str, float], int] = fetch_http_status,
     doh_check_fn: Callable[[str, float], Optional[bool]] = check_cloudflare_doh,
     sleep_fn: Callable[[float], None] = time.sleep,
     clock_fn: Callable[[], float] = time.monotonic,
 ) -> Tuple[bool, str]:
     """
-    Erken NXDOMAIN önleme:
-      1) Host için DoH / DNS kontrolü yapar (DoH erişilemezse yumuşak atlar).
+    Uçtan uca HTTPS tünel doğrulaması:
+      1) DoH yalnızca bilgilendirici teşhis olarak çalıştırılır; `False` dönse bile
+         `GET <public_url>/health` isteğini ASLA engellemez.
       2) `GET <public_url>/health` üzerinden art arda `required_ok` (2) kez HTTP 200 alır.
       3) Kısa kenar yayılma payı (`edge_settle_sec`) sonrası sürecin hâlâ ayakta olduğunu doğrular.
     """
@@ -225,24 +274,25 @@ def verify_public_health_consecutive(
 
     health_url = f"{public_url.rstrip('/')}/health"
     deadline = clock_fn() + timeout_sec
-    dns_checked_ok = False
+    doh_status: Optional[bool] = None
+    doh_probed = False
     consecutive_ok = 0
-    last_err = "doğrulama zaman aşımı"
+    last_err = "HTTPS doğrulama zaman aşımı"
 
     while clock_fn() < deadline:
         if proc is not None and proc.poll() is not None:
             return False, f"cloudflared süreci doğrulama sırasında kapandı (kod={proc.poll()})."
 
-        if not dns_checked_ok:
-            doh_res = doh_check_fn(host, 4.0)
-            if doh_res is False:
-                last_err = f"DNS/DoH kaydı henüz yayılmadı ({host})"
-                sleep_fn(pause_sec)
-                continue
-            dns_checked_ok = True
+        # DoH yalnızca tek sefer bilgilendirici teşhis içindir; HTTPS denemesini kesinlikle bloklamaz
+        if not doh_probed:
+            doh_probed = True
+            try:
+                doh_status = doh_check_fn(host, 3.0)
+            except Exception:
+                doh_status = None
 
         try:
-            code = http_status_fn(health_url, 6.0)
+            code = http_status_fn(health_url, 8.0)
             if code == 200:
                 consecutive_ok += 1
                 if consecutive_ok >= required_ok:
@@ -256,7 +306,11 @@ def verify_public_health_consecutive(
                 last_err = f"HTTP {code}"
         except Exception as exc:
             consecutive_ok = 0
-            last_err = f"{type(exc).__name__}: {exc}"
+            err_desc = _classify_http_error(exc)
+            if doh_status is False:
+                last_err = f"{err_desc} (DoH kaydı henüz yayılmamıştı)"
+            else:
+                last_err = err_desc
 
         sleep_fn(pause_sec)
 
@@ -268,10 +322,11 @@ def start_verified_cloudflare_tunnel(
     port: int,
     max_attempts: int = 3,
     register_timeout_sec: float = 35.0,
-    verify_timeout_sec: float = 35.0,
-    pause_sec: float = 1.5,
+    verify_timeout_sec: float = 45.0,
+    pause_sec: float = 2.0,
     edge_settle_sec: float = 2.0,
     log_dir: Optional[Path] = None,
+    keep_last_registered_on_fail: bool = False,
     popen_fn: Callable[..., Any] = subprocess.Popen,
     http_status_fn: Callable[[str, float], int] = fetch_http_status,
     doh_check_fn: Callable[[str, float], Optional[bool]] = check_cloudflare_doh,
@@ -281,7 +336,7 @@ def start_verified_cloudflare_tunnel(
 ) -> Tuple[Any, str, Path]:
     """
     `cloudflared` tünelini log dosyasına yönlendirerek (`PIPE` deadlock'ı olmadan) başlatır,
-    `--protocol http2` uygular, `Registered tunnel connection` + DoH + art arda 2x HTTPS 200
+    `--protocol http2` uygular, `Registered tunnel connection` + art arda 2x HTTPS 200
     doğrulamasını yapar; başarısızlıkta en fazla `max_attempts` (3) kez yeniden dener.
     """
     base_dir = Path(log_dir) if log_dir is not None else Path(tempfile.gettempdir())
@@ -289,9 +344,13 @@ def start_verified_cloudflare_tunnel(
     use_http2 = True
     last_reason = "Bilinmeyen tünel hatası"
     last_log_tail = ""
+    last_log_path: Optional[Path] = None
+    kept_proc: Any = None
+    kept_url: Optional[str] = None
 
     for attempt in range(1, max(1, int(max_attempts)) + 1):
         log_path = base_dir / f"bilgem_cloudflared_p{int(port)}_a{attempt}_{int(time.time())}.log"
+        last_log_path = log_path
         cmd: List[str] = [
             cf_bin,
             "tunnel",
@@ -362,9 +421,9 @@ def start_verified_cloudflare_tunnel(
         if unsupported_http2:
             terminate_process_safely(proc)
             printer(f"Uyarı: cloudflared '--protocol http2' bayrağını desteklemedi; varsayılan protokolle yeniden deneniyor ({attempt}/{max_attempts})...")
-            # Aynı deneme yerine http2 olmadan hemen bir sonraki denemeyi başlat
             cmd_fb = [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{int(port)}", "--no-autoupdate"]
             log_path = base_dir / f"bilgem_cloudflared_p{int(port)}_a{attempt}_fb_{int(time.time())}.log"
+            last_log_path = log_path
             log_fh = log_path.open("w+", encoding="utf-8", errors="replace")
             proc = popen_fn(cmd_fb, stdout=log_fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             try:
@@ -411,17 +470,100 @@ def start_verified_cloudflare_tunnel(
             last_reason = "cloudflared 'Registered tunnel connection' onayını vermedi"
 
         last_log_tail = tail_log(log_path, max_lines=30)
-        terminate_process_safely(proc)
-        if attempt < max_attempts:
+        is_last = attempt >= max_attempts
+        if is_last and keep_last_registered_on_fail and public_url and registered and proc is not None and proc.poll() is None:
+            # Colab Proxy mevcutken sağlam ve kayıtlı son tüneli öldürme; DNS yayılımı sürerken çalışır kalsın
+            kept_proc = proc
+            kept_url = public_url
+        else:
+            terminate_process_safely(proc)
+
+        if not is_last:
             printer(
                 f"Tünel denemesi {attempt}/{max_attempts} başarısız ({last_reason}); "
                 f"eski süreç temizlendi, yeni tünel açılıyor..."
             )
 
     tail_section = f"\n\n--- cloudflared son log satırları ---\n{last_log_tail}" if last_log_tail else ""
-    raise RuntimeError(
-        f"Cloudflare Quick Tunnel {max_attempts} denemede doğrulanamadı: {last_reason}{tail_section}"
+    raise TunnelVerificationError(
+        f"Cloudflare Quick Tunnel {max_attempts} denemede doğrulanamadı: {last_reason}{tail_section}",
+        reason=last_reason,
+        log_path=last_log_path,
+        log_tail=last_log_tail,
+        candidate_proc=kept_proc,
+        candidate_url=kept_url,
     )
+
+
+def start_tunnel_or_colab_fallback(
+    cf_bin: str,
+    port: int,
+    proxy_url: Optional[str] = None,
+    max_attempts: int = 3,
+    register_timeout_sec: float = 35.0,
+    verify_timeout_sec: float = 45.0,
+    pause_sec: float = 2.0,
+    edge_settle_sec: float = 2.0,
+    log_dir: Optional[Path] = None,
+    popen_fn: Callable[..., Any] = subprocess.Popen,
+    http_status_fn: Callable[[str, float], int] = fetch_http_status,
+    doh_check_fn: Callable[[str, float], Optional[bool]] = check_cloudflare_doh,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    clock_fn: Callable[[], float] = time.monotonic,
+    printer: Callable[[str], None] = lambda msg: print(msg, flush=True),
+) -> Dict[str, Any]:
+    """
+    Cloudflare Quick Tunnel'i başlatıp doğrular.
+    - Tüm denemeler başarısız olsa bile `proxy_url` (Colab Proxy) mevcutsa hücreyi çökertmez;
+      sıfır-DNS Colab Proxy adresini ve (sağlam/kayıtlıysa) aday tünel URL'sini uyarı ile döner.
+    - `proxy_url` yoksa (Colab dışı ortam) `TunnelVerificationError` (`RuntimeError`) fırlatır.
+    """
+    try:
+        proc, public_url, log_path = start_verified_cloudflare_tunnel(
+            cf_bin=cf_bin,
+            port=port,
+            max_attempts=max_attempts,
+            register_timeout_sec=register_timeout_sec,
+            verify_timeout_sec=verify_timeout_sec,
+            pause_sec=pause_sec,
+            edge_settle_sec=edge_settle_sec,
+            log_dir=log_dir,
+            keep_last_registered_on_fail=bool(proxy_url),
+            popen_fn=popen_fn,
+            http_status_fn=http_status_fn,
+            doh_check_fn=doh_check_fn,
+            sleep_fn=sleep_fn,
+            clock_fn=clock_fn,
+            printer=printer,
+        )
+        return {
+            "proc": proc,
+            "tunnel_url": public_url,
+            "public_url": public_url,
+            "proxy_url": proxy_url,
+            "colab_proxy_url": proxy_url,
+            "tunnel_verified": True,
+            "tunnel_warning": None,
+            "log_path": log_path,
+        }
+    except TunnelVerificationError as exc:
+        if proxy_url:
+            printer(
+                f"Uyarı: Cloudflare tüneli HTTPS doğrulamasını tamamlayamadı ({exc.reason}). "
+                f"Sıfır-DNS Colab Proxy bağlantısını hemen kullanabilirsiniz."
+            )
+            return {
+                "proc": exc.candidate_proc,
+                "tunnel_url": exc.candidate_url,
+                "public_url": proxy_url,
+                "proxy_url": proxy_url,
+                "colab_proxy_url": proxy_url,
+                "tunnel_verified": False,
+                "tunnel_warning": exc.reason,
+                "log_path": exc.log_path,
+            }
+        terminate_process_safely(exc.candidate_proc)
+        raise
 
 
 def resolve_colab_proxy_url(port: int) -> Optional[str]:

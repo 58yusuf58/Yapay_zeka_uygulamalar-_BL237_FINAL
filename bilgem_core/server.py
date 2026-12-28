@@ -55,7 +55,7 @@ from bilgem_core.reminders import ReminderManager
 from bilgem_core.schemas import BILGEM_CORE_VERSION
 from bilgem_core.tunnel import (
     resolve_colab_proxy_url,
-    start_verified_cloudflare_tunnel,
+    start_tunnel_or_colab_fallback,
     terminate_process_safely,
     wait_for_local_health_ready,
 )
@@ -1034,25 +1034,44 @@ def start_colab_web_server(
     # 3) Colab ortamındaysak sıfır-DNS yerleşik proxy yedeğini al (lokal/CI'da None döner)
     colab_proxy_url = resolve_colab_proxy_url(port)
 
-    # 4) File-backed cloudflared tüneli (--protocol http2 + DoH + art arda 2x HTTPS 200 + max 3 deneme)
+    # 4) File-backed cloudflared tüneli (--protocol http2 + 2x HTTPS 200 + Colab Proxy güvenli yedek)
     public_url: Optional[str] = None
+    tunnel_url: Optional[str] = None
+    tunnel_verified: bool = False
+    tunnel_warning: Optional[str] = None
     tunnel_log: Optional[Path] = None
     if open_tunnel:
         cf_bin = _ensure_cloudflared()
-        tunnel_proc, public_url, tunnel_log = start_verified_cloudflare_tunnel(
+        t_res = start_tunnel_or_colab_fallback(
             cf_bin=cf_bin,
             port=port,
+            proxy_url=colab_proxy_url,
             max_attempts=3,
         )
-        _RUNTIME_HANDLES["tunnel"] = tunnel_proc
-        _RUNTIME_HANDLES["tunnel_log"] = str(tunnel_log)
+        _RUNTIME_HANDLES["tunnel"] = t_res.get("proc")
+        tunnel_log = t_res.get("log_path")
+        _RUNTIME_HANDLES["tunnel_log"] = str(tunnel_log) if tunnel_log is not None else None
+        tunnel_url = t_res.get("tunnel_url")
+        public_url = t_res.get("public_url")
+        tunnel_verified = bool(t_res.get("tunnel_verified", False))
+        tunnel_warning = t_res.get("tunnel_warning")
+    elif colab_proxy_url:
+        public_url = colab_proxy_url
 
     # 5) Tüm doğrulamalar bittikten sonra yalnızca TEK SEFER temiz ve tıklanabilir bağlantıları bas
-    if public_url or colab_proxy_url:
-        if public_url:
-            print(f"\nBİLGEM AI Hazır: {public_url}", flush=True)
-        if colab_proxy_url:
-            print(f"Yedek (DNS Gerekmez — Colab Proxy): {colab_proxy_url}", flush=True)
+    if public_url or colab_proxy_url or tunnel_url:
+        if tunnel_verified and tunnel_url:
+            print(f"\nBİLGEM AI Hazır: {tunnel_url}", flush=True)
+            if colab_proxy_url:
+                print(f"Yedek (DNS Gerekmez — Colab Proxy): {colab_proxy_url}", flush=True)
+        else:
+            if colab_proxy_url:
+                print(f"\nBİLGEM AI Hazır (DNS Gerekmez — Colab Proxy): {colab_proxy_url}", flush=True)
+            if tunnel_url:
+                print(
+                    f"Cloudflare Tünel Adayı (DNS yayılımı sürüyor — henüz doğrulanmadı): {tunnel_url}",
+                    flush=True,
+                )
         print("", flush=True)
         try:
             from IPython.display import HTML, display
@@ -1060,34 +1079,53 @@ def start_colab_web_server(
             rt = platform.models.get_runtime_status()
             gpu_esc = html.escape(str(rt.get("gpu_name") or "CPU"))
             primary_html = ""
-            if public_url:
-                u_esc = html.escape(public_url, quote=True)
+            secondary_html = ""
+            note_html = "Sunucu modeli ısındı ve tünel HTTPS doğrulamasından geçti."
+            if tunnel_verified and tunnel_url:
+                u_esc = html.escape(tunnel_url, quote=True)
                 primary_html = (
                     '<div style="margin-top:8px;font-size:15px;"><b>BİLGEM AI Hazır:</b> '
                     f'<a href="{u_esc}" target="_blank" rel="noopener noreferrer" '
                     'style="color:#DF9A73;font-weight:700;text-decoration:underline;">'
                     f'{u_esc}</a></div>'
                 )
-            proxy_html = ""
-            if colab_proxy_url:
-                p_esc = html.escape(colab_proxy_url, quote=True)
-                proxy_html = (
-                    '<div style="margin-top:6px;font-size:13px;color:#CFC9C3;">'
-                    'Yedek (DNS Gerekmez — Colab Proxy): '
-                    f'<a href="{p_esc}" target="_blank" rel="noopener noreferrer" '
-                    'style="color:#DF9A73;text-decoration:underline;">'
-                    f'{p_esc}</a></div>'
-                )
+                if colab_proxy_url:
+                    p_esc = html.escape(colab_proxy_url, quote=True)
+                    secondary_html = (
+                        '<div style="margin-top:6px;font-size:13px;color:#CFC9C3;">'
+                        'Yedek (DNS Gerekmez — Colab Proxy): '
+                        f'<a href="{p_esc}" target="_blank" rel="noopener noreferrer" '
+                        'style="color:#DF9A73;text-decoration:underline;">'
+                        f'{p_esc}</a></div>'
+                    )
+            else:
+                if colab_proxy_url:
+                    p_esc = html.escape(colab_proxy_url, quote=True)
+                    primary_html = (
+                        '<div style="margin-top:8px;font-size:15px;"><b>BİLGEM AI Hazır (DNS Gerekmez — Colab Proxy):</b> '
+                        f'<a href="{p_esc}" target="_blank" rel="noopener noreferrer" '
+                        'style="color:#DF9A73;font-weight:700;text-decoration:underline;">'
+                        f'{p_esc}</a></div>'
+                    )
+                if tunnel_url:
+                    u_esc = html.escape(tunnel_url, quote=True)
+                    secondary_html = (
+                        '<div style="margin-top:6px;font-size:13px;color:#CFC9C3;">'
+                        'Cloudflare Tünel Adayı (DNS yayılımı sürüyor — henüz doğrulanmadı): '
+                        f'<a href="{u_esc}" target="_blank" rel="noopener noreferrer" '
+                        'style="color:#DF9A73;text-decoration:underline;">'
+                        f'{u_esc}</a></div>'
+                    )
+                if tunnel_warning:
+                    note_html = f"Uyarı: {html.escape(tunnel_warning)} — Colab Proxy bağlantısı anında kullanıma hazırdır."
             display(
                 HTML(
                     '<div style="padding:18px 22px;border-radius:14px;background:#0B0A0A;'
                     'border:1.5px solid #C87D55;color:#ECE8E3;font-family:Inter,system-ui,sans-serif;margin:10px 0;">'
                     '<div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#C87D55;font-weight:700;">'
                     f'BİLGEM AI · Pro · {gpu_esc}</div>'
-                    f'{primary_html}{proxy_html}'
-                    '<div style="margin-top:6px;font-size:12px;color:#A19A94;">'
-                    'Sunucu modeli ısındı ve tünel HTTPS doğrulamasından geçti.'
-                    '</div></div>'
+                    f'{primary_html}{secondary_html}'
+                    f'<div style="margin-top:6px;font-size:12px;color:#A19A94;">{note_html}</div></div>'
                 )
             )
         except Exception:
@@ -1096,7 +1134,11 @@ def start_colab_web_server(
     return {
         "local_url": f"http://127.0.0.1:{port}",
         "public_url": public_url,
+        "tunnel_url": tunnel_url,
+        "proxy_url": colab_proxy_url,
         "colab_proxy_url": colab_proxy_url,
+        "tunnel_verified": tunnel_verified,
+        "tunnel_warning": tunnel_warning,
         "tunnel_log": str(tunnel_log) if tunnel_log is not None else None,
         "status": "ready",
     }

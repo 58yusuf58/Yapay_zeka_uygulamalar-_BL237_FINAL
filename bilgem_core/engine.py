@@ -126,8 +126,6 @@ class CachedBilgeEmbedder:
                                         logger.debug("Bilge-1B alt modül dtype geçişi atlandı: %s", mod_exc)
                 else:
                     self._base.to(target_device)
-                if hasattr(self._base, "_target_device"):
-                    self._base._target_device = torch.device(target_device)
                 self.device_name = target_device
                 return True
             except Exception as exc:
@@ -136,8 +134,6 @@ class CachedBilgeEmbedder:
                     self.oom_pinned_cpu = True
                     try:
                         self._base.to("cpu")
-                        if hasattr(self._base, "_target_device"):
-                            self._base._target_device = torch.device("cpu")
                         self.device_name = "cpu"
                     except Exception as fb_exc:
                         logger.warning("Bilge-1B CPU geri dönüş uyarısı: %s", fb_exc)
@@ -1023,13 +1019,18 @@ class BilgemPlatform:
                     pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
                     with self._gpu_exec_lock:
                         with torch.inference_mode():
-                            probe_out = model.generate(
-                                **probe_inp,
-                                max_new_tokens=1,
-                                do_sample=False,
-                                use_cache=True,
-                                pad_token_id=pad_id,
-                            )
+                            gen_kw = {
+                                "max_new_tokens": 1,
+                                "max_length": None,
+                                "do_sample": False,
+                                "use_cache": True,
+                                "pad_token_id": pad_id,
+                            }
+                            try:
+                                probe_out = model.generate(**probe_inp, **gen_kw)
+                            except TypeError:
+                                gen_kw.pop("max_length", None)
+                                probe_out = model.generate(**probe_inp, **gen_kw)
                     torch.cuda.synchronize()
                     probe_ms = round((time.perf_counter() - t_p) * 1000.0, 1)
                 except Exception as exc:
